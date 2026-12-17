@@ -3,83 +3,143 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="An animated explanation of where position bias in causal Transformers can originate, using actual rollout results from A Structural Theory of Position Bias in Transformers.">
-  <meta name="theme-color" content="#f7f6f1">
+  <meta name="theme-color" content="#f9f9f5">
+  <meta name="description" content="See how causal attention, residual connections and positional encoding shape which tokens influence a Transformer’s next prediction. An interactive explanation with real measurements.">
   <title>A Structural Explanation for Position Bias in Transformers</title>
-  <script>document.documentElement.classList.add('has-intro');</script>
   <link rel="stylesheet" href="style.css">
-  <script src="data.js" defer></script>
-  <script src="app.js" defer></script>
+  <script defer src="data.js"></script>
+  <script defer src="app.js"></script>
 </head>
-<body>
+<body id="top">
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v18m-8-8 8 8 8-8"/></symbol>
+    <symbol id="again" viewBox="0 0 24 24"><path d="M3 4v7h7M3.3 10a9 9 0 1 1 1.9 8"/></symbol>
+    <symbol id="play-icon" viewBox="0 0 24 24"><path d="M5 2.8v18.4L21 12Z" stroke="none" fill="currentColor"/></symbol>
+    <symbol id="pause-icon" viewBox="0 0 24 24"><path d="M8 4v16M16 4v16" stroke-width="4"/></symbol>
+  </svg>
+  <header class="mast wrap">
+    <a class="brand" href="#top" aria-label="ICLR 2027, back to top">
+      <svg viewBox="0 0 50 32" width="46" height="32" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
+        <path d="M1 2 Q24 18 49 2M1 5 Q24 28 49 5M1 8 Q24 38 49 8M1 11 Q24 48 49 11"/>
+      </svg>ICLR 2027
+    </a>
+    <nav aria-label="Research">
+      <a href="https://arxiv.org/abs/2602.16837"><span>Read the </span>paper<svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
+      <a href="https://github.com/ml-uhh/position-bias"><span>Explore the </span>code<svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
+    </nav>
+  </header>
   <main>
-    <header class="masthead"><a href="https://arxiv.org/abs/2602.16837">A Structural Theory of Position Bias in Transformers</a><span>Research explained</span></header>
-    <article>
-      <section class="opening" aria-labelledby="position-bias-title">
-        <h1 id="position-bias-title">A Structural Explanation for Position Bias in Transformers</h1>
-        <p class="byline">Hanna Herasimchyk · Robin Labryga · Tomislav Prusina · Sören Laue</p>
-        <nav class="links" aria-label="Research links"><a href="https://arxiv.org/abs/2602.16837">Read the paper <span aria-hidden="true">↗</span></a><a href="https://github.com/ml-uhh/position-bias">Explore the code <span aria-hidden="true">↗</span></a><a href="#animation">See it unfold <span aria-hidden="true">↓</span></a></nav>
-        <p class="lead opening-lead">A Transformer can give different influence to the same information depending on where it appears.</p>
-        <p class="opening-context">When information in the middle is underused compared with information near the beginning or end, this is often called <em>Lost in the Middle</em>.</p>
-        <p class="opening-sentence" aria-label="A language model should use all the relevant information wherever it appears in the context."><span aria-hidden="true">A language model should use</span> <span class="sentence-middle" aria-hidden="true">all the relevant information</span> <span aria-hidden="true">wherever it appears in the context.</span></p>
-        <div class="opening-bottom"><div class="opening-caption"><span>An illustration of position bias: information in the middle receives less influence.</span></div><button type="button" id="opening-control" class="quiet">Continue</button></div>
-      </section>
-      <div class="page-content">
-      <header class="hero">
-        <p class="eyebrow">The mechanism</p>
-        <h2>The architectural origins.</h2>
-        <p class="lead">Part of that imbalance can originate in the architecture itself.</p>
-      </header>
-
-      <section class="prose intro" aria-labelledby="origin-title">
-        <p class="eyebrow">Across layers</p>
-        <h2 id="origin-title">Every layer changes the balance.</h2>
-        <p>Causal attention only looks backward. Repeating this transport across layers creates a pull toward earlier tokens, or <em>primacy</em>. Residual connections preserve the current representation, counteracting that pull. Positional encoding changes which earlier positions are favored. The balance between these mechanisms can produce broad profiles with both primacy and recency peaks.</p>
-        <p>We trace influence through successive layers by combining the paths through attention and residual connections. This is called <em>attention rollout</em>. We test it with ALiBi and RoPE, two common ways Transformers encode token position.</p>
-      </section>
-
-      <section class="experiment" id="animation" aria-labelledby="animation-title">
-        <div class="section-top"><div><p class="eyebrow">Follow the influence</p><h2 id="animation-title">Same architecture. Three mixing rules.</h2></div><span class="context">Falcon-RW-7B · ALiBi<br>256 tokens · FineWeb-Edu</span></div>
-        <p class="chart-intro">We measure how strongly each input token affects the model’s next-token prediction and compare this with the rollout prediction. Press play to follow the predicted influence across layers. At the final layer, the dashed curve shows the measured influence.</p>
-        <div class="controls">
-          <button id="play" type="button">Play through layers</button>
-          <label for="depth">Layer <output id="depth-value" for="depth">36 / 36</output></label>
-          <input id="depth" type="range" min="0" max="36" value="36" step="1" aria-label="Number of composed layers">
-          <button id="final" class="quiet" type="button">Final result</button>
-        </div>
-        <div class="charts" id="animation-charts"></div>
-        <p class="legend"><span><i class="line" aria-hidden="true"></i>Rollout prediction</span><span><i class="line measured" aria-hidden="true"></i>Measured influence (final layer)</span></p>
-        <p id="frame-note" class="frame-note" aria-live="polite"></p>
-        <p class="technical-note">Linear y axes scale separately to keep each profile readable. All curves sum to one. The dashed curve is the full model’s measured gradient influence; it appears only at the final layer. Profile distance is normalized Wasserstein distance: smaller means closer, with token positions scaled to [0, 1].</p>
-        <noscript><img src="rollout-final.png" alt="Final Falcon-RW-7B results. Attention-only and fixed residual rollouts concentrate near the first token, while adaptive residual mixing matches a broad measured profile. Distances are 0.66, 0.63, and 0.03."></noscript>
-      </section>
-
-      <section class="prose" aria-labelledby="mixing-title">
-        <p class="eyebrow">The mixing schedule</p>
-        <h2 id="mixing-title">Residuals matter. Their strength matters too.</h2>
-        <p>An attention-only rollout sends everything through attention. A fixed residual rollout divides the weight equally between attention and preservation. We instead measure their relative strength at each layer from forward activations.</p>
-        <div class="formula" aria-label="Layer transition equals one minus lambda times identity plus lambda times the attention transport kernel"><span>R<sup>(t)</sup> = (1 − λ<sub>t</sub>) I + λ<sub>t</sub> A<sup>(t)</sup></span><p>Preserve the current position <span aria-hidden="true">+</span> transport influence through attention</p></div>
-        <p>Here, I preserves position and A<sup>(t)</sup> transports influence through attention. The coefficient λ<sub>t</sub> measures the attention branch’s share, accounting for reinforcement and cancellation between the two branches. We estimate the schedule independently of the influence curves used to evaluate the prediction. No rollout parameter is fitted to those curves.</p>
-      </section>
-
-      <section class="experiment rope-section" aria-labelledby="rope-title">
-        <div class="section-top"><div><p class="eyebrow">Beyond ALiBi</p><h2 id="rope-title">The same comparison, with RoPE.</h2></div><label class="model-label" for="rope-model">Model<select id="rope-model"></select></label></div>
-        <p class="chart-intro">These are the final profiles from our reported runs. Select a model to compare the three rollout predictions with measured influence.</p>
-        <div class="charts" id="rope-charts"></div>
-        <p class="legend"><span><i class="line" aria-hidden="true"></i>Rollout prediction</span><span><i class="line measured" aria-hidden="true"></i>Measured influence</span></p>
-        <p class="technical-note">256 tokens · FineWeb-Edu. Separate linear y axes. Profile distance is normalized Wasserstein distance: smaller means closer, with token positions scaled to [0, 1].</p>
-      </section>
-
-      <section class="prose closing" aria-labelledby="finding-title">
-        <p class="eyebrow">The evidence</p>
-        <h2 id="finding-title">A structural explanation, tested against real models.</h2>
-        <p>For ALiBi, we remove the content-dependent attention scores and retain the causal mask and positional slopes. For RoPE, position and content are intertwined. We therefore average token contributions across the corpus, accounting for the value and output projections that determine what attention writes into the model’s internal representation. Both constructions use the same residual mixing framework.</p>
-        <p>Across ten models and three corpora, adaptive residual mixing reduces the mean Wasserstein distance to measured influence from <strong>0.62</strong> for attention-only rollout and <strong>0.60</strong> for fixed residual mixing to <strong>0.09</strong>, approximately an <strong>85% reduction</strong> relative to either baseline.</p>
-        <p>Position bias does not require a learned preference for specific content. The architecture supplies a structural prior, and measuring the attention–residual balance makes its prediction much closer to observed influence. Although we measure token influence rather than downstream task accuracy, the profiles show the same broad pattern observed in Lost-in-the-Middle evaluations: stronger influence near the beginning and end, with weaker influence in the middle.</p>
-      </section>
-      <footer><div><strong>A Structural Theory of Position Bias in Transformers</strong><p><a href="https://arxiv.org/abs/2602.16837">Paper</a> · <a href="https://github.com/ml-uhh/position-bias">Code</a> · <a href="lost-in-the-middle.gif">Opening GIF</a> · <a href="rollout-animation.gif">Rollout GIF</a> · <a href="provenance.json">Figure data sources</a></p></div><span>Actual rollouts.<br>Measured influence.</span></footer>
+    <div class="wrap opening">
+      <div class="intro">
+        <h1>A structural explanation for <em>position bias</em> in Transformers</h1>
+        <p class="authors">Hanna Herasimchyk, Robin Labryga,<br> Tomislav Prusina &amp; Sören Laue</p>
+        <p class="lead">A Transformer can give the same information different weight depending on where it appears in a prompt.</p>
+        <p>When a model makes less use of information in the middle than at either end, we call it <em>Lost in the Middle</em>. Part of this bias can arise from the architecture itself.</p>
+        <a class="cta" href="#animation">Explore the rollout<svg class="icon" aria-hidden="true"><use href="#down"/></svg></a>
       </div>
-    </article>
+      <figure class="illustration">
+        <div class="plate">
+          <svg class="engraving" viewBox="0 0 600 560" preserveAspectRatio="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="tint"><stop stop-color="#b6f3d9"/><stop offset=".5" stop-color="#43baa0"/><stop offset="1" stop-color="#cbefb3"/></linearGradient>
+            </defs>
+            <g stroke="url(#tint)" stroke-width="1.15" fill="none" id="threads"></g>
+          </svg>
+          <blockquote><span>A language model should use</span>
+            <span class="middle">all the relevant information</span>
+            <span>wherever it appears in the context.</span></blockquote>
+        </div>
+        <figcaption><span>Illustration of the Lost in the Middle effect</span>
+          <button type="button" class="replay" hidden><svg class="icon" aria-hidden="true"><use href="#again"/></svg>Replay<span class="sr"> illustration</span></button>
+        </figcaption>
+      </figure>
+    </div>
+
+    <section class="wrap spread mechanism" aria-labelledby="origin">
+      <h2 id="origin">How the architecture shapes influence</h2>
+      <div class="copy">
+        <p><strong>Causal attention</strong> lets a token draw on itself and earlier tokens. As layers accumulate, more paths lead back to the beginning of the prompt. This pull toward earlier tokens is called <em>primacy</em>.</p>
+        <p><strong>Residual connections</strong> carry information forward at the same position. For a prediction at the end of a prompt, this keeps more influence close to the last token. <strong>Positional encoding</strong> also affects which earlier positions receive weight.</p>
+        <p>Tracing these paths through the layers is called <em>attention rollout</em>. The balance between attention and preservation can produce peaks at both ends of a prompt.</p>
+      </div>
+    </section>
+
+    <section id="animation" class="experiment" aria-labelledby="animation-title">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 id="animation-title">Same architecture.<br> Three mixing rules.</h2>
+          <p>Play through 36 layers to see where each rule concentrates influence. The fourth panel shows the full model’s measured influence throughout. At the final layer, the same curve appears over each prediction as a dashed line.</p>
+        </div>
+        <div class="figure-line"><strong>Falcon-RW-7B · ALiBi</strong><span>FineWeb-Edu · 256 tokens</span></div>
+        <div class="interactive" hidden>
+          <div class="transport">
+            <button type="button" id="play" class="cta"><svg class="icon" aria-hidden="true"><use href="#play-icon"/></svg><span>Play layers</span></button>
+            <label for="depth">Layer <span id="depth-value">36 / 36</span></label>
+            <input id="depth" type="range" min="0" max="36" value="36" step="1" aria-label="Layer">
+            <button type="button" id="final">Final result</button>
+          </div>
+          <div id="falcon"></div>
+          <p id="frame-note" class="frame"></p>
+          <div id="announcement" class="sr" role="status"></div>
+        </div>
+        <div class="fallback">
+          <img src="rollout-final.png" width="1320" alt="At the last layer, both baselines concentrate on the first token. Adaptive mixing retains influence at both ends.">
+          <p>Final profile distances are 0.66 for attention only, 0.63 for fixed residual mixing and 0.03 for adaptive mixing. <a href="rollout-animation.gif">Watch the rollout as a GIF</a> or <a href="index.html#animation">reload the interactive figure</a>.</p>
+        </div>
+        <details class="note"><summary>How to read the graphs</summary>
+          <p>Each line distributes 100% of the influence over 256 input positions. The vertical axes adjust separately to reveal the shapes. Use a shared scale to compare heights directly. We measured influence only at the final layer, so the fourth panel stays fixed during playback.</p>
+          <p>Profile distance is the normalized Wasserstein distance between each prediction and the measurement. It measures how far influence would have to move, on average, to make the two distributions match. Zero means an exact match. One means moving all the influence from one end to the other.</p>
+        </details>
+      </div>
+    </section>
+
+    <section class="wrap spread" aria-labelledby="mixing-title">
+      <h2 id="mixing-title">How much does each layer preserve?</h2>
+      <div class="copy">
+        <p>Adding the two branches together does not mean they contribute equally. At each layer, we measure the strengths of the residual stream, the attention output and their sum. That last measurement accounts for how the two branches reinforce or cancel each other.</p>
+        <p>These measurements give us a mixing weight for each layer, without fitting to the influence profile we use to evaluate the prediction.</p>
+        <details class="note"><summary>The rollout equation</summary>
+          <div class="equation" role="img" aria-label="Layer transition R equals one minus lambda times the identity plus lambda times the attention transport kernel.">R<sup>(t)</sup> = (1 − λ<sub>t</sub>) I + λ<sub>t</sub> A<sup>(t)</sup></div>
+          <p>At layer <i>t</i>, the identity <i>I</i> preserves position and the kernel <i>A</i><sup>(t)</sup> moves influence across positions. The attention share λ<sub>t</sub> is 1 for attention only, ½ for fixed residual mixing, and measured separately at each layer for adaptive mixing.</p>
+        </details>
+      </div>
+    </section>
+
+    <section class="experiment" id="rope" aria-labelledby="rope-title">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 id="rope-title">Does the pattern hold with RoPE?</h2>
+          <p>ALiBi adds a distance penalty to attention scores. Rotary position embeddings (RoPE) encode position by rotating queries and keys. Compare the final predictions with measured influence in five models that use RoPE.</p>
+        </div>
+        <div class="interactive" hidden>
+          <div class="figure-line"><label>Model <select id="rope-model"></select></label><span>FineWeb-Edu · 256 tokens</span></div>
+          <div id="rotary"></div>
+          <p class="sr" role="status" id="model-status"></p>
+        </div>
+        <div class="fallback">
+          <p>For Qwen3-8B-Base the final distances are 0.58 for attention only, 0.57 for fixed residual mixing and 0.09 for adaptive mixing. <a href="index.html#rope">Reload the comparison</a> or <a href="https://github.com/ml-uhh/position-bias#representative-rope-profile-qwen3-8b-base">see the static profiles</a>.</p>
+        </div>
+        <details class="note"><summary>How we isolate position from content</summary>
+          <p>For ALiBi, we set the content logits to zero and keep the positional slopes. With RoPE, removing the content logits would remove the positional signal too. We instead average forward contributions across the corpus, including the value and output projections that determine what attention writes into the model.</p>
+        </details>
+      </div>
+    </section>
+
+    <section class="wrap spread results" aria-labelledby="results-title">
+      <h2 id="results-title">Across ten models and three corpora</h2>
+      <div class="copy">
+        <p>Adaptive mixing reduced the average distance to measured influence by <strong>about 85%</strong> compared with either baseline. Across the 30 model–dataset settings, the mean distance was <strong>0.62</strong> for attention only, <strong>0.60</strong> for fixed residual mixing and <strong>0.09</strong> for adaptive mixing.</p>
+        <p>We used input gradients to measure how much each position influences the next prediction. These profiles often show the pattern associated with Lost in the Middle, with stronger influence at the beginning and end. Task accuracy is a separate question.</p>
+      </div>
+    </section>
   </main>
+
+  <footer>
+    <div class="wrap">
+      <a class="paper-title" href="https://arxiv.org/abs/2602.16837">A Structural Theory of Position Bias in Transformers<svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
+      <nav aria-label="Research materials"><a href="https://github.com/ml-uhh/position-bias">Code</a><a href="provenance.json">Figure sources</a><a href="lost-in-the-middle.gif">Opening GIF</a><a href="rollout-animation.gif">Rollout GIF</a></nav>
+    </div>
+  </footer>
 </body>
 </html>

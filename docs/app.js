@@ -1,151 +1,277 @@
-"use strict";
-(() => {
-  const opening=document.querySelector('.opening');
-  const openingControl=document.getElementById('opening-control');
-  const reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let openingTimer;
-  function finishOpening(){
-    document.documentElement.classList.add('intro-done');
-    opening.classList.remove('replaying');
-    openingControl.textContent='Replay illustration';
-  }
-  if(reducedMotion){finishOpening();openingControl.hidden=true;}
-  else openingTimer=setTimeout(finishOpening,6600);
-  openingControl.addEventListener('click',()=>{
-    clearTimeout(openingTimer);
-    if(!document.documentElement.classList.contains('intro-done')){finishOpening();return;}
-    if(opening.classList.contains('replaying')){finishOpening();return;}
-    if(reducedMotion)return;
-    opening.classList.remove('replaying');
-    // Restart only the illustration; keep the explanation visible on replay.
-    void opening.offsetWidth;
-    opening.classList.add('replaying');
-    openingControl.textContent='Finish illustration';
-    openingTimer=setTimeout(finishOpening,6100);
-  });
-  const data = window.POSITION_BIAS_DATA;
-  if (!data) return;
-  const variants = ["attention", "fixed", "adaptive"];
-  const names = {attention:"Attention only",fixed:"Fixed residual",adaptive:"Adaptive residual"};
-  const rules = {attention:"λ = 1",fixed:"λ = ½",adaptive:"Measured layerwise λ"};
-  const ns = "http://www.w3.org/2000/svg";
-  const slider = document.getElementById("depth");
-  const button = document.getElementById("play");
-  const note = document.getElementById("frame-note");
-  const select = document.getElementById("rope-model");
-  let layer = data.depth, playing = false, lastTime = 0, handle = null;
-  const panels = new Map();
+'use strict';
 
-  function el(tag, attrs = {}, text = null) {
-    const node = document.createElementNS(ns, tag);
-    for (const [key,value] of Object.entries(attrs)) node.setAttribute(key,value);
-    if (text !== null) node.textContent = text;
-    return node;
-  }
-  function createPanels(id) {
-    const parent = document.getElementById(id);
-    const list = variants.map(variant => {
-      const panel = document.createElement("div");
-      panel.className = "chart-panel"; panel.dataset.variant = variant;
-      const heading = document.createElement("div"); heading.className = "chart-header";
-      const headingGroup = document.createElement("div"); headingGroup.className = "chart-heading";
-      const approach = document.createElement("div"); approach.className = "approach-label";
-      approach.textContent = variant === "adaptive" ? "Our approach" : "Baseline";
-      const h3 = document.createElement("h3"); h3.textContent = names[variant];
-      const rule = document.createElement("div"); rule.className = "chart-rule"; rule.textContent = rules[variant];
-      headingGroup.append(approach,h3);
-      heading.append(headingGroup,rule);
-      const svg = el("svg",{role:"img"});
-      const metric = document.createElement("p"); metric.className = "distance";
-      const metricName = document.createElement("span"); metricName.textContent = "Profile distance";
-      const value = document.createElement("strong"); value.textContent = "—";
-      metric.append(metricName,value);
-      const tooltip = document.createElement("div"); tooltip.className = "tooltip"; tooltip.hidden = true;
-      panel.append(heading,svg,metric,tooltip); parent.append(panel);
-      return {panel,svg,value,variant,tooltip};
-    });
-    panels.set(id,list);
-  }
-  function axisCeiling(value) {
-    if (value <= 0) return 1;
-    const p = 10 ** Math.floor(Math.log10(value));
-    return Math.ceil(value / p * 2) / 2 * p;
-  }
-  function draw(target,prediction,measurement,metric,description) {
-    const {panel,svg,value,tooltip} = target;
-    const width = Math.max(270,panel.getBoundingClientRect().width);
-    const height = width < 410 ? 230 : 250;
-    const margin = {left:48,right:10,top:14,bottom:44};
-    const w = width - margin.left - margin.right, h = height - margin.top - margin.bottom;
-    const peak = Math.max(...prediction,...(measurement || []));
-    const ceiling = Math.min(1,axisCeiling(peak * 1.06));
-    const x = i => margin.left + i / (data.n-1) * w;
-    const y = p => margin.top + h * (1 - p / ceiling);
-    const fmt = p => ceiling >= .1 ? p.toFixed(1) : p.toFixed(3);
-    svg.replaceChildren(); svg.setAttribute("viewBox",`0 0 ${width} ${height}`);
-    svg.append(el("title",{},`${names[target.variant]}: ${description}`));
-    svg.append(el("desc",{},"Normalized influence by input token position. A separate linear y axis is used for each panel. Dashed black curve, when present, is measured full-model influence."));
-    for (let i=0;i<=3;i++) {
-      const p = ceiling * i/3, yy = y(p);
-      svg.append(el("line",{x1:margin.left,x2:width-margin.right,y1:yy,y2:yy,class:"grid-line"}));
-      svg.append(el("text",{x:margin.left-7,y:yy+4,"text-anchor":"end",class:"tick-label"},fmt(p)));
-    }
-    svg.append(el("line",{x1:margin.left,x2:width-margin.right,y1:y(0),y2:y(0),class:"axis-line"}));
-    svg.append(el("line",{x1:margin.left,x2:margin.left,y1:margin.top,y2:y(0),class:"axis-line"}));
-    for (const i of [0,127,255]) svg.append(el("text",{x:x(i),y:height-25,"text-anchor":i===0?"start":i===255?"end":"middle",class:"tick-label"},String(i+1)));
-    svg.append(el("text",{x:margin.left+w/2,y:height-6,"text-anchor":"middle",class:"axis-label"},"Input token position"));
-    svg.append(el("text",{transform:`translate(12 ${margin.top+h/2}) rotate(-90)`,"text-anchor":"middle",class:"axis-label"},"Normalized influence"));
-    const path = p => p.map((v,i)=>`${i?"L":"M"}${x(i).toFixed(2)},${y(v).toFixed(2)}`).join(" ");
-    svg.append(el("path",{d:path(prediction),class:"prediction"}));
-    if(measurement) svg.append(el("path",{d:path(measurement),class:"observation"}));
-    value.textContent = metric === null ? "At final layer" : metric.toFixed(2);
-    const guide = el("line",{y1:margin.top,y2:y(0),class:"hover-guide",visibility:"hidden"});svg.append(guide);
-    const hit = el("rect",{x:margin.left,y:margin.top,width:w,height:h,fill:"transparent"});svg.append(hit);
-    hit.addEventListener("pointermove",event=>{
-      const box=svg.getBoundingClientRect();
-      const xx=(event.clientX-box.left)*width/box.width;
-      const i=Math.max(0,Math.min(data.n-1,Math.round((xx-margin.left)/w*(data.n-1))));
-      guide.setAttribute("x1",x(i));guide.setAttribute("x2",x(i));guide.setAttribute("visibility","visible");
-      tooltip.textContent=`Position ${i+1}: ${(prediction[i]*100).toFixed(2)}%`;
-      if(measurement) tooltip.textContent+=` · measured ${(measurement[i]*100).toFixed(2)}%`;
-      tooltip.hidden=false;
-    });
-    hit.addEventListener("pointerleave",()=>{tooltip.hidden=true;guide.setAttribute("visibility","hidden");});
-  }
-  function renderAnimation() {
-    slider.value=layer;
-    document.getElementById("depth-value").value=`${layer} / ${data.depth}`;
-    const atEnd=layer===data.depth;
-    for(const panel of panels.get("animation-charts")) draw(panel,data.frames[panel.variant][layer],atEnd?data.measured:null,atEnd?data.w1[panel.variant]:null,`${data.model}, ${layer} composed layers`);
-    if(layer===0) note.textContent="Before any transport, all rollout mass starts at the final token. Attention can move it backward; the residual path preserves its current position.";
-    else if(atEnd) note.textContent="After all 36 layers, adaptive mixing retains both primacy and recency. Its profile is much closer to measured influence than either baseline.";
-    else {
-      const attention=data.frames.attention[layer].slice(0,64).reduce((a,b)=>a+b,0);
-      const adaptive=data.frames.adaptive[layer].slice(192).reduce((a,b)=>a+b,0);
-      note.textContent=`After ${layer} layer${layer===1?"":"s"}, attention-only transport assigns ${(attention*100).toFixed(0)}% of its mass to the first quarter. Adaptive mixing retains ${(adaptive*100).toFixed(0)}% in the last quarter.`;
+const $ = selector => document.querySelector(selector);
+const svgNS = 'http://www.w3.org/2000/svg';
+
+function illustrate() {
+  const plate = $('.plate');
+  const replay = $('.replay');
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  for (let i = 0; i <= 42; i++) {
+    const t = i / 42;
+    const curve = ['M-15', 119 - t * 168, 'C', 185 + 110*t, -156 + 483*t,
+      325 + 60*t, 342 - 322*t, 615, 12 + 96*t].join(' ');
+    for (const angle of [0, 180]) {
+      const line = document.createElementNS(svgNS, 'path');
+      line.setAttribute('d', curve);
+      line.setAttribute('transform', 'rotate(' + angle + ' 300 280)');
+      line.setAttribute('opacity', .42 + .48*t);
+      $('#threads').append(line);
     }
   }
-  function renderRoPE() {
-    const model=data.rope[Number(select.value)];
-    for(const panel of panels.get("rope-charts")) draw(panel,model.profiles[panel.variant],model.profiles.measured,model.w1[panel.variant],`${model.name}, final rollout`);
+  function show() {
+    plate.classList.add('fading');
+    replay.hidden = reduced.matches;
   }
-  function pause() {playing=false;cancelAnimationFrame(handle);button.textContent=layer===data.depth?"Play through layers":"Continue";button.setAttribute("aria-pressed","false");}
-  function tick(now) {
-    if(!playing)return;
-    if(now-lastTime>=260){lastTime=now;layer++;renderAnimation();if(layer>=data.depth){pause();return;}}
-    handle=requestAnimationFrame(tick);
-  }
-  button.addEventListener("click",()=>{
-    if(playing){pause();return;}
-    if(layer===data.depth)layer=0;
-    playing=true;lastTime=performance.now();button.textContent="Pause";button.setAttribute("aria-pressed","true");renderAnimation();handle=requestAnimationFrame(tick);
+  replay.onclick = () => {
+    plate.classList.remove('fading');
+    void plate.offsetWidth;
+    show();
+  };
+  reduced.addEventListener('change', show);
+  const observer = new IntersectionObserver(([entry]) => {
+    if (entry.isIntersecting) {
+      observer.disconnect();
+      show();
+    }
+  }, {threshold: .4});
+  observer.observe(plate);
+}
+illustrate();
+
+const methods = [
+  ['attention', 'Attention only', 'All weight on attention', 'Baseline'],
+  ['fixed', 'Fixed residual', 'Equal weight on both branches', 'Baseline'],
+  ['adaptive', 'Adaptive residual', 'Balance measured at each layer', 'Our approach']
+];
+const series = [...methods, ['measured', 'Measured influence', 'From input gradients', 'Pretrained model']];
+const pct = value => Number((100 * value).toFixed(3)) + '%';
+const tokenShare = value => value > 0 && value < .00001 ? '<0.001%' : pct(value);
+function quarter(profile) {
+  const percent = 100 * profile.slice(0, profile.length / 4).reduce((a,b) => a+b, 0);
+  if (percent >= 99.5 && percent < 100) return 'over 99%';
+  if (percent > 0 && percent < .5) return 'under 1%';
+  return Math.round(percent) + '%';
+}
+
+function ceiling(value) {
+  const bounds = [.5, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16, 20, 25, 30, 40, 50, 60, 80, 100];
+  return (bounds.find(n => n >= value * 104) || 100) / 100;
+}
+
+function comparison(root, n) {
+  const id = root.id + '-token';
+  root.innerHTML = '<div class="plot-tools"><div class="legend"><span>Prediction</span>' +
+    '<span class="reference">Measured</span><span class="observed">Measured overlay</span></div>' +
+    '<label class="scale"><input type="checkbox">Shared scale</label></div>' +
+    '<div class="panels"></div><div class="reading"><span></span>' +
+    '<span>Smaller distances mean closer agreement.</span></div>' +
+    '<details class="inspect"><summary>Inspect a token</summary><div class="inspector">' +
+    '<label for="' + id + '">Position <span></span></label>' +
+    '<input type="range" min="1" max="' + n + '" value="' + n/2 + '" id="' + id + '">' +
+    '</div><div class="inspect-values"></div></details>';
+  const scale = root.querySelector('.scale input');
+  const inspect = root.querySelector('.inspect');
+  const range = inspect.querySelector('input');
+  const readout = inspect.querySelector('.inspect-values');
+  const rows = series.map(([,label]) => {
+    const row = document.createElement('div');
+    row.innerHTML = '<span>' + label + '</span><b></b>';
+    readout.append(row);
+    return row.querySelector('b');
   });
-  slider.addEventListener("input",()=>{pause();layer=Number(slider.value);renderAnimation();button.textContent=layer===data.depth?"Play through layers":"Continue";});
-  document.getElementById("final").addEventListener("click",()=>{layer=data.depth;pause();renderAnimation();});
-  document.addEventListener("visibilitychange",()=>{if(document.hidden)pause();});
-  data.rope.forEach((model,i)=>{const option=document.createElement("option");option.value=i;option.textContent=model.name;select.append(option);});
-  select.addEventListener("change",renderRoPE);
-  createPanels("animation-charts");createPanels("rope-charts");renderAnimation();renderRoPE();
-  let resizeTimer;
-  new ResizeObserver(()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{renderAnimation();renderRoPE();},100);}).observe(document.querySelector("main"));
-})();
+  let profiles, distances, hover = null;
+  const panels = series.map(([key, name, gloss, role]) => {
+    const reference = key === 'measured';
+    const panel = document.createElement('div');
+    panel.className = 'panel ' + key;
+    panel.innerHTML = '<div class="panel-head"><span class="role">' + role + '</span><h3>' + name + '</h3></div>' +
+      '<p class="gloss">' + gloss + '</p><svg role="img"></svg>' +
+      (reference ? '<p class="metric"><span>Reference</span><b>Final layer</b></p>' :
+        '<p class="metric"><span>Distance</span><strong></strong></p>') +
+      '<span class="tip" hidden></span>';
+    root.querySelector('.panels').append(panel);
+    const svg = panel.querySelector('svg');
+    const tip = panel.querySelector('.tip');
+    const metric = panel.querySelector('.metric strong');
+    let left, right, X, Y, bottom;
+    function draw(sharedMax) {
+      const profile = profiles[key];
+      const overlay = !reference && distances ? profiles.measured : null;
+      const limit = sharedMax || ceiling(Math.max(...profile, ...(overlay || [])));
+      const w = svg.clientWidth;
+      const h = svg.clientHeight;
+      if (!w || !h) return;
+      left = 44;
+      right = w - 13;
+      bottom = h - 25;
+      X = i => left + i / (n - 1) * (right - left);
+      Y = p => bottom - (bottom - 12) * p / limit;
+      const path = values => 'M' + values.map((p,i) => X(i).toFixed(2) + ',' + Y(p).toFixed(2)).join(' ');
+      const text = (x,y,anchor,label) => '<text class="plot-text" x="' + x + '" y="' + y +
+        '" text-anchor="' + anchor + '">' + label + '</text>';
+      const grid = [0,limit/2,limit].map(p =>
+        '<path class="grid" d="M' + left + ' ' + Y(p) + 'H' + right + '"/>' +
+        text(left-6,Y(p)+4,'end',pct(p))).join('');
+      svg.setAttribute('aria-label', name + (reference ? ' at the final layer' : '') +
+        '. First quarter of the prompt receives ' + quarter(profile) + ' of influence.' +
+        (overlay ? ' Measured share ' + quarter(overlay) + '.' : ''));
+      svg.innerHTML = grid + text(left,h-5,'middle','First') + text((left+right)/2,h-5,'middle','Middle') +
+        text(right,h-5,'middle','Last') + '<path class="' + (reference ? 'actual' : 'pred') +
+        '" d="' + path(profile) + '"/>' +
+        (overlay ? '<path class="obs" d="' + path(overlay) + '"/>' : '') +
+        '<g class="cursor" visibility="hidden"><path class="guide"/><circle class="point" r="4"/></g>';
+      if (reference) return;
+      metric.textContent = distances ? distances[key].toFixed(2) : 'At end';
+      metric.classList.toggle('pending', !distances);
+    }
+    function mark(i, hovering) {
+      const cursor = svg.querySelector('.cursor');
+      if (!cursor) return;
+      tip.hidden = !hovering;
+      cursor.setAttribute('visibility', i === null ? 'hidden' : 'visible');
+      if (i === null) return;
+      const x = X(i);
+      const value = profiles[key][i];
+      cursor.firstElementChild.setAttribute('d', 'M' + x + ' 12V' + bottom);
+      cursor.lastElementChild.setAttribute('cx', x);
+      cursor.lastElementChild.setAttribute('cy', Y(value));
+      if (hovering) {
+        tip.classList.toggle('at-left', i > n/2);
+        tip.style.top = (svg.offsetTop + 1) + 'px';
+        tip.textContent = 'Token ' + (i+1) + ' · ' + tokenShare(value) +
+          (!reference && distances ? '\nMeasured ' + tokenShare(profiles.measured[i]) : '');
+      }
+    }
+    function index(e) {
+      const x = e.clientX - svg.getBoundingClientRect().left;
+      return Math.max(0, Math.min(n-1, Math.round((x-left) * (n-1) / (right-left))));
+    }
+    svg.onpointermove = e => {
+      if (e.pointerType === 'touch') return;
+      hover = index(e);
+      showPosition();
+    };
+    svg.onpointerleave = svg.onpointercancel = () => { hover = null; showPosition(); };
+    svg.onclick = e => {
+      range.value = index(e) + 1;
+      inspect.open = true;
+      hover = null;
+      showPosition();
+      if (e.pointerType === 'touch') inspect.scrollIntoView({block: 'nearest'});
+    };
+    return {draw,mark};
+  });
+  function showPosition() {
+    if (!profiles) return;
+    const i = (inspect.open ? null : hover) ?? (Number(range.value)-1);
+    panels.forEach(panel => panel.mark(hover !== null || inspect.open ? i : null, hover !== null && !inspect.open));
+    if (!inspect.open) return;
+    inspect.querySelector('label span').textContent = (i+1) + ' / ' + n;
+    rows.forEach((row,j) => { row.textContent = tokenShare(profiles[series[j][0]][i]); });
+    range.setAttribute('aria-valuetext', (i+1) + ' of ' + n + '. ' + rows.map(row => row.previousElementSibling.textContent + ' ' + row.textContent).join(', '));
+  }
+  function draw() {
+    if (!profiles) return;
+    const shared = scale.checked;
+    // Keep the shared axis fixed across Falcon playback, including the initial point mass.
+    const limit = shared ? (root.id === 'falcon' ? 1 : ceiling(Math.max(...Object.values(profiles).flat()))) : null;
+    root.querySelector('.observed').style.visibility = distances ? 'visible' : 'hidden';
+    root.querySelector('.reading span').textContent = 'Influence by input position · ' +
+      (shared ? 'Shared vertical scale' : 'Separate vertical scales');
+    panels.forEach(panel => panel.draw(limit));
+    showPosition();
+  }
+  scale.onchange = draw;
+  range.oninput = () => { hover = null; showPosition(); };
+  inspect.ontoggle = showPosition;
+  new ResizeObserver(draw).observe(root.querySelector('.panels'));
+  return (nextProfiles, nextDistances) => {
+    profiles = nextProfiles;
+    distances = nextDistances;
+    draw();
+  };
+}
+
+function animateFalcon(data) {
+  const update = comparison($('#falcon'), data.n);
+  const play = $('#play');
+  const slider = $('#depth');
+  const status = $('#announcement');
+  const note = $('#frame-note');
+  let timer = null;
+  function show(layer) {
+    const final = layer === data.depth;
+    slider.value = layer;
+    $('#depth-value').textContent = layer + ' / ' + data.depth;
+    slider.setAttribute('aria-valuetext', layer + ' of ' + data.depth);
+    const current = Object.fromEntries(methods.map(([k]) => [k, data.frames[k][layer]]));
+    current.measured = data.measured;
+    update(current, final ? data.w1 : null);
+    note.textContent = layer === 0 ? 'Before any mixing, all influence starts at the last token.' :
+      'The first quarter of the prompt receives ' + quarter(current.attention) + ' of the influence with attention only, ' +
+      quarter(current.fixed) + ' with fixed mixing and ' + quarter(current.adaptive) + ' with adaptive mixing.' +
+      (final ? ' We measured ' + quarter(data.measured) + '.' : '');
+    play.querySelector('span').textContent = timer !== null ? 'Pause' : layer && !final ? 'Resume' : 'Play layers';
+    play.querySelector('use').setAttribute('href', timer !== null ? '#pause-icon' : '#play-icon');
+  }
+  function stop(layer) {
+    clearInterval(timer);
+    timer = null;
+    show(layer);
+    status.textContent = 'Layer ' + layer + '. ' + note.textContent;
+  }
+  play.onclick = () => {
+    if (timer !== null) return stop(Number(slider.value));
+    let layer = Number(slider.value) % data.depth;
+    timer = setInterval(() => {
+      layer++;
+      if (layer === data.depth) stop(layer);
+      else show(layer);
+    }, 290);
+    show(layer);
+    status.textContent = 'Playing from layer ' + layer;
+  };
+  slider.oninput = () => {
+    clearInterval(timer);
+    timer = null;
+    show(Number(slider.value));
+  };
+  slider.onchange = () => { status.textContent = note.textContent; };
+  $('#final').onclick = () => stop(data.depth);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && timer !== null) stop(Number(slider.value));
+  });
+  show(data.depth);
+}
+
+function compareRope(data) {
+  const update = comparison($('#rotary'), data.n);
+  const select = $('#rope-model');
+  data.rope.forEach((model,i) => select.add(new Option(model.name, i)));
+  select.onchange = () => {
+    const model = data.rope[Number(select.value)];
+    update(model.profiles, model.w1);
+    $('#model-status').textContent = model.name + '. Distances. ' +
+      methods.map(([k,label]) => label + ' ' + model.w1[k].toFixed(2)).join(', ');
+  };
+  select.onchange();
+}
+
+function mount(id, init) {
+  const section = document.getElementById(id);
+  const interactive = section.querySelector('.interactive');
+  const fallback = section.querySelector('.fallback');
+  try {
+    interactive.hidden = false;
+    init(window.POSITION_BIAS_DATA);
+    fallback.hidden = true;
+  } catch (error) {
+    interactive.hidden = true;
+    console.error('Unable to load figure', error);
+  }
+}
+if (window.POSITION_BIAS_DATA) {
+  mount('animation', animateFalcon);
+  mount('rope', compareRope);
+}
