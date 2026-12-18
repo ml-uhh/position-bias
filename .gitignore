@@ -7,7 +7,5 @@ __pycache__/
 .ruff_cache/
 *.py[cod]
 wandb/
-results/**
-!results/.gitkeep
-paper_outputs/**
-!paper_outputs/.gitkeep
+results/
+paper_outputs/
