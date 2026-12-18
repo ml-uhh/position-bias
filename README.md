@@ -7,10 +7,16 @@
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
-[Read the illustrated explanation and explore the rollout animation](https://ml-uhh.github.io/position-bias/).
-
-Code for **A Structural Theory of Position Bias in Transformers** by Hanna
-Herasimchyk, Robin Labryga, Tomislav Prusina, and Sören Laue.
+<p align="center">
+  <a href="https://ml-uhh.github.io/position-bias/">
+    <img src="docs/rollout-animation.gif" alt="Layer-by-layer rollout animation on Falcon-RW-7B" width="100%">
+  </a>
+  <br>
+  <sub>
+    <a href="https://ml-uhh.github.io/position-bias/">Layer-by-layer attention rollout</a>
+    on Falcon-RW-7B (FineWeb-Edu, 256 tokens).
+  </sub>
+</p>
 
 This repository reproduces the measurements, controlled rollouts, ablations,
 tables, and figures reported in the accompanying paper. It covers five ALiBi
@@ -131,13 +137,7 @@ contains the generated tables and figures.
 GPU selection follows the standard `CUDA_VISIBLE_DEVICES` environment
 variable. The models up to 8B run on one modern GPU, the 30B and 32B models can
 use one high-memory GPU or automatic multi-GPU placement, Qwen2.5-72B uses two
-high-memory GPUs, and BLOOM-176B uses four high-memory GPUs. The supplied Slurm
-script exposes the same stage, model, and dataset filters:
-
-```bash
-sbatch --export=ALL,STAGE=main,MODELS=qwen2.5-7b,DATASETS=fineweb-edu \
-  slurm/run_stage.sbatch
-```
+high-memory GPUs, and BLOOM-176B uses four high-memory GPUs.
 
 ## Experiment outputs
 
@@ -179,12 +179,6 @@ uv run pytest -q
 The test suite checks source-contribution kernels, rollout normalization,
 blank-out evaluation, norm-Shapley calibration, and attention-branch
 intervention semantics without downloading model weights.
-
-To create a source-only archive:
-
-```bash
-uv run python scripts/build_archive.py
-```
 
 ## Citation
 

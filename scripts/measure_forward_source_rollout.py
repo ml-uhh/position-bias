@@ -18,11 +18,14 @@ from torch import nn
 from tqdm import tqdm
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-from scripts.measure_per_sample_rope_rollout import _load_measured_profile, _normalize
 from src.main import setup_dataset
 from src.models.source_contributions import SourceContributionAttention
 from src.models.wrap import wrap_attention_layers
 from src.util.configs import EvalConfig
+from src.util.profiles import (
+    load_measured_profile as _load_measured_profile,
+    normalize_profile as _normalize,
+)
 from src.util.pydantic import load_config
 
 

@@ -12,15 +12,6 @@ from transformers.models.falcon.modeling_falcon import (
     FalconDecoderLayer,
     FalconForCausalLM,
 )
-from transformers.models.gemma2.modeling_gemma2 import (
-    Gemma2DecoderLayer,
-    Gemma2ForCausalLM,
-)
-from transformers.models.llama.modeling_llama import LlamaDecoderLayer, LlamaForCausalLM
-from transformers.models.mistral.modeling_mistral import (
-    MistralDecoderLayer,
-    MistralForCausalLM,
-)
 from transformers.models.mpt.modeling_mpt import MptBlock, MptForCausalLM
 from transformers.models.qwen2.modeling_qwen2 import Qwen2DecoderLayer, Qwen2ForCausalLM
 import wandb
@@ -265,23 +256,6 @@ def register_metric_hooks(  # noqa: C901, PLR0912
                         norm_type=norm_type,
                     ),
                 )
-        case LlamaForCausalLM():
-            for layer_idx, layer in enumerate(model.model.layers):
-                assert isinstance(layer, LlamaDecoderLayer)
-
-                hook_handles.extend(
-                    register_hooks(
-                        layer,
-                        layer.self_attn,
-                        batch_idx=batch_idx,
-                        layer_idx=layer_idx,
-                        get_attention=lambda output: output[0],
-                        get_residual=lambda input_data: input_data[0],
-                        hook_storage=hook_storage,
-                        metrics=metrics,
-                        norm_type=norm_type,
-                    ),
-                )
         case BloomForCausalLM():
             for layer_idx, layer in enumerate(model.transformer.h):
                 assert isinstance(layer, BloomBlock)
@@ -318,40 +292,6 @@ def register_metric_hooks(  # noqa: C901, PLR0912
                         batch_idx=batch_idx,
                         layer_idx=layer_idx,
                         get_attention=lambda output: output[0],
-                        get_residual=lambda input_data: input_data[0],
-                        hook_storage=hook_storage,
-                        metrics=metrics,
-                        norm_type=norm_type,
-                    ),
-                )
-        case MistralForCausalLM():
-            for layer_idx, layer in enumerate(model.model.layers):
-                assert isinstance(layer, MistralDecoderLayer)
-
-                hook_handles.extend(
-                    register_hooks(
-                        layer,
-                        layer.self_attn,
-                        batch_idx=batch_idx,
-                        layer_idx=layer_idx,
-                        get_attention=lambda output: output[0],
-                        get_residual=lambda input_data: input_data[0],
-                        hook_storage=hook_storage,
-                        metrics=metrics,
-                        norm_type=norm_type,
-                    ),
-                )
-        case Gemma2ForCausalLM():
-            for layer_idx, layer in enumerate(model.model.layers):
-                assert isinstance(layer, Gemma2DecoderLayer)
-
-                hook_handles.extend(
-                    register_hooks(
-                        layer,
-                        layer.post_attention_layernorm,
-                        batch_idx=batch_idx,
-                        layer_idx=layer_idx,
-                        get_attention=lambda output: output,
                         get_residual=lambda input_data: input_data[0],
                         hook_storage=hook_storage,
                         metrics=metrics,

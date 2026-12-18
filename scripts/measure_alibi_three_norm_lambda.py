@@ -18,10 +18,13 @@ import torch
 from torch import nn
 from tqdm import tqdm
 
-from scripts.measure_per_sample_rope_rollout import _load_measured_profile, _normalize
 from src.main import close_dataloader_iterator, load_model, setup_dataset
 from src.rollout.main import ModelConfig, compute_model_results
 from src.util.configs import EvalConfig
+from src.util.profiles import (
+    load_measured_profile as _load_measured_profile,
+    normalize_profile as _normalize,
+)
 from src.util.pydantic import load_config
 
 
