@@ -17,7 +17,7 @@ run_alibi_rollout() {
     echo "Skipping existing ALiBi rollout: ${output_dir}"
     return 0
   fi
-  uv run --env-file .env -m src.rollout.alibi \
+  uv run -m src.rollout.alibi \
     --eval-config "${eval_config}" \
     --rollout-config "${rollout_config}" \
     --measured-profile "${measured_profile}" \
@@ -30,7 +30,7 @@ run_rope_rollout() {
   local measured_profile="$3"
   local output_dir="$4"
   if [[ ! -f "${output_dir}/forward_source_profiles.npz" ]]; then
-    uv run --env-file .env -m src.rollout.rope \
+    uv run -m src.rollout.rope \
       --eval-config "${eval_config}" \
       --rollout-config "${rollout_config}" \
       --measured-profile "${measured_profile}" \
@@ -39,7 +39,7 @@ run_rope_rollout() {
     echo "Skipping existing RoPE rollout: ${output_dir}"
   fi
   if [[ ! -f "${output_dir}/approximation_ladder_metrics.csv" ]]; then
-    uv run --env-file .env -m src.rollout.approximations "${output_dir}"
+    uv run -m src.rollout.approximations "${output_dir}"
   fi
 }
 
@@ -52,7 +52,7 @@ run_rope_diagnostic() {
     echo "Skipping existing RoPE diagnostic rollout: ${output_dir}"
     return 0
   fi
-  uv run --env-file .env -m src.rollout.rope \
+  uv run -m src.rollout.rope \
     --eval-config "${eval_config}" \
     --rollout-config "${rollout_config}" \
     --variant-set diagnostic \
@@ -67,7 +67,7 @@ run_alibi_monotonicity() {
     echo "Skipping existing ALiBi monotonicity: ${output_csv}"
     return 0
   fi
-  uv run --env-file .env -m src.rollout.monotonicity \
+  uv run -m src.rollout.monotonicity \
     --rollout-config "${rollout_config}" \
     --output "${output_csv}"
 }
@@ -77,14 +77,14 @@ run_rope_monotonicity() {
   local rollout_config="$2"
   local output_dir="$3"
   if [[ ! -f "${output_dir}/transport_kernels.npz" ]]; then
-    uv run --env-file .env -m src.rollout.rope \
+    uv run -m src.rollout.rope \
       --eval-config "${eval_config}" \
       --rollout-config "${rollout_config}" \
       --kernel-only \
       --output-dir "${output_dir}"
   fi
   if [[ ! -f "${output_dir}/monotonicity.csv" ]]; then
-    uv run --env-file .env -m src.rollout.monotonicity \
+    uv run -m src.rollout.monotonicity \
       --profiles "${output_dir}/transport_kernels.npz" \
       --kernel-key mean_forward_alti_attention \
       --output "${output_dir}/monotonicity.csv"
@@ -99,7 +99,7 @@ run_blankout() {
     echo "Skipping existing blank-out validation: ${output_dir}"
     return 0
   fi
-  uv run --env-file .env -m src.blankout.main \
+  uv run -m src.blankout.main \
     --eval-config "${eval_config}" \
     --output-dir "${output_dir}" \
     --rollout-profiles "${rollout_profiles}" \
@@ -231,4 +231,4 @@ run_blankout config/empirical/rope/fineweb-edu/256/smollm3-3b-base.yaml results/
 # ---------------------------------------------------------------------------
 # 6. Render paper tables and figures
 # ---------------------------------------------------------------------------
-uv run --env-file .env -m src.visualization.render
+uv run -m src.visualization.render

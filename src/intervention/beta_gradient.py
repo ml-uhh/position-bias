@@ -10,7 +10,7 @@ so every real beta=1.0 run is self-checking rather than relying only on a separa
 
 Run, e.g.::
 
-    CUDA_VISIBLE_DEVICES=1 uv run --env-file .env \
+    CUDA_VISIBLE_DEVICES=1 uv run \
         -m src.intervention.beta_gradient \
         --config config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml \
         --manifest results/intervention/prompt_manifest.pt \

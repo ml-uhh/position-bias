@@ -8,7 +8,7 @@ requires the *same* prompts and the *same* target IDs across beta=0.8/1.0/1.2.
 
 Run, e.g.::
 
-    CUDA_VISIBLE_DEVICES=0 uv run --env-file .env \
+    CUDA_VISIBLE_DEVICES=0 uv run \
         -m src.intervention.make_manifest \
         --config config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml \
         --num-prompts 128 --seed 42 \

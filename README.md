@@ -68,12 +68,11 @@ The environment is managed with [uv](https://docs.astral.sh/uv/):
 
 ```bash
 uv sync
-cp .env.example .env
 ```
 
-Set `HF_TOKEN` in `.env` if a Hugging Face access token is required in your
-environment. Model weights and datasets are read from the Hugging Face Hub and
-cached under `HF_HOME`.
+Model weights and datasets are read from the Hugging Face Hub using your
+standard Hugging Face cache (or `HF_HOME` if exported). Set `HF_TOKEN` or run
+`hf auth login` if access tokens are needed in your environment.
 
 ## Configuration
 
@@ -121,37 +120,37 @@ steps whose output files already exist:
 
 ### Single-model and standalone commands
 
-Run individual experiments directly via `uv run --env-file .env -m src.<module>`:
+Run individual experiments directly via `uv run -m src.<module>`:
 
 ```bash
 # Standalone measurement / theoretical rollout examples
-uv run --env-file .env -m src.main config/empirical/example.yaml
-uv run --env-file .env -m src.rollout.main config/rollout/example.yaml
+uv run -m src.main config/empirical/example.yaml
+uv run -m src.rollout.main config/rollout/example.yaml
 
 # Output-probability attribution for one model and dataset
-uv run --env-file .env -m src.attribution.main \
+uv run -m src.attribution.main \
   config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml \
   results/fineweb-edu/256/qwen2.5-7b/attribution \
   --seed 42 --checkpoint-every 25
 
 # ALiBi rollout (evaluates original & three-norm lambda schedules)
-uv run --env-file .env -m src.rollout.alibi \
+uv run -m src.rollout.alibi \
   --eval-config config/empirical/alibi/fineweb-edu/256/falcon-rw-7b.yaml \
   --rollout-config config/rollout/alibi/256/falcon-rw-7b.yaml \
   --measured-profile results/fineweb-edu/256/falcon-rw-7b/attribution/output_prob_input_grad_l2_mean.npy \
   --output-dir results/fineweb-edu/256/falcon-rw-7b/rollout
 
 # RoPE forward-source rollout and approximation ladder
-uv run --env-file .env -m src.rollout.rope \
+uv run -m src.rollout.rope \
   --eval-config config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml \
   --rollout-config config/rollout/rope/256/qwen2.5-7b.yaml \
   --measured-profile results/fineweb-edu/256/qwen2.5-7b/attribution/output_prob_input_grad_l2_mean.npy \
   --output-dir results/fineweb-edu/256/qwen2.5-7b/rollout
-uv run --env-file .env -m src.rollout.approximations \
+uv run -m src.rollout.approximations \
   results/fineweb-edu/256/qwen2.5-7b/rollout
 
 # RoPE mixing-schedule diagnostic ablation
-uv run --env-file .env -m src.rollout.rope \
+uv run -m src.rollout.rope \
   --eval-config config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml \
   --rollout-config config/rollout/rope/256/qwen2.5-7b.yaml \
   --variant-set diagnostic \
@@ -159,45 +158,45 @@ uv run --env-file .env -m src.rollout.rope \
   --output-dir results/fineweb-edu/256/qwen2.5-7b/rollout_diagnostic
 
 # Stochastic monotonicity verification (override --num-batches 10000 for larger runs)
-uv run --env-file .env -m src.rollout.monotonicity \
+uv run -m src.rollout.monotonicity \
   --rollout-config config/rollout/alibi/256/falcon-rw-7b.yaml \
   --output results/fineweb-edu/256/falcon-rw-7b/monotonicity.csv
-uv run --env-file .env -m src.rollout.rope \
+uv run -m src.rollout.rope \
   --eval-config config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml \
   --rollout-config config/rollout/rope/256/qwen2.5-7b.yaml \
   --kernel-only \
   --output-dir results/fineweb-edu/256/qwen2.5-7b/monotonicity/samples-1000
-uv run --env-file .env -m src.rollout.monotonicity \
+uv run -m src.rollout.monotonicity \
   --profiles results/fineweb-edu/256/qwen2.5-7b/monotonicity/samples-1000/transport_kernels.npz \
   --kernel-key mean_forward_alti_attention \
   --output results/fineweb-edu/256/qwen2.5-7b/monotonicity/samples-1000/monotonicity.csv
 
 # Matched-prompt token blank-out validation (100 prompts)
-uv run --env-file .env -m src.blankout.main \
+uv run -m src.blankout.main \
   --eval-config config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml \
   --rollout-profiles results/fineweb-edu/256/qwen2.5-7b/rollout/forward_source_profiles.npz \
   --output-dir results/fineweb-edu/256/qwen2.5-7b/blankout \
   --num-samples 100 --checkpoint-every 25 --seed 42
 
 # Attention-branch beta intervention pipeline (repeat beta_gradient for 0.8, 1.0, 1.2)
-uv run --env-file .env -m src.intervention.make_manifest \
+uv run -m src.intervention.make_manifest \
   --config config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml \
   --num-prompts 1024 --seed 42 --output results/intervention/mpt-7b/prompt_manifest.pt
-uv run --env-file .env -m src.intervention.shapley_baseline \
+uv run -m src.intervention.shapley_baseline \
   --config config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml \
   --manifest results/intervention/mpt-7b/prompt_manifest.pt \
   --output results/intervention/mpt-7b/baseline_branch_stats.pt
-uv run --env-file .env -m src.intervention.beta_gradient \
+uv run -m src.intervention.beta_gradient \
   --config config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml \
   --manifest results/intervention/mpt-7b/prompt_manifest.pt \
   --beta 0.8 --output-dir results/intervention/mpt-7b/beta_0.8 --seed 42
-uv run --env-file .env -m src.intervention.beta_report \
+uv run -m src.intervention.beta_report \
   --root results/intervention/mpt-7b \
   --baseline-rollout-config config/rollout/alibi/256/mpt-7b.yaml \
   --branch-stats results/intervention/mpt-7b/baseline_branch_stats.pt
 
 # Regenerate CSV/LaTeX tables and PDF/PNG figures
-uv run --env-file .env -m src.visualization.render
+uv run -m src.visualization.render
 ```
 
 The attribution, blank-out, and RoPE rollout stages write resumable checkpoints

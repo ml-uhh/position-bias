@@ -6,7 +6,7 @@ set -euo pipefail
 # YAML configs under config/empirical/.
 #
 # For the standalone hidden-state/QK/attention-stats runner, invoke:
-#   uv run --env-file .env -m src.main config/empirical/example.yaml
+#   uv run -m src.main config/empirical/example.yaml
 
 run_attribution() {
   local config="$1"
@@ -15,7 +15,7 @@ run_attribution() {
     echo "Skipping existing attribution: ${output_dir}"
     return 0
   fi
-  uv run --env-file .env -m src.attribution.main \
+  uv run -m src.attribution.main \
     "${config}" \
     "${output_dir}" \
     --seed 42 \
