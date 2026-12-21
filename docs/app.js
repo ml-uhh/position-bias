@@ -280,14 +280,25 @@ function animateFalcon(data) {
   show(data.depth);
 }
 
-function compareRope(data) {
+function compareModels(data) {
   const update = comparison($('#rotary'), data.n);
   const select = $('#rope-model');
-  data.rope.forEach((model,i) => select.add(new Option(model.name, i)));
+  const meta = $('#model-meta');
+  const groups = new Map();
+  data.models.forEach((model, i) => {
+    if (!groups.has(model.group)) {
+      const optgroup = document.createElement('optgroup');
+      optgroup.label = model.group;
+      groups.set(model.group, optgroup);
+      select.append(optgroup);
+    }
+    groups.get(model.group).append(new Option(model.name, i));
+  });
   select.onchange = () => {
-    const model = data.rope[Number(select.value)];
+    const model = data.models[Number(select.value)];
     update(model.profiles, model.w1);
-    $('#model-status').textContent = model.name + '. Distances. ' +
+    meta.textContent = model.encoding + ' · FineWeb-Edu · ' + data.n + ' tokens';
+    $('#model-status').textContent = model.name + ' (' + model.encoding + '). Distances. ' +
       methods.map(([k,label]) => label + ' ' + model.w1[k].toFixed(2)).join(', ');
   };
   select.onchange();
@@ -308,7 +319,7 @@ function mount(id, init) {
 }
 if (window.POSITION_BIAS_DATA) {
   mount('animation', animateFalcon);
-  mount('rope', compareRope);
+  mount('rope', compareModels);
 }
 
 const citeDialog = $('#cite-dialog');

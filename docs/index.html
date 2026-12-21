@@ -142,10 +142,10 @@
       <div class="wrap">
         <div class="section-head">
           <h2 id="rope-title">Does the pattern hold with RoPE?</h2>
-          <p>ALiBi adds a distance penalty to attention scores. Rotary position embeddings (RoPE) encode position by rotating queries and keys. Compare the final predictions with measured influence in five models that use RoPE.</p>
+          <p>ALiBi adds a distance penalty to attention scores. Rotary position embeddings (RoPE) encode position by rotating queries and keys. Compare the final predictions with measured influence across ten models from the paper.</p>
         </div>
         <div class="interactive" hidden>
-          <div class="figure-line"><label>Model <select id="rope-model"></select></label><span>FineWeb-Edu · 256 tokens</span></div>
+          <div class="figure-line"><label>Model <select id="rope-model"></select></label><span id="model-meta">RoPE · FineWeb-Edu · 256 tokens</span></div>
           <div id="rotary"></div>
           <p class="sr" role="status" id="model-status"></p>
         </div>
