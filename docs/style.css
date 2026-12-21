@@ -89,6 +89,8 @@ h3{font-size:clamp(18px,1.68vw,24px);line-height:1.2;font-weight:680;letter-spac
 .gloss{font-size:clamp(15px,1.3vw,16px);color:var(--soft);margin-top:4px;line-height:1.3}
 .panel svg{display:block;overflow:visible;width:100%;height:214px;touch-action:pan-y;margin:8px 0;cursor:crosshair}
 .plot-text{font:14px var(--sans);font-variant-numeric:tabular-nums;fill:var(--soft)}
+.plot-text.shifted{animation:tick-shift .6s ease-out}
+@keyframes tick-shift{0%,35%{fill:var(--series);font-weight:660}100%{fill:var(--soft);font-weight:400}}
 .grid{stroke:#bacdc3;stroke-width:1}
 .pred,.obs,.actual{fill:none;stroke:var(--series);stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
 .obs{stroke:#182726;stroke-width:1.6;stroke-dasharray:4 4;stroke-linecap:butt}
@@ -183,5 +185,5 @@ footer a:hover{color:#a7eed1}
   .inspector{gap:6px}.inspector label{min-width:112px;font-size:16px}
 }
 @media(max-width:360px){.panel-head{flex-wrap:wrap;row-gap:0}.brand svg{display:none}.transport{grid-template-columns:108px 1fr auto}.transport .cta{width:108px;padding-inline:4px}h1{font-size:37px}.metric span{font-size:12px}}
-@media(prefers-reduced-motion:reduce){.plate.fading .middle{animation:none;opacity:.65}*{transition:none!important}}
+@media(prefers-reduced-motion:reduce){.plate.fading .middle{animation:none;opacity:.65}.plot-text.shifted{animation:none}*{transition:none!important}}
 @media print{.transport,.scale,.cta,.replay,.inspect,footer nav{display:none}.panel{break-inside:avoid}.opening{grid-template-columns:1fr}.plate{color:var(--ink);background:white;aspect-ratio:auto}.engraving{display:none}.plate .middle{color:var(--green);opacity:1!important;animation:none!important}}

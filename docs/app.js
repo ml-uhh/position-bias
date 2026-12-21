@@ -54,8 +54,9 @@ function quarter(profile) {
   return Math.round(percent) + '%';
 }
 
-function ceiling(value) {
-  const bounds = [.5, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16, 20, 25, 30, 40, 50, 60, 80, 100];
+const fineBounds = [.5, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16, 20, 25, 30, 40, 50, 60, 80, 100];
+const playbackBounds = [4, 20, 100];
+function ceiling(value, bounds = fineBounds) {
   return (bounds.find(n => n >= value * 104) || 100) / 100;
 }
 
@@ -81,6 +82,7 @@ function comparison(root, n) {
     return row.querySelector('b');
   });
   let profiles, distances, hover = null;
+  const panelBounds = root.id === 'falcon' ? playbackBounds : fineBounds;
   const panels = series.map(([key, name, gloss, role]) => {
     const reference = key === 'measured';
     const panel = document.createElement('div');
@@ -94,25 +96,27 @@ function comparison(root, n) {
     const svg = panel.querySelector('svg');
     const tip = panel.querySelector('.tip');
     const metric = panel.querySelector('.metric strong');
-    let left, right, X, Y, bottom;
+    let left, right, X, Y, bottom, lastLimit = null;
     function draw(sharedMax) {
       const profile = profiles[key];
       const overlay = !reference && distances ? profiles.measured : null;
-      const limit = sharedMax || ceiling(Math.max(...profile, ...(overlay || [])));
+      const limit = sharedMax || ceiling(Math.max(...profile, ...(overlay || [])), panelBounds);
       const w = svg.clientWidth;
       const h = svg.clientHeight;
       if (!w || !h) return;
+      const shifted = lastLimit !== null && limit !== lastLimit;
+      lastLimit = limit;
       left = 44;
       right = w - 13;
       bottom = h - 25;
       X = i => left + i / (n - 1) * (right - left);
       Y = p => bottom - (bottom - 12) * p / limit;
       const path = values => 'M' + values.map((p,i) => X(i).toFixed(2) + ',' + Y(p).toFixed(2)).join(' ');
-      const text = (x,y,anchor,label) => '<text class="plot-text" x="' + x + '" y="' + y +
-        '" text-anchor="' + anchor + '">' + label + '</text>';
+      const text = (x,y,anchor,label,cls) => '<text class="plot-text' + (cls ? ' ' + cls : '') +
+        '" x="' + x + '" y="' + y + '" text-anchor="' + anchor + '">' + label + '</text>';
       const grid = [0,limit/2,limit].map(p =>
         '<path class="grid" d="M' + left + ' ' + Y(p) + 'H' + right + '"/>' +
-        text(left-6,Y(p)+4,'end',pct(p))).join('');
+        text(left-6,Y(p)+4,'end',pct(p),p > 0 && shifted ? 'shifted' : '')).join('');
       svg.setAttribute('aria-label', name + (reference ? ' at the final layer' : '') +
         '. First quarter of the prompt receives ' + quarter(profile) + ' of influence.' +
         (overlay ? ' Measured share ' + quarter(overlay) + '.' : ''));
