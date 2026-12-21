@@ -126,8 +126,20 @@ footer{background:var(--ink);color:var(--paper);padding:46px 0}
 .paper-title{display:inline-flex;align-items:baseline;gap:14px;font-size:clamp(22px,2.3vw,34px);text-decoration:none}
 .paper-title svg{width:.68em;height:.68em;flex:none}
 footer nav{margin-top:18px;flex-wrap:wrap;gap:0 24px}
-footer nav a{display:inline-flex;align-items:center;min-height:44px;font-size:16px;font-weight:500}
-footer a:hover{color:#a7eed1}
+footer nav a,footer nav button{display:inline-flex;align-items:center;min-height:44px;font-size:16px;font-weight:500;text-decoration:underline;text-underline-offset:.2em;text-decoration-thickness:1px}
+footer a:hover,footer nav button:hover{color:#a7eed1}
+footer a:focus-visible,footer nav button:focus-visible{outline-color:#a7eed1}
+.cite-dialog{width:min(860px,calc(100% - 32px));padding:0;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);box-shadow:0 20px 50px rgba(17,47,43,.28)}
+.cite-dialog::backdrop{background:rgba(17,47,43,.52);backdrop-filter:blur(2px)}
+.cite-body{padding:24px 26px}
+.cite-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+.cite-dialog h3{font-family:var(--serif);font-size:28px;font-weight:455;line-height:1.1;letter-spacing:-.02em}
+.cite-close{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;min-height:40px;border-radius:6px;color:var(--soft);font-size:20px}
+.cite-close:hover{color:var(--ink);background:var(--field)}
+.cite-label{font-size:13px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--green);margin-bottom:8px}
+.cite-dialog pre{margin:0;padding:14px 16px;background:var(--field);border:1px solid var(--line);border-radius:6px;overflow-x:auto;font:13.5px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--ink)}
+.cite-actions{display:flex;justify-content:flex-end;margin-top:16px}
+.cite-actions .cta{min-height:42px;padding:8px 18px;font-size:15px}
 @media(min-width:1500px){.opening{gap:5%}}
 @media(max-width:1000px){
   .opening{gap:4%}h1{font-size:clamp(42px,5.35vw,54px)}
@@ -185,7 +197,8 @@ footer a:hover{color:#a7eed1}
   .figure-line label select{min-width:0;max-width:80%}
   .equation{font-size:22px}.inspect-values{gap:8px}
   .inspector{gap:6px}.inspector label{min-width:112px;font-size:16px}
+  .cite-body{padding:18px}.cite-dialog pre{font-size:12.5px;padding:12px}
 }
 @media(max-width:360px){.panel-head{flex-wrap:wrap;row-gap:0}.brand svg{display:none}.transport{grid-template-columns:108px 1fr auto}.transport .cta{width:108px;padding-inline:4px}h1{font-size:37px}.metric span{font-size:12px}}
 @media(prefers-reduced-motion:reduce){.plate.fading .middle{animation:none;opacity:.65}.plot-text.shifted{animation:none}*{transition:none!important}}
-@media print{.transport,.scale,.cta,.replay,.inspect,footer nav{display:none}.panel{break-inside:avoid}.opening{grid-template-columns:1fr}.plate{color:var(--ink);background:white;aspect-ratio:auto}.engraving{display:none}.plate .middle{color:var(--green);opacity:1!important;animation:none!important}}
+@media print{.transport,.scale,.cta,.replay,.inspect,footer nav,.cite-dialog{display:none}.panel{break-inside:avoid}.opening{grid-template-columns:1fr}.plate{color:var(--ink);background:white;aspect-ratio:auto}.engraving{display:none}.plate .middle{color:var(--green);opacity:1!important;animation:none!important}}

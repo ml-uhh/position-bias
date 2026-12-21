@@ -310,3 +310,42 @@ if (window.POSITION_BIAS_DATA) {
   mount('animation', animateFalcon);
   mount('rope', compareRope);
 }
+
+const citeDialog = $('#cite-dialog');
+const citeOpen = $('#cite-open');
+const citeClose = $('#cite-close');
+const copyBib = $('#copy-bib');
+if (citeDialog && citeOpen) {
+  let resetTimer = null;
+  citeOpen.onclick = () => citeDialog.showModal();
+  if (citeClose) citeClose.onclick = () => citeDialog.close();
+  citeDialog.onclick = (e) => { if (e.target === citeDialog) citeDialog.close(); };
+  citeDialog.addEventListener('close', () => {
+    clearTimeout(resetTimer);
+    if (copyBib) copyBib.textContent = 'Copy BibTeX';
+  });
+  if (copyBib) {
+    copyBib.onclick = async () => {
+      const bib = $('#bibtex');
+      const text = bib.textContent;
+      let ok = false;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        try {
+          await navigator.clipboard.writeText(text);
+          ok = true;
+        } catch {}
+      }
+      if (!ok) {
+        const range = document.createRange();
+        range.selectNodeContents(bib);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        try { ok = document.execCommand('copy'); } catch {}
+      }
+      clearTimeout(resetTimer);
+      copyBib.textContent = ok ? 'Copied' : 'Select & copy';
+      resetTimer = setTimeout(() => { copyBib.textContent = 'Copy BibTeX'; }, 1800);
+    };
+  }
+}

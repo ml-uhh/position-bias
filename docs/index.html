@@ -139,8 +139,26 @@
   <footer>
     <div class="wrap">
       <a class="paper-title" href="https://arxiv.org/abs/2602.16837">A Structural Theory of Position Bias in Transformers<svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
-      <nav aria-label="Research materials"><a href="https://github.com/ml-uhh/position-bias">Code</a><a href="lost-in-the-middle.gif">Opening GIF</a><a href="rollout-animation.gif">Rollout GIF</a></nav>
+      <nav aria-label="Research materials"><a href="https://github.com/ml-uhh/position-bias">Code</a><button type="button" id="cite-open">Cite</button><a href="lost-in-the-middle.gif">Opening GIF</a><a href="rollout-animation.gif">Rollout GIF</a></nav>
     </div>
   </footer>
+  <dialog class="cite-dialog" id="cite-dialog" aria-labelledby="cite-title">
+    <div class="cite-body">
+      <div class="cite-head">
+        <h3 id="cite-title">Cite</h3>
+        <button type="button" class="cite-close" id="cite-close" aria-label="Close"><svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 6 18 18M18 6 6 18"/></svg></button>
+      </div>
+      <p class="cite-label">BibTeX</p>
+      <pre><code id="bibtex">@inproceedings{herasimchyk2027positionbias,
+  title     = {A Structural Theory of Position Bias in Transformers},
+  author    = {Herasimchyk, Hanna and Labryga, Robin and Prusina, Tomislav and Laue, Sören},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2027}
+}</code></pre>
+      <div class="cite-actions">
+        <button type="button" class="cta" id="copy-bib">Copy BibTeX</button>
+      </div>
+    </div>
+  </dialog>
 </body>
 </html>
