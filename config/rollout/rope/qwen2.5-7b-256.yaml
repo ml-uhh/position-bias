@@ -1,0 +1,7 @@
+sequence_length: 256
+num_layers: 28
+model_id: Qwen/Qwen2.5-7B
+variant_set: paper
+query_chunk_size: 16
+checkpoint_every: 25
+save_dir: ./results/rollout/rope/qwen2.5-7b-256/

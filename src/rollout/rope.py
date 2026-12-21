@@ -10,6 +10,7 @@ from typing import Annotated, Any, Literal, Protocol, cast
 
 import matplotlib.pyplot as plt
 import numpy as np
+import pydantic
 import structlog
 import torch
 from torch import nn
@@ -48,6 +49,40 @@ class ForwardSourceAttention(SourceContributionAttention, Protocol):
 
 HookOutput = torch.Tensor | tuple[torch.Tensor, ...]
 VariantSet = Literal["paper", "diagnostic"]
+
+
+class RopeRolloutConfig(pydantic.BaseModel):
+    """Configuration for forward source-vector rollout on a causal RoPE model."""
+
+    sequence_length: pydantic.PositiveInt = pydantic.Field(
+        description="Sequence length (number of tokens)",
+    )
+    num_layers: pydantic.PositiveInt = pydantic.Field(
+        description="Expected number of transformer decoder layers",
+    )
+    model_id: str = pydantic.Field(
+        description="Hugging Face model identifier",
+    )
+    variant_set: VariantSet = pydantic.Field(
+        default="paper",
+        description="Rollout variant suite ('paper' or 'diagnostic')",
+    )
+    query_chunk_size: pydantic.PositiveInt = pydantic.Field(
+        default=16,
+        description="Chunk size along the query axis",
+    )
+    checkpoint_every: pydantic.NonNegativeInt = pydantic.Field(
+        default=25,
+        description="Save restart state every N batches (0 disables)",
+    )
+    save_dir: Path | None = pydantic.Field(
+        default=None,
+        description="Default output directory when --output-dir is omitted",
+    )
+
+    model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
+
+
 _NORMALIZATION_EPSILON = 1e-30
 
 _DIAGNOSTIC_NAMES = [
@@ -89,8 +124,7 @@ def _save_input_cache(
         {
             "signature": signature,
             "batches": [
-                {key: value.detach().cpu() for key, value in batch.items()}
-                for batch in batches
+                {key: value.detach().cpu() for key, value in batch.items()} for batch in batches
             ],
         },
         path,
@@ -168,26 +202,63 @@ def _accumulate_mixed_kernel_sum(
 
 def main(  # noqa: C901, PLR0912, PLR0915
     eval_config: Annotated[Path, typer.Option("--eval-config", help="Path to an EvalConfig YAML.")],
-    output_dir: Annotated[Path, typer.Option("--output-dir", help="Directory for rollout outputs.")],
+    output_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--output-dir",
+            help="Directory for rollout outputs (defaults to rollout_config.save_dir).",
+        ),
+    ] = None,
+    rollout_config: Annotated[
+        Path | None,
+        typer.Option(
+            "--rollout-config",
+            help="Optional RopeRolloutConfig YAML defining RoPE rollout settings.",
+        ),
+    ] = None,
     measured_profile: Annotated[
         Path | None,
-        typer.Option("--measured-profile", help="Measured profile (.npy/.pt); required unless --kernel-only."),
+        typer.Option(
+            "--measured-profile", help="Measured profile (.npy/.pt); required unless --kernel-only."
+        ),
     ] = None,
-    num_batches: Annotated[int, typer.Option("--num-batches", help="Number of batches to process.")] = 1000,
-    skip_batches: Annotated[int, typer.Option("--skip-batches", help="Number of initial batches to skip.")] = 0,
-    query_chunk_size: Annotated[int, typer.Option("--query-chunk-size", help="Chunk size along query axis.")] = 16,
+    num_batches: Annotated[
+        int | None,
+        typer.Option(
+            "--num-batches",
+            help="Number of batches to process (defaults to eval_config.num_batches).",
+        ),
+    ] = None,
+    skip_batches: Annotated[
+        int, typer.Option("--skip-batches", help="Number of initial batches to skip.")
+    ] = 0,
+    query_chunk_size: Annotated[
+        int | None,
+        typer.Option(
+            "--query-chunk-size",
+            help="Chunk size along query axis (defaults to rollout_config or 16).",
+        ),
+    ] = None,
     variant_set: Annotated[
-        VariantSet,
-        typer.Option("--variant-set", help="Use the three paper variants or the full diagnostic suite."),
-    ] = "paper",
+        VariantSet | None,
+        typer.Option(
+            "--variant-set",
+            help="Use the three paper variants or the full diagnostic suite.",
+        ),
+    ] = None,
     kernel_only: Annotated[
         bool,
-        typer.Option("--kernel-only", help="Only average unmixed projection-aware transport kernels."),
+        typer.Option(
+            "--kernel-only", help="Only average unmixed projection-aware transport kernels."
+        ),
     ] = False,
     checkpoint_every: Annotated[
-        int,
-        typer.Option("--checkpoint-every", help="Save restart state every N batches (0 disables)."),
-    ] = 25,
+        int | None,
+        typer.Option(
+            "--checkpoint-every",
+            help="Save restart state every N batches (0 disables).",
+        ),
+    ] = None,
     checkpoint_path: Annotated[
         Path | None,
         typer.Option("--checkpoint-path", help="Override checkpoint path."),
@@ -206,23 +277,61 @@ def main(  # noqa: C901, PLR0912, PLR0915
     ] = 8,
 ) -> None:
     """Run the forward source-contribution rollout experiment for RoPE models."""
+    cfg = load_config(eval_config, EvalConfig)
+    rcfg = (
+        load_config(rollout_config, RopeRolloutConfig) if rollout_config is not None else None
+    )
+    if rcfg is not None:
+        if rcfg.sequence_length != cfg.sequence_length:
+            raise ValueError("Evaluation and rollout sequence lengths differ")
+        if rcfg.model_id != cfg.hf_model_config.model_id:
+            raise ValueError("Evaluation and rollout model IDs differ")
+
+    resolved_output_dir = (
+        output_dir if output_dir is not None else (rcfg.save_dir if rcfg is not None else None)
+    )
+    if resolved_output_dir is None:
+        raise ValueError("--output-dir is required when --rollout-config has no save_dir")
+    output_dir = resolved_output_dir
+    num_batches = cfg.num_batches if num_batches is None else num_batches
+    query_chunk_size = (
+        (rcfg.query_chunk_size if rcfg is not None else 16)
+        if query_chunk_size is None
+        else query_chunk_size
+    )
+    variant_set = (
+        (rcfg.variant_set if rcfg is not None else "paper")
+        if variant_set is None
+        else variant_set
+    )
+    checkpoint_every = (
+        (rcfg.checkpoint_every if rcfg is not None else 25)
+        if checkpoint_every is None
+        else checkpoint_every
+    )
+
     if not kernel_only and measured_profile is None:
         raise ValueError("--measured-profile is required unless --kernel-only is set")
     if checkpoint_every < 0:
         raise ValueError("--checkpoint-every must be nonnegative")
+    if query_chunk_size < 1:
+        raise ValueError("--query-chunk-size must be positive")
     if cpu_threads < 0:
         raise ValueError("--cpu-threads must be nonnegative")
     if cpu_threads:
         torch.set_num_threads(cpu_threads)
     os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
-    cfg = load_config(eval_config, EvalConfig)
     output_dir.mkdir(parents=True, exist_ok=True)
     ckpt_path = checkpoint_path or (output_dir / "rollout_checkpoint.pt")
     cache_path = input_cache or (output_dir / "tokenized_inputs.pt")
     model, tokenizer = load_causal_lm(cfg, eager_attention=True, wrap_attention=True)
     layers = model.model.layers  # type: ignore[attr-defined]
     num_layers = len(layers)
+    if rcfg is not None and rcfg.num_layers != num_layers:
+        raise ValueError(
+            f"Rollout config expects {rcfg.num_layers} layers, model has {num_layers}",
+        )
     sequence_length = cfg.sequence_length
     run_signature = {
         "model_id": cfg.hf_model_config.model_id,
@@ -339,8 +448,12 @@ def main(  # noqa: C901, PLR0912, PLR0915
     }
     profile_sums = {name: torch.zeros(sequence_length, dtype=torch.float64) for name in names}
     base_kernel_sums = {
-        "standard_attention": torch.zeros(num_layers, sequence_length, sequence_length, dtype=torch.float64),
-        "forward_alti_attention": torch.zeros(num_layers, sequence_length, sequence_length, dtype=torch.float64),
+        "standard_attention": torch.zeros(
+            num_layers, sequence_length, sequence_length, dtype=torch.float64
+        ),
+        "forward_alti_attention": torch.zeros(
+            num_layers, sequence_length, sequence_length, dtype=torch.float64
+        ),
     }
     lambda_sum = torch.zeros(num_layers, dtype=torch.float64)
     lambda_sq_sum = torch.zeros(num_layers, dtype=torch.float64)
@@ -532,7 +645,9 @@ def main(  # noqa: C901, PLR0912, PLR0915
             batch_lambdas = torch.stack(lambda_layers, dim=1)
             batch_three_norm_lambdas = torch.stack(three_norm_lambda_layers, dim=1)
             batch_token_three_norm_lambdas = torch.stack(token_three_norm_lambda_layers, dim=1)
-            batch_mean_norm_three_norm_lambdas = torch.stack(mean_norm_three_norm_lambda_layers, dim=1)
+            batch_mean_norm_three_norm_lambdas = torch.stack(
+                mean_norm_three_norm_lambda_layers, dim=1
+            )
 
             if variant_set == "paper":
                 paper_variant_lambdas = {
@@ -548,8 +663,12 @@ def main(  # noqa: C901, PLR0912, PLR0915
                     names[3]: _mix_raw_attention(raw, batch_mean_norm_three_norm_lambdas),
                     names[4]: _mix_raw_attention(contribution_attention, batch_lambdas),
                     names[5]: _mix_raw_attention(contribution_attention, batch_three_norm_lambdas),
-                    names[6]: _mix_raw_attention(contribution_attention, batch_token_three_norm_lambdas),
-                    names[7]: _mix_raw_attention(contribution_attention, batch_mean_norm_three_norm_lambdas),
+                    names[6]: _mix_raw_attention(
+                        contribution_attention, batch_token_three_norm_lambdas
+                    ),
+                    names[7]: _mix_raw_attention(
+                        contribution_attention, batch_mean_norm_three_norm_lambdas
+                    ),
                     names[8]: post,
                     names[9]: full,
                     names[10]: raw,
@@ -626,9 +745,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
             output_dir / "transport_kernels.npz",
             sample_count=np.asarray(sample_count),
             batches_processed=np.asarray(batches_processed),
-            mean_forward_alti_attention=(
-                base_kernel_sums["forward_alti_attention"] / sample_count
-            )
+            mean_forward_alti_attention=(base_kernel_sums["forward_alti_attention"] / sample_count)
             .float()
             .numpy(),
         )
@@ -681,11 +798,11 @@ def main(  # noqa: C901, PLR0912, PLR0915
         mean_kernels[name] = mean_kernel.cpu().numpy()
 
     mean_standard_attention = (
-        base_kernel_sums["standard_attention"] / sample_count
-    ).float().to(model.device)
+        (base_kernel_sums["standard_attention"] / sample_count).float().to(model.device)
+    )
     mean_forward_alti_attention = (
-        base_kernel_sums["forward_alti_attention"] / sample_count
-    ).float().to(model.device)
+        (base_kernel_sums["forward_alti_attention"] / sample_count).float().to(model.device)
+    )
 
     if variant_set == "paper":
         fixed_half_mean = torch.full_like(mean_three_norm_lambda.unsqueeze(0), 0.5).to(
@@ -863,7 +980,12 @@ def main(  # noqa: C901, PLR0912, PLR0915
     layer_positions = np.arange(num_layers)
     series = (
         (mean_lambda, lambda_ci95, "#4477AA", "Original norm ratio"),
-        (mean_token_three_norm_lambda, token_three_norm_lambda_ci95, "#009988", "Three-norm token mean"),
+        (
+            mean_token_three_norm_lambda,
+            token_three_norm_lambda_ci95,
+            "#009988",
+            "Three-norm token mean",
+        ),
         (
             mean_mean_norm_three_norm_lambda,
             mean_norm_three_norm_lambda_ci95,

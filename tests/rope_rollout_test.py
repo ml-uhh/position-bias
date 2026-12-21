@@ -167,11 +167,15 @@ def test_wrap_attention_layers_preserves_logits_and_saves_stats(tmp_path: Path) 
         torch.manual_seed(7)
         model = builder().eval()
         with torch.inference_mode():
-            expected_logits = model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False).logits
+            expected_logits = model(
+                input_ids=input_ids, attention_mask=attention_mask, use_cache=False
+            ).logits
 
         wrap_attention_layers(model, sequence_length=seq_len)
         with torch.inference_mode():
-            wrapped_logits = model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False).logits
+            wrapped_logits = model(
+                input_ids=input_ids, attention_mask=attention_mask, use_cache=False
+            ).logits
 
         torch.testing.assert_close(wrapped_logits, expected_logits, atol=1e-5, rtol=1e-5)
 
@@ -215,15 +219,26 @@ def test_forward_source_rollout_paper_resume_diagnostic_and_kernel_only(
     np.save(measured_path, np.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], dtype=np.float64))
 
     batches = [
-        {"input_ids": torch.tensor([[1, 2, 3, 4, 5, 6]]), "attention_mask": torch.ones(1, seq_len, dtype=torch.long)},
-        {"input_ids": torch.tensor([[2, 3, 4, 5, 6, 7]]), "attention_mask": torch.ones(1, seq_len, dtype=torch.long)},
-        {"input_ids": torch.tensor([[3, 4, 5, 6, 7, 8]]), "attention_mask": torch.ones(1, seq_len, dtype=torch.long)},
+        {
+            "input_ids": torch.tensor([[1, 2, 3, 4, 5, 6]]),
+            "attention_mask": torch.ones(1, seq_len, dtype=torch.long),
+        },
+        {
+            "input_ids": torch.tensor([[2, 3, 4, 5, 6, 7]]),
+            "attention_mask": torch.ones(1, seq_len, dtype=torch.long),
+        },
+        {
+            "input_ids": torch.tensor([[3, 4, 5, 6, 7, 8]]),
+            "attention_mask": torch.ones(1, seq_len, dtype=torch.long),
+        },
     ]
 
     orig_sigint = signal.getsignal(signal.SIGINT)
     orig_sigterm = signal.getsignal(signal.SIGTERM)
     try:
-        monkeypatch.setattr(rope_rollout, "load_causal_lm", lambda _cfg, **_kw: (factory(), object()))
+        monkeypatch.setattr(
+            rope_rollout, "load_causal_lm", lambda _cfg, **_kw: (factory(), object())
+        )
         monkeypatch.setattr(rope_rollout, "setup_dataloader", lambda _cfg, _tok: list(batches))
 
         # 1. Paper mode (uninterrupted)
@@ -257,7 +272,9 @@ def test_forward_source_rollout_paper_resume_diagnostic_and_kernel_only(
         expected_sep_adaptive /= expected_sep_adaptive.sum()
         assert np.allclose(paper_arrays["profile_2_0"], expected_sep_adaptive, atol=1e-6)
 
-        with (paper_dir / "forward_source_metrics.csv").open(encoding="utf-8", newline="") as stream:
+        with (paper_dir / "forward_source_metrics.csv").open(
+            encoding="utf-8", newline=""
+        ) as stream:
             assert len(list(csv.DictReader(stream))) == 9
         lambda_csv = np.loadtxt(paper_dir / "lambda_schedule.csv", delimiter=",", skiprows=1)
         assert lambda_csv.shape == (2, 13)
@@ -284,7 +301,9 @@ def test_forward_source_rollout_paper_resume_diagnostic_and_kernel_only(
                 return item
 
         resume_dir = tmp_path / "resume"
-        monkeypatch.setattr(rope_rollout, "setup_dataloader", lambda _cfg, _tok: InterruptAfterFirst(batches))
+        monkeypatch.setattr(
+            rope_rollout, "setup_dataloader", lambda _cfg, _tok: InterruptAfterFirst(batches)
+        )
         rope_rollout.main(
             eval_config=eval_path,
             measured_profile=measured_path,
@@ -354,7 +373,9 @@ def test_forward_source_rollout_paper_resume_diagnostic_and_kernel_only(
             arch_model.requires_grad_(requires_grad=False)
             arch_model.config.use_cache = False
             wrap_attention_layers(arch_model, sequence_length=seq_len)
-            monkeypatch.setattr(rope_rollout, "load_causal_lm", lambda _cfg, m=arch_model, **_kw: (m, object()))
+            monkeypatch.setattr(
+                rope_rollout, "load_causal_lm", lambda _cfg, m=arch_model, **_kw: (m, object())
+            )
             arch_dir = tmp_path / f"smoke_{arch_name}"
             rope_rollout.main(
                 eval_config=eval_path,
@@ -460,7 +481,9 @@ def test_row_normalize_with_identity_and_load_eager_model(
         captured.update({"model_id": model_id, **kwargs})
         return Qwen2ForCausalLM(factory().config).eval()
 
-    monkeypatch.setattr("src.models.architecture.AutoTokenizer.from_pretrained", lambda *_a, **_k: _StubTokenizer())
+    monkeypatch.setattr(
+        "src.models.architecture.AutoTokenizer.from_pretrained", lambda *_a, **_k: _StubTokenizer()
+    )
     monkeypatch.setattr("src.models.architecture.AutoModelForCausalLM.from_pretrained", fake_model)
     cfg = EvalConfig(
         batch_size=1,
@@ -474,3 +497,108 @@ def test_row_normalize_with_identity_and_load_eager_model(
     assert captured["dtype"] is torch.bfloat16
     assert model.config.use_cache is False
     assert hasattr(model.model.layers[0].self_attn, "capture_source_projection_state")  # type: ignore[union-attr]
+
+
+def test_rope_rollout_config_and_mismatch_guards(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify RopeRolloutConfig defaults, YAML loading, and mismatch validation."""
+    seq_len = 6
+    factory, _state = _make_qwen2_factory()
+    eval_cfg = EvalConfig(
+        batch_size=1,
+        num_batches=2,
+        sequence_length=seq_len,
+        hf_model_config=HFModelConfig(model_id="tiny/qwen2"),
+    )
+    eval_path = tmp_path / "eval.yaml"
+    measured_path = tmp_path / "measured.npy"
+    save_config(eval_path, eval_cfg)
+    np.save(measured_path, np.linspace(1.0, 6.0, seq_len))
+
+    default_out = tmp_path / "from_rollout_cfg"
+    rollout_cfg = rope_rollout.RopeRolloutConfig(
+        sequence_length=seq_len,
+        num_layers=2,
+        model_id="tiny/qwen2",
+        variant_set="paper",
+        query_chunk_size=2,
+        checkpoint_every=0,
+        save_dir=default_out,
+    )
+    rollout_path = tmp_path / "rollout.yaml"
+    save_config(rollout_path, rollout_cfg)
+
+    batches = [
+        {
+            "input_ids": torch.tensor([[1, 2, 3, 4, 5, 6]]),
+            "attention_mask": torch.ones(1, seq_len, dtype=torch.long),
+        },
+        {
+            "input_ids": torch.tensor([[2, 3, 4, 5, 6, 7]]),
+            "attention_mask": torch.ones(1, seq_len, dtype=torch.long),
+        },
+    ]
+
+    orig_sigint = signal.getsignal(signal.SIGINT)
+    orig_sigterm = signal.getsignal(signal.SIGTERM)
+    try:
+        monkeypatch.setattr(
+            rope_rollout, "load_causal_lm", lambda _cfg, **_kw: (factory(), object())
+        )
+        monkeypatch.setattr(rope_rollout, "setup_dataloader", lambda _cfg, _tok: list(batches))
+
+        # Happy path: output_dir, variant_set, query_chunk_size, checkpoint_every from YAML; num_batches from EvalConfig
+        rope_rollout.main(
+            eval_config=eval_path,
+            rollout_config=rollout_path,
+            measured_profile=measured_path,
+        )
+        assert (default_out / "forward_source_profiles.npz").exists()
+        with np.load(default_out / "forward_source_profiles.npz") as archive:
+            assert int(archive["sample_count"]) == 2
+            assert str(archive["variant_set"]) == "paper"
+
+        # Mismatched sequence_length
+        bad_len_path = tmp_path / "bad_len.yaml"
+        save_config(bad_len_path, rollout_cfg.model_copy(update={"sequence_length": 12}))
+        with pytest.raises(ValueError, match="sequence lengths differ"):
+            rope_rollout.main(
+                eval_config=eval_path,
+                rollout_config=bad_len_path,
+                measured_profile=measured_path,
+            )
+
+        # Mismatched model_id
+        bad_model_path = tmp_path / "bad_model.yaml"
+        save_config(bad_model_path, rollout_cfg.model_copy(update={"model_id": "other/model"}))
+        with pytest.raises(ValueError, match="model IDs differ"):
+            rope_rollout.main(
+                eval_config=eval_path,
+                rollout_config=bad_model_path,
+                measured_profile=measured_path,
+            )
+
+        # Mismatched num_layers
+        bad_layers_path = tmp_path / "bad_layers.yaml"
+        save_config(bad_layers_path, rollout_cfg.model_copy(update={"num_layers": 99}))
+        with pytest.raises(ValueError, match="expects 99 layers, model has 2"):
+            rope_rollout.main(
+                eval_config=eval_path,
+                rollout_config=bad_layers_path,
+                measured_profile=measured_path,
+            )
+
+        # Missing both output_dir and save_dir
+        no_save_path = tmp_path / "no_save.yaml"
+        save_config(no_save_path, rollout_cfg.model_copy(update={"save_dir": None}))
+        with pytest.raises(ValueError, match="--output-dir is required"):
+            rope_rollout.main(
+                eval_config=eval_path,
+                rollout_config=no_save_path,
+                measured_profile=measured_path,
+            )
+    finally:
+        signal.signal(signal.SIGINT, orig_sigint)
+        signal.signal(signal.SIGTERM, orig_sigterm)

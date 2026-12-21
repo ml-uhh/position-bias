@@ -1,0 +1,29 @@
+num_batches: 1000
+batch_size: 1
+num_workers: 0
+sequence_length: 2048
+save_path: ./results
+hf_model_config:
+  model_id: tiiuae/falcon-rw-7b
+  cache_dir: null
+  device_map: auto
+dataset_config:
+  dataset_name: wikipedia
+  repo_id: wikimedia/wikipedia
+  sample: 20231101.en
+  revision: null
+  split: train
+  streaming: true
+wandb_config:
+  project: position-bias
+  dir: ./wandb/wikipedia/falcon-rw-7b-2048
+  name: falcon-rw-7b-wikipedia-2048
+  tags:
+  - falcon-rw-7b
+  - alibi
+  - wikipedia
+  group: alibi
+  job_type: evaluating
+enable_attention_stats: false
+enable_attribution: false
+enable_qk_stats: false

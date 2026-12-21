@@ -22,7 +22,7 @@ class HFModelConfig(pydantic.BaseModel):
 class WandBConfig(pydantic.BaseModel):
     """Optional experiment logging configuration."""
 
-    project: str = "position-bias-reproduction"
+    project: str = "position-bias"
     entity: str | None = None
     dir: Path | None = None
     id: str | None = None

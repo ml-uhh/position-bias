@@ -155,16 +155,22 @@ def test_lambda_schedules_content_priors_and_rollout_cli(tmp_path: Path) -> None
     const = make_lambda_schedule(ConstantLambdaScheduleConfig(lambda_const=0.3), num_layers=3)
     assert np.allclose(const, np.array([0.3, 0.3, 0.3]))
 
-    decay = make_lambda_schedule(PowerDecayLambdaScheduleConfig(lambda_0=1.0, beta=1.0), num_layers=3)
+    decay = make_lambda_schedule(
+        PowerDecayLambdaScheduleConfig(lambda_0=1.0, beta=1.0), num_layers=3
+    )
     assert np.allclose(decay, np.array([1.0, 0.5, 1.0 / 3.0]))
 
-    custom = make_lambda_schedule(CustomLambdaScheduleConfig(lambdas_custom=[-0.2, 0.4, 1.5]), num_layers=3)
+    custom = make_lambda_schedule(
+        CustomLambdaScheduleConfig(lambdas_custom=[-0.2, 0.4, 1.5]), num_layers=3
+    )
     assert np.allclose(custom, np.array([0.0, 0.4, 1.0]))
 
     seq_len = 4
     num_heads = 2
     scalar_cfg = ContentPriorConfig(diagonal_scores=[[1.0, 2.0]], base_scores=[[0.5, 0.0]])
-    scalar_prior = make_content_prior(scalar_cfg, sequence_length=seq_len, layer_idx=0, num_heads=num_heads)
+    scalar_prior = make_content_prior(
+        scalar_cfg, sequence_length=seq_len, layer_idx=0, num_heads=num_heads
+    )
     assert scalar_prior.shape == (num_heads, seq_len, seq_len)
     assert scalar_prior[0, 0, 0] == pytest.approx(1.5)
     assert scalar_prior[0, 1, 0] == pytest.approx(0.5)
@@ -179,15 +185,22 @@ def test_lambda_schedules_content_priors_and_rollout_cli(tmp_path: Path) -> None
     causal = make_mask(MaskConfig(mask_type="causal"), sequence_length=seq_len)
     raw = np.tril(np.ones((num_heads, seq_len, seq_len), dtype=np.float32))
     raw = raw / raw.sum(axis=-1, keepdims=True)
-    torch.save(torch.from_numpy(raw).unsqueeze(0).repeat(2, 1, 1, 1), probs_dir / str(seq_len) / "attention_probs_mean.pt")
+    torch.save(
+        torch.from_numpy(raw).unsqueeze(0).repeat(2, 1, 1, 1),
+        probs_dir / str(seq_len) / "attention_probs_mean.pt",
+    )
 
     try:
         hm_cfg = ContentPriorConfig(attention_heatmap_path=heatmap_dir)
-        hm_prior = make_content_prior(hm_cfg, sequence_length=seq_len, layer_idx=1, num_heads=num_heads)
+        hm_prior = make_content_prior(
+            hm_cfg, sequence_length=seq_len, layer_idx=1, num_heads=num_heads
+        )
         assert np.allclose(hm_prior, qk[1].numpy(), atol=1e-6)
 
         pr_cfg = ContentPriorConfig(attention_probs_path=probs_dir)
-        measured_attn = make_measured_attention(pr_cfg, layer_idx=0, sequence_length=seq_len, num_heads=num_heads)
+        measured_attn = make_measured_attention(
+            pr_cfg, layer_idx=0, sequence_length=seq_len, num_heads=num_heads
+        )
         assert measured_attn is not None
         agg = aggregate_measured_attention(
             AttentionConfig(num_heads=num_heads, alibi_slopes=[[0.5, 0.25]]),
@@ -202,7 +215,9 @@ def test_lambda_schedules_content_priors_and_rollout_cli(tmp_path: Path) -> None
 
     save_dir = tmp_path / "rollout_out"
     config_path = tmp_path / "rollout.yaml"
-    cfg = _make_rollout_config(sequence_length=6, num_layers=3, lambdas=[0.2, 0.5, 0.8], save_dir=save_dir)
+    cfg = _make_rollout_config(
+        sequence_length=6, num_layers=3, lambdas=[0.2, 0.5, 0.8], save_dir=save_dir
+    )
     save_config(config_path, cfg)
     rollout_main(config_path)
 
@@ -222,7 +237,7 @@ def test_lambda_schedules_content_priors_and_rollout_cli(tmp_path: Path) -> None
 
 def test_real_alibi_config_produces_valid_rollout() -> None:
     """Load the committed Falcon-RW-7B ALiBi config and verify rollout invariants."""
-    config = load_config(Path("config/alibi_rollout/falcon-rw-7b.yaml"), ModelConfig)
+    config = load_config(Path("config/rollout/alibi/falcon-rw-7b-256.yaml"), ModelConfig)
     results = compute_model_results(config)
     assert len(results.attention_scores_list) == 36
     assert results.scores_product.shape == (256, 256)
@@ -279,7 +294,10 @@ def test_alibi_three_norm_cli_end_to_end(
         handles, residuals, attn_outputs = alibi_three_norm._register_hooks(layers, attn_modules)
         try:
             with torch.inference_mode():
-                model(input_ids=torch.tensor([[1, 2, 3, 4]]), attention_mask=torch.ones(1, 4, dtype=torch.long))
+                model(
+                    input_ids=torch.tensor([[1, 2, 3, 4]]),
+                    attention_mask=torch.ones(1, 4, dtype=torch.long),
+                )
             assert all(t is not None for t in residuals)
             assert all(t is not None for t in attn_outputs)
         finally:
@@ -298,15 +316,27 @@ def test_alibi_three_norm_cli_end_to_end(
     rollout_path = tmp_path / "rollout.yaml"
     measured_path = tmp_path / "measured.npy"
     save_config(eval_path, eval_cfg)
-    save_config(rollout_path, _make_rollout_config(sequence_length=seq_len, num_layers=3, lambdas=[0.2, 0.4, 0.6]))
+    save_config(
+        rollout_path,
+        _make_rollout_config(sequence_length=seq_len, num_layers=3, lambdas=[0.2, 0.4, 0.6]),
+    )
     measured_raw = np.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], dtype=np.float64)
     np.save(measured_path, measured_raw)
     assert np.allclose(load_measured_profile(measured_path, -1), normalize_profile(measured_raw))
 
     batches = [
-        {"input_ids": torch.tensor([[1, 2, 3, 4, 5, 6]]), "attention_mask": torch.ones(1, seq_len, dtype=torch.long)},
-        {"input_ids": torch.tensor([[2, 3, 4, 5, 6, 7]]), "attention_mask": torch.ones(1, seq_len, dtype=torch.long)},
-        {"input_ids": torch.tensor([[3, 4, 5, 6, 7, 8]]), "attention_mask": torch.ones(1, seq_len, dtype=torch.long)},
+        {
+            "input_ids": torch.tensor([[1, 2, 3, 4, 5, 6]]),
+            "attention_mask": torch.ones(1, seq_len, dtype=torch.long),
+        },
+        {
+            "input_ids": torch.tensor([[2, 3, 4, 5, 6, 7]]),
+            "attention_mask": torch.ones(1, seq_len, dtype=torch.long),
+        },
+        {
+            "input_ids": torch.tensor([[3, 4, 5, 6, 7, 8]]),
+            "attention_mask": torch.ones(1, seq_len, dtype=torch.long),
+        },
     ]
 
     monkeypatch.setattr(alibi_three_norm, "load_causal_lm", lambda _cfg: (model, object()))
@@ -337,10 +367,18 @@ def test_alibi_three_norm_cli_end_to_end(
         abs=1e-12,
     )
     with (full_dir / "approximation_metrics.csv").open(encoding="utf-8", newline="") as stream:
-        approx = {row["comparison"]: float(row["wasserstein_normalized"]) for row in csv.DictReader(stream)}
+        approx = {
+            row["comparison"]: float(row["wasserstein_normalized"])
+            for row in csv.DictReader(stream)
+        }
     assert approx["joint_vs_mean_field"] == pytest.approx(0.0)
     assert approx["input_vs_joint"] == pytest.approx(approx["input_vs_mean_field"])
-    for fname in ("profile_comparison.png", "profile_comparison.pdf", "lambda_schedules.png", "lambda_schedules.pdf"):
+    for fname in (
+        "profile_comparison.png",
+        "profile_comparison.pdf",
+        "lambda_schedules.png",
+        "lambda_schedules.pdf",
+    ):
         assert (full_dir / fname).exists()
 
     approx_dir = tmp_path / "approx_out"
@@ -352,9 +390,13 @@ def test_alibi_three_norm_cli_end_to_end(
     )
     assert (approx_dir / "approximation_results.npz").exists()
     assert (approx_dir / "approximation_metrics.csv").exists()
-    approx_summary = json.loads((approx_dir / "approximation_summary.json").read_text(encoding="utf-8"))
+    approx_summary = json.loads(
+        (approx_dir / "approximation_summary.json").read_text(encoding="utf-8")
+    )
     assert approx_summary["num_samples"] == 3
-    assert approx_summary["metrics"]["input_vs_joint"] == pytest.approx(approx["input_vs_joint"], abs=1e-12)
+    assert approx_summary["metrics"]["input_vs_joint"] == pytest.approx(
+        approx["input_vs_joint"], abs=1e-12
+    )
 
 
 def test_compute_model_results_with_measured_probs_head_weights_and_temperature(
@@ -438,7 +480,12 @@ def test_alibi_three_norm_attention_kernel_pt_and_model_id_override(
         seen_model_ids.append(cfg.hf_model_config.model_id)
         return model, object()
 
-    batches = [{"input_ids": torch.tensor([[1, 2, 3, 4, 5, 6]]), "attention_mask": torch.ones(1, seq_len, dtype=torch.long)}]
+    batches = [
+        {
+            "input_ids": torch.tensor([[1, 2, 3, 4, 5, 6]]),
+            "attention_mask": torch.ones(1, seq_len, dtype=torch.long),
+        }
+    ]
     monkeypatch.setattr(alibi_three_norm, "load_causal_lm", fake_load_model)
     monkeypatch.setattr(alibi_three_norm, "setup_dataloader", lambda _cfg, _tok: list(batches))
 

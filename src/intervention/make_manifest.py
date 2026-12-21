@@ -10,7 +10,7 @@ Run, e.g.::
 
     CUDA_VISIBLE_DEVICES=0 uv run --env-file .env \
         -m src.intervention.make_manifest \
-        --config config/empirical/alibi/mpt-7b-256.yaml \
+        --config config/empirical/alibi/fineweb-edu/mpt-7b-256.yaml \
         --num-prompts 128 --seed 42 \
         --output results/intervention/prompt_manifest.pt
 
@@ -34,7 +34,9 @@ logger = structlog.get_logger()
 DEFAULT_OUTPUT = Path("results/intervention/prompt_manifest.pt")
 
 
-def load_prompts(eval_config: EvalConfig, tokenizer, num_prompts: int) -> list[dict[str, torch.Tensor]]:
+def load_prompts(
+    eval_config: EvalConfig, tokenizer, num_prompts: int
+) -> list[dict[str, torch.Tensor]]:
     """Load the first length-filtered prompts from the configured streaming dataset."""
     return _shared_load_prompts(eval_config, tokenizer, num_prompts)
 
@@ -79,11 +81,15 @@ def main(
             attention_mask = prompt["attention_mask"].unsqueeze(0)  # type: ignore[union-attr]
             prompt_ids.append(str(prompt.get("sample_id", f"prompt:{idx}")))
 
-            logits = model(
-                input_ids=input_ids.to(device),
-                attention_mask=attention_mask.to(device),
-                use_cache=False,
-            ).logits[0, -1, :].float()
+            logits = (
+                model(
+                    input_ids=input_ids.to(device),
+                    attention_mask=attention_mask.to(device),
+                    use_cache=False,
+                )
+                .logits[0, -1, :]
+                .float()
+            )
             target_ids_list.append(int(logits.argmax().item()))
             input_ids_list.append(input_ids[0].cpu())
             attention_mask_list.append(attention_mask[0].cpu())

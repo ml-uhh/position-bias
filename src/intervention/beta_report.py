@@ -10,7 +10,7 @@ Run, e.g.::
 
     uv run -m src.intervention.beta_report \
         --root results/intervention \
-        --baseline-rollout-config config/rollout/alibi/no_content/mpt-7b.yaml \
+        --baseline-rollout-config config/rollout/alibi/mpt-7b-256.yaml \
         --bootstrap-samples 1000 --seed 42
 
 """
@@ -37,7 +37,7 @@ from src.util.pydantic import load_config
 logger = structlog.get_logger()
 
 DEFAULT_ROOT = Path("results/intervention")
-DEFAULT_BASELINE_ROLLOUT_CONFIG = Path("config/rollout/alibi/no_content/mpt-7b.yaml")
+DEFAULT_BASELINE_ROLLOUT_CONFIG = Path("config/rollout/alibi/mpt-7b-256.yaml")
 DEFAULT_BOOTSTRAP_SAMPLES = 1000
 DEFAULT_BETAS = (0.8, 1.0, 1.2)
 PREFIX_RECENCY_M = 26  # ceil(0.1 * 256)
@@ -69,7 +69,11 @@ def validate_rollout(matrix: np.ndarray, name: str) -> None:
     future = np.triu(np.ones(matrix.shape, dtype=bool), k=1)
     causal_leak = float(np.abs(matrix[future]).max()) if future.any() else 0.0
     row_error = float(np.abs(matrix.sum(axis=1) - 1.0).max())
-    if matrix.min() < NEGATIVE_ENTRY_TOL or causal_leak > CAUSAL_LEAK_TOL or row_error > ROW_STOCHASTIC_TOL:
+    if (
+        matrix.min() < NEGATIVE_ENTRY_TOL
+        or causal_leak > CAUSAL_LEAK_TOL
+        or row_error > ROW_STOCHASTIC_TOL
+    ):
         raise ValueError(
             f"{name} is not a causal stochastic rollout: min={matrix.min():.3e}, "
             f"leak={causal_leak:.3e}, row_error={row_error:.3e}",
@@ -84,14 +88,18 @@ def _final_row(scores_product: np.ndarray) -> np.ndarray:
     return row
 
 
-def _load_shapley_schedules(branch_stats: Path, betas: tuple[float, ...]) -> dict[float, list[float]]:
+def _load_shapley_schedules(
+    branch_stats: Path, betas: tuple[float, ...]
+) -> dict[float, list[float]]:
     """Compute corpus-mean counterfactual schedules from unmodified forward statistics."""
     payload = torch.load(branch_stats, map_location="cpu", weights_only=False)
     if payload.get("definition") != "frobenius_norm_shapley":
         raise ValueError(f"unsupported branch-statistics definition in {branch_stats}")
     statistics = payload["statistics"].to(torch.float64)
     schedules = {beta: mean_shapley_schedule(statistics, beta) for beta in betas}
-    if not np.all(np.diff(np.asarray([schedules[beta] for beta in sorted(betas)]), axis=0) >= -1e-12):
+    if not np.all(
+        np.diff(np.asarray([schedules[beta] for beta in sorted(betas)]), axis=0) >= -1e-12
+    ):
         raise ValueError("norm-Shapley schedules are not monotone in beta")
     return schedules
 
@@ -182,7 +190,12 @@ def _load_beta_outputs(
     base_config: ModelConfig,
     betas: tuple[float, ...],
     shapley_schedules: dict[float, list[float]],
-) -> tuple[dict[float, np.ndarray], dict[float, np.ndarray], dict[float, torch.Tensor], dict[float, np.ndarray]]:
+) -> tuple[
+    dict[float, np.ndarray],
+    dict[float, np.ndarray],
+    dict[float, torch.Tensor],
+    dict[float, np.ndarray],
+]:
     """Load raw/aggregated gradient tensors per beta, and compute+save each beta's predicted profile."""
     raw: dict[float, np.ndarray] = {}
     grad_profile: dict[float, np.ndarray] = {}
@@ -190,13 +203,17 @@ def _load_beta_outputs(
     predicted: dict[float, np.ndarray] = {}
     for beta in betas:
         beta_dir = root / f"beta_{beta}"
-        raw[beta] = torch.load(beta_dir / "raw_gradient_profiles.pt", map_location="cpu", weights_only=True).numpy()
+        raw[beta] = torch.load(
+            beta_dir / "raw_gradient_profiles.pt", map_location="cpu", weights_only=True
+        ).numpy()
         grad_profile[beta] = torch.load(
             beta_dir / "gradient_profile.pt",
             map_location="cpu",
             weights_only=True,
         ).numpy()
-        final_logits[beta] = torch.load(beta_dir / "final_logits.pt", map_location="cpu", weights_only=True)
+        final_logits[beta] = torch.load(
+            beta_dir / "final_logits.pt", map_location="cpu", weights_only=True
+        )
         predicted[beta] = _predicted_profile(
             base_config,
             shapley_schedules[beta],
@@ -211,13 +228,24 @@ def _compute_deltas(
     grad_profile: dict[float, np.ndarray],
     betas: tuple[float, ...],
 ) -> tuple[dict[float, float], dict[float, float], dict[float, float], dict[float, float]]:
-    delta_prefix_predicted = {beta: _prefix_mass(predicted[beta]) - _prefix_mass(predicted[1.0]) for beta in betas}
-    delta_recency_predicted = {beta: _recency_mass(predicted[beta]) - _recency_mass(predicted[1.0]) for beta in betas}
-    delta_prefix_measured = {beta: _prefix_mass(grad_profile[beta]) - _prefix_mass(grad_profile[1.0]) for beta in betas}
+    delta_prefix_predicted = {
+        beta: _prefix_mass(predicted[beta]) - _prefix_mass(predicted[1.0]) for beta in betas
+    }
+    delta_recency_predicted = {
+        beta: _recency_mass(predicted[beta]) - _recency_mass(predicted[1.0]) for beta in betas
+    }
+    delta_prefix_measured = {
+        beta: _prefix_mass(grad_profile[beta]) - _prefix_mass(grad_profile[1.0]) for beta in betas
+    }
     delta_recency_measured = {
         beta: _recency_mass(grad_profile[beta]) - _recency_mass(grad_profile[1.0]) for beta in betas
     }
-    return delta_prefix_predicted, delta_recency_predicted, delta_prefix_measured, delta_recency_measured
+    return (
+        delta_prefix_predicted,
+        delta_recency_predicted,
+        delta_prefix_measured,
+        delta_recency_measured,
+    )
 
 
 def _compute_cis(
@@ -232,7 +260,9 @@ def _compute_cis(
     for beta in betas:
         if beta == 1.0:
             continue
-        ci_prefix[beta] = _paired_bootstrap_ci(raw[beta], raw[1.0], _prefix_mass, n_resamples=bootstrap_samples, seed=seed)
+        ci_prefix[beta] = _paired_bootstrap_ci(
+            raw[beta], raw[1.0], _prefix_mass, n_resamples=bootstrap_samples, seed=seed
+        )
         ci_recency[beta] = _paired_bootstrap_ci(
             raw[beta],
             raw[1.0],
@@ -382,7 +412,9 @@ def _paired_sweep_bootstrap_ci(
         idx = rng.integers(0, n, size=n)
         g_one = _normalize(raw[1.0][idx].mean(axis=0))
         mass_one = mass_fn(g_one)
-        measured = np.array([mass_fn(_normalize(raw[beta][idx].mean(axis=0))) - mass_one for beta in betas_sorted])
+        measured = np.array(
+            [mass_fn(_normalize(raw[beta][idx].mean(axis=0))) - mass_one for beta in betas_sorted]
+        )
         values[i] = _spearman_corr(pred, measured)
     return float(np.percentile(values, 2.5)), float(np.percentile(values, 97.5))
 
@@ -454,7 +486,12 @@ def _load_beta_outputs_from_kernels(
     attention: np.ndarray,
     betas: tuple[float, ...],
     shapley_schedules: dict[float, list[float]],
-) -> tuple[dict[float, np.ndarray], dict[float, np.ndarray], dict[float, torch.Tensor], dict[float, np.ndarray]]:
+) -> tuple[
+    dict[float, np.ndarray],
+    dict[float, np.ndarray],
+    dict[float, torch.Tensor],
+    dict[float, np.ndarray],
+]:
     """Load raw/aggregated gradient tensors per beta, and predict profiles from saved kernels."""
     raw: dict[float, np.ndarray] = {}
     grad_profile: dict[float, np.ndarray] = {}
@@ -463,13 +500,17 @@ def _load_beta_outputs_from_kernels(
     attention_tensor = torch.from_numpy(attention)
     for beta in betas:
         beta_dir = root / f"beta_{beta}"
-        raw[beta] = torch.load(beta_dir / "raw_gradient_profiles.pt", map_location="cpu", weights_only=True).numpy()
+        raw[beta] = torch.load(
+            beta_dir / "raw_gradient_profiles.pt", map_location="cpu", weights_only=True
+        ).numpy()
         grad_profile[beta] = torch.load(
             beta_dir / "gradient_profile.pt",
             map_location="cpu",
             weights_only=True,
         ).numpy()
-        final_logits[beta] = torch.load(beta_dir / "final_logits.pt", map_location="cpu", weights_only=True)
+        final_logits[beta] = torch.load(
+            beta_dir / "final_logits.pt", map_location="cpu", weights_only=True
+        )
         schedule_tensor = torch.tensor(shapley_schedules[beta], dtype=torch.float64)
         predicted[beta] = rollout_last_row(attention_tensor, schedule_tensor).numpy()
         torch.save(torch.from_numpy(predicted[beta]), beta_dir / "predicted_rollout.pt")
@@ -504,11 +545,15 @@ def _compute_baseline_w1(
         "First-token": normalized_wasserstein_1(first_token_profile, grad_profile_beta_one),
         "Identity/last-token": normalized_wasserstein_1(identity_profile, grad_profile_beta_one),
         "Uniform": normalized_wasserstein_1(uniform_profile, grad_profile_beta_one),
-        "Attention-only (lambda_t=1)": normalized_wasserstein_1(attention_only_profile, grad_profile_beta_one),
+        "Attention-only (lambda_t=1)": normalized_wasserstein_1(
+            attention_only_profile, grad_profile_beta_one
+        ),
     }
 
 
-def _compute_stability(final_logits: dict[float, torch.Tensor], betas: tuple[float, ...]) -> dict[float, dict[str, float]]:
+def _compute_stability(
+    final_logits: dict[float, torch.Tensor], betas: tuple[float, ...]
+) -> dict[float, dict[str, float]]:
     stability: dict[float, dict[str, float]] = {}
     for beta in betas:
         if beta == 1.0:
@@ -543,10 +588,16 @@ def _build_table_rows(
     rows = []
     for beta in betas:
         if beta == 1.0:
-            rows.append([str(beta), "reference", "reference", "reference", "reference", f"{w1[beta]:.4f}"])
+            rows.append(
+                [str(beta), "reference", "reference", "reference", "reference", f"{w1[beta]:.4f}"]
+            )
             continue
-        prefix_dir = _direction_label(delta_prefix_predicted[beta], increase_word="increase", decrease_word="decrease")
-        recency_dir = _direction_label(delta_recency_predicted[beta], increase_word="increase", decrease_word="decrease")
+        prefix_dir = _direction_label(
+            delta_prefix_predicted[beta], increase_word="increase", decrease_word="decrease"
+        )
+        recency_dir = _direction_label(
+            delta_recency_predicted[beta], increase_word="increase", decrease_word="decrease"
+        )
         prefix_lo, prefix_hi = ci_prefix[beta]
         recency_lo, recency_hi = ci_recency[beta]
         rows.append(
@@ -664,7 +715,8 @@ def _write_markdown(
         ],
     )
     md_lines.extend(
-        f"| {beta} | {delta_prefix_predicted[beta]:+.4f} | {delta_recency_predicted[beta]:+.4f} |" for beta in betas
+        f"| {beta} | {delta_prefix_predicted[beta]:+.4f} | {delta_recency_predicted[beta]:+.4f} |"
+        for beta in betas
     )
     md_lines.extend(
         [
@@ -750,10 +802,14 @@ def _parse_betas(betas: str) -> tuple[float, ...]:
 
 
 def main(
-    root: Annotated[Path, typer.Option("--root", help="Directory with beta_{beta}/ subdirectories.")] = DEFAULT_ROOT,
+    root: Annotated[
+        Path, typer.Option("--root", help="Directory with beta_{beta}/ subdirectories.")
+    ] = DEFAULT_ROOT,
     baseline_rollout_config: Annotated[
         Path | None,
-        typer.Option("--baseline-rollout-config", help="ALiBi ModelConfig YAML defining baseline kernels."),
+        typer.Option(
+            "--baseline-rollout-config", help="ALiBi ModelConfig YAML defining baseline kernels."
+        ),
     ] = None,
     kernel_npz: Annotated[
         Path | None,
@@ -768,10 +824,14 @@ def main(
         typer.Option("--bootstrap-samples", help="Paired prompt-bootstrap resamples for CIs."),
     ] = DEFAULT_BOOTSTRAP_SAMPLES,
     seed: Annotated[int, typer.Option("--seed", help="Bootstrap seed.")] = 42,
-    betas: Annotated[str, typer.Option("--betas", help="Comma-separated beta values (must include 1.0).")] = "0.8,1.0,1.2",
+    betas: Annotated[
+        str, typer.Option("--betas", help="Comma-separated beta values (must include 1.0).")
+    ] = "0.8,1.0,1.2",
     branch_stats: Annotated[
         Path,
-        typer.Option("--branch-stats", help="Baseline branch-statistics file from shapley_baseline."),
+        typer.Option(
+            "--branch-stats", help="Baseline branch-statistics file from shapley_baseline."
+        ),
     ] = Path("results/intervention/baseline_branch_stats.pt"),
 ) -> None:
     """
@@ -811,13 +871,22 @@ def main(
             shapley_schedules,
         )
 
-    w1 = {beta: normalized_wasserstein_1(predicted[beta], grad_profile[beta]) for beta in beta_values}
-    delta_prefix_predicted, delta_recency_predicted, delta_prefix_measured, delta_recency_measured = _compute_deltas(
+    w1 = {
+        beta: normalized_wasserstein_1(predicted[beta], grad_profile[beta]) for beta in beta_values
+    }
+    (
+        delta_prefix_predicted,
+        delta_recency_predicted,
+        delta_prefix_measured,
+        delta_recency_measured,
+    ) = _compute_deltas(
         predicted,
         grad_profile,
         beta_values,
     )
-    ci_prefix, ci_recency = _compute_cis(raw, beta_values, bootstrap_samples=bootstrap_samples, seed=seed)
+    ci_prefix, ci_recency = _compute_cis(
+        raw, beta_values, bootstrap_samples=bootstrap_samples, seed=seed
+    )
     baseline_w1 = _compute_baseline_w1(
         base_config,
         num_layers,

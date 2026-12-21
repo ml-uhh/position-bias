@@ -12,7 +12,7 @@ Run, e.g.::
 
     CUDA_VISIBLE_DEVICES=1 uv run --env-file .env \
         -m src.intervention.beta_gradient \
-        --config config/empirical/alibi/mpt-7b-256.yaml \
+        --config config/empirical/alibi/fineweb-edu/mpt-7b-256.yaml \
         --manifest results/intervention/prompt_manifest.pt \
         --beta 0.8 --output-dir results/intervention/beta_0.8
 
@@ -132,18 +132,27 @@ def _verify_beta_one_matches_unmodified(
     assert isinstance(embed, nn.Embedding)
     device = embed.weight.device
     with torch.no_grad():
-        unmodified_logits = model(
-            input_ids=input_ids.to(device),
-            attention_mask=attention_mask.to(device),
-            use_cache=False,
-        ).logits[0, -1, :].float().cpu()
+        unmodified_logits = (
+            model(
+                input_ids=input_ids.to(device),
+                attention_mask=attention_mask.to(device),
+                use_cache=False,
+            )
+            .logits[0, -1, :]
+            .float()
+            .cpu()
+        )
 
     max_abs_diff = float((unmodified_logits - beta_one_logits).abs().max())
-    assert torch.allclose(unmodified_logits, beta_one_logits, rtol=BETA_ONE_LOGIT_RTOL, atol=BETA_ONE_LOGIT_ATOL), (
+    assert torch.allclose(
+        unmodified_logits, beta_one_logits, rtol=BETA_ONE_LOGIT_RTOL, atol=BETA_ONE_LOGIT_ATOL
+    ), (
         f"prompt {prompt_idx}: beta=1.0 does not reproduce the unmodified model "
         f"(max abs logit diff={max_abs_diff:.6f})"
     )
-    logger.info(f"prompt {prompt_idx}: beta=1.0 self-check passed (max abs logit diff={max_abs_diff:.6f})")
+    logger.info(
+        f"prompt {prompt_idx}: beta=1.0 self-check passed (max abs logit diff={max_abs_diff:.6f})"
+    )
 
 
 def main(
@@ -203,7 +212,9 @@ def main(
     final_logits_all = torch.stack(logits)  # [N, vocab], float32
 
     runtime_seconds = time.time() - start_time
-    peak_gpu_memory_bytes = int(torch.cuda.max_memory_allocated()) if torch.cuda.is_available() else 0
+    peak_gpu_memory_bytes = (
+        int(torch.cuda.max_memory_allocated()) if torch.cuda.is_available() else 0
+    )
 
     torch.save(raw_gradient_profiles, output_dir / "raw_gradient_profiles.pt")
     torch.save(gradient_profile, output_dir / "gradient_profile.pt")
@@ -223,7 +234,12 @@ def main(
         "package_versions": _package_versions(),
     }
     (output_dir / "run_meta.json").write_text(json.dumps(run_meta, indent=2))
-    logger.info("Wrote beta_gradient outputs", output_dir=str(output_dir), beta=beta, runtime_seconds=runtime_seconds)
+    logger.info(
+        "Wrote beta_gradient outputs",
+        output_dir=str(output_dir),
+        beta=beta,
+        runtime_seconds=runtime_seconds,
+    )
 
 
 if __name__ == "__main__":

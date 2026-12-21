@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+import re
+import subprocess
 from typing import Any
 
 import numpy as np
@@ -11,14 +14,21 @@ import pytest
 import torch
 
 from src.metrics.metrics import effective_attention_strength, normalized_wasserstein_1
-from src.rollout.attention import AttentionConfig, aggregate_measured_attention, make_multihead_attention
+from src.rollout.attention import (
+    AttentionConfig,
+    aggregate_measured_attention,
+    make_multihead_attention,
+)
 from src.rollout.content_prior import ContentPriorConfig, make_content_prior
 from src.rollout.lambda_schedule import CustomLambdaScheduleConfig, make_lambda_schedule
 from src.rollout.main import ModelConfig, compute_model_results
 from src.rollout.mask import MaskConfig, make_mask
+from src.rollout.rope import RopeRolloutConfig
 from src.util import hooks
+from src.util.configs import EvalConfig
 from src.util.profiles import load_measured_profile, normalize_profile
 from src.util.pydantic import check_is_yaml, load_config, save_config
+from src.visualization.render import DEFAULT_PAPER_RENDER_CONFIG
 
 
 def _assert_causal_row_stochastic(matrix: np.ndarray) -> None:
@@ -29,15 +39,61 @@ def _assert_causal_row_stochastic(matrix: np.ndarray) -> None:
     assert np.max(np.abs(matrix[upper])) <= 1e-12
 
 
-def test_all_committed_alibi_rollout_configs_load_and_validate() -> None:
-    """Validate all 10 committed ALiBi rollout YAML configs and their layer kernels."""
-    paths = sorted(Path("config/alibi_rollout").rglob("*.yaml"))
-    assert len(paths) == 10
+def test_all_committed_configs_load_and_validate() -> None:
+    """Validate all 62 committed YAML configs and assert legacy manifests are removed."""
+    assert not Path("config/paper.json").exists()
+    assert not Path("config/alibi_rollout").exists()
 
-    for path in paths:
-        cfg = load_config(path, ModelConfig)
-        expected_len = 2048 if "2048" in path.parts else 256
+    validated: set[Path] = set()
+    paper_models = DEFAULT_PAPER_RENDER_CONFIG.models
+
+    # 1. Empirical example + 40 per-(model, dataset, sequence_length) configs
+    emp_example = Path("config/empirical/example.yaml")
+    emp_example_cfg = load_config(emp_example, EvalConfig)
+    assert emp_example_cfg.enable_attention_stats is True
+    assert emp_example_cfg.enable_attribution is True
+    assert emp_example_cfg.enable_qk_stats is True
+    validated.add(emp_example)
+
+    emp_paths = sorted(
+        p for p in Path("config/empirical").rglob("*.yaml") if p != emp_example
+    )
+    assert len(emp_paths) == 40
+    rope_model_ids: dict[str, str] = {}
+    for path in emp_paths:
+        cfg = load_config(path, EvalConfig)
+        family, dataset = path.parts[2], path.parts[3]
+        stem = path.stem
+        model_name, length_str = stem.rsplit("-", 1)
+        expected_len = int(length_str)
+        assert model_name in paper_models
+        assert paper_models[model_name].family == family
+        assert cfg.dataset_config.dataset_name == dataset
         assert cfg.sequence_length == expected_len
+        assert cfg.num_batches == 1000
+        assert cfg.enable_attention_stats is False
+        assert cfg.enable_attribution is False
+        assert cfg.enable_qk_stats is False
+        if family == "rope":
+            rope_model_ids[model_name] = cfg.hf_model_config.model_id
+        validated.add(path)
+
+    # 2. Rollout example + 10 ALiBi rollout configs
+    rollout_example = Path("config/rollout/example.yaml")
+    rollout_example_cfg = load_config(rollout_example, ModelConfig)
+    example_results = compute_model_results(rollout_example_cfg.model_copy(update={"num_layers": 2}))
+    _assert_causal_row_stochastic(example_results.scores_product)
+    validated.add(rollout_example)
+
+    alibi_paths = sorted(Path("config/rollout/alibi").glob("*.yaml"))
+    assert len(alibi_paths) == 10
+    for path in alibi_paths:
+        cfg = load_config(path, ModelConfig)
+        model_name, length_str = path.stem.rsplit("-", 1)
+        expected_len = int(length_str)
+        assert paper_models[model_name].family == "alibi"
+        assert cfg.sequence_length == expected_len
+        assert cfg.num_layers == paper_models[model_name].depth
         lambdas = make_lambda_schedule(cfg.lambda_schedule_config, cfg.num_layers)
         assert lambdas.shape == (cfg.num_layers,)
         assert np.all((lambdas >= 0.0) & (lambdas <= 1.0))
@@ -71,6 +127,45 @@ def test_all_committed_alibi_rollout_configs_load_and_validate() -> None:
             )
             assert layer0.shape == (expected_len, expected_len)
             _assert_causal_row_stochastic(layer0)
+        validated.add(path)
+
+    # 3. 10 RoPE rollout configs
+    rope_paths = sorted(Path("config/rollout/rope").glob("*.yaml"))
+    assert len(rope_paths) == 10
+    for path in rope_paths:
+        cfg = load_config(path, RopeRolloutConfig)
+        model_name, length_str = path.stem.rsplit("-", 1)
+        expected_len = int(length_str)
+        assert paper_models[model_name].family == "rope"
+        assert cfg.sequence_length == expected_len
+        assert cfg.num_layers == paper_models[model_name].depth
+        assert cfg.model_id == rope_model_ids[model_name]
+        validated.add(path)
+
+    # Zero unvalidated files anywhere under config/
+    all_config_files = {p for p in Path("config").rglob("*") if p.is_file()}
+    assert validated == all_config_files
+    assert len(validated) == 62
+
+
+def test_shell_runner_scripts_syntax_and_referenced_configs() -> None:
+    """Verify shell runners are executable, pass bash -n, and reference existing YAMLs."""
+    yaml_ref = re.compile(r"config/[A-Za-z0-9_./-]+\.yaml")
+    for script_name in ("empirical.sh", "rollout.sh", "intervention.sh"):
+        script = Path(script_name)
+        assert script.is_file()
+        assert os.access(script, os.X_OK), f"{script_name} is not executable"
+        result = subprocess.run(
+            ["bash", "-n", str(script)],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0, f"bash -n failed for {script_name}: {result.stderr}"
+        refs = yaml_ref.findall(script.read_text(encoding="utf-8"))
+        assert refs, f"No config YAML references found in {script_name}"
+        for ref in refs:
+            assert Path(ref).is_file(), f"{script_name} references missing config {ref}"
 
 
 def test_pydantic_yaml_and_rollout_config_validators(tmp_path: Path) -> None:
@@ -98,7 +193,9 @@ def test_pydantic_yaml_and_rollout_config_validators(tmp_path: Path) -> None:
         MaskConfig(mask_type="sliding_window", window_size=None)
 
     with pytest.raises(ValueError, match="Unknown mask_type"):
-        make_mask(MaskConfig.model_construct(mask_type="invalid", window_size=None), sequence_length=4)
+        make_mask(
+            MaskConfig.model_construct(mask_type="invalid", window_size=None), sequence_length=4
+        )
 
     for bad_attn_kwargs in (
         {"num_heads": 2, "alibi_slopes": []},
@@ -120,7 +217,9 @@ def test_pydantic_yaml_and_rollout_config_validators(tmp_path: Path) -> None:
         np.array([[[0.5, 0.0], [0.5, 0.5]]]),
     ):
         with pytest.raises(ValueError):
-            aggregate_measured_attention(attn_cfg, head_attention=bad_probs, mask=causal, layer_index=0)
+            aggregate_measured_attention(
+                attn_cfg, head_attention=bad_probs, mask=causal, layer_index=0
+            )
 
     heatmap_dir = tmp_path / "hm"
     heatmap_dir.mkdir()
