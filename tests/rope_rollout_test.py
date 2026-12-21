@@ -1,0 +1,427 @@
+"""Characterization tests for attention wrappers and RoPE forward-source rollouts."""
+
+from __future__ import annotations
+
+import csv
+import signal
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+import torch
+from transformers import (
+    BloomConfig,
+    BloomForCausalLM,
+    FalconConfig,
+    FalconForCausalLM,
+    MptConfig,
+    MptForCausalLM,
+    Qwen2Config,
+    Qwen2ForCausalLM,
+    Qwen3Config,
+    Qwen3ForCausalLM,
+    SmolLM3Config,
+    SmolLM3ForCausalLM,
+)
+
+from scripts import measure_forward_source_rollout as rope_rollout
+from src.models.wrap import (
+    save_attribution_stats,
+    save_wrapper_stats,
+    wrap_attention_layers,
+)
+from src.util.configs import EvalConfig, HFModelConfig
+from src.util.pydantic import save_config
+
+
+def _tiny_models() -> list[tuple[str, Callable[[], torch.nn.Module]]]:
+    return [
+        (
+            "bloom",
+            lambda: BloomForCausalLM(
+                BloomConfig(
+                    vocab_size=32,
+                    hidden_size=16,
+                    n_layer=2,
+                    n_head=2,
+                    pretraining_tp=1,
+                    slow_but_exact=False,
+                ),
+            ),
+        ),
+        (
+            "falcon",
+            lambda: FalconForCausalLM(
+                FalconConfig(
+                    vocab_size=32,
+                    hidden_size=16,
+                    num_hidden_layers=2,
+                    num_attention_heads=2,
+                    alibi=True,
+                    new_decoder_architecture=False,
+                    parallel_attn=False,
+                    multi_query=False,
+                    attn_implementation="eager",
+                ),
+            ),
+        ),
+        (
+            "mpt",
+            lambda: MptForCausalLM(
+                MptConfig(
+                    vocab_size=32,
+                    d_model=16,
+                    n_heads=2,
+                    n_layers=2,
+                    expansion_ratio=2,
+                    max_seq_len=16,
+                ),
+            ),
+        ),
+        (
+            "qwen2",
+            lambda: Qwen2ForCausalLM(
+                Qwen2Config(
+                    vocab_size=32,
+                    hidden_size=16,
+                    intermediate_size=32,
+                    num_hidden_layers=2,
+                    num_attention_heads=2,
+                    num_key_value_heads=2,
+                    head_dim=8,
+                    attn_implementation="eager",
+                ),
+            ),
+        ),
+        (
+            "qwen3",
+            lambda: Qwen3ForCausalLM(
+                Qwen3Config(
+                    vocab_size=32,
+                    hidden_size=16,
+                    intermediate_size=32,
+                    num_hidden_layers=2,
+                    num_attention_heads=2,
+                    num_key_value_heads=2,
+                    head_dim=8,
+                    attn_implementation="eager",
+                ),
+            ),
+        ),
+        (
+            "smollm3",
+            lambda: SmolLM3ForCausalLM(
+                SmolLM3Config(
+                    vocab_size=32,
+                    hidden_size=16,
+                    intermediate_size=32,
+                    num_hidden_layers=2,
+                    num_attention_heads=2,
+                    num_key_value_heads=2,
+                    head_dim=8,
+                    no_rope_layers=[0, 1],
+                    pad_token_id=0,
+                    attn_implementation="eager",
+                ),
+            ),
+        ),
+    ]
+
+
+def _make_qwen2_factory() -> tuple[Callable[[], Qwen2ForCausalLM], dict[str, torch.Tensor]]:
+    torch.manual_seed(11)
+    cfg = Qwen2Config(
+        vocab_size=32,
+        hidden_size=16,
+        intermediate_size=32,
+        num_hidden_layers=2,
+        num_attention_heads=2,
+        num_key_value_heads=2,
+        head_dim=8,
+        attn_implementation="eager",
+    )
+    base_model = Qwen2ForCausalLM(cfg).eval()
+    state = {key: value.clone() for key, value in base_model.state_dict().items()}
+
+    def factory() -> Qwen2ForCausalLM:
+        model = Qwen2ForCausalLM(cfg).eval()
+        model.load_state_dict(state)
+        model.requires_grad_(requires_grad=False)
+        model.config.use_cache = False
+        wrap_attention_layers(model, sequence_length=6)
+        return model.eval()
+
+    return factory, state
+
+
+def test_wrap_attention_layers_preserves_logits_and_saves_stats(tmp_path: Path) -> None:
+    """Verify every supported attention wrapper preserves logits and saves QK stats."""
+    seq_len = 6
+    input_ids = torch.tensor([[1, 2, 3, 4, 5, 6]])
+    attention_mask = torch.ones(1, seq_len, dtype=torch.long)
+
+    for name, builder in _tiny_models():
+        torch.manual_seed(7)
+        model = builder().eval()
+        with torch.inference_mode():
+            expected_logits = model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False).logits
+
+        wrap_attention_layers(model, sequence_length=seq_len)
+        with torch.inference_mode():
+            wrapped_logits = model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False).logits
+
+        torch.testing.assert_close(wrapped_logits, expected_logits, atol=1e-5, rtol=1e-5)
+
+        out_dir = tmp_path / name
+        out_dir.mkdir()
+        save_wrapper_stats(model, out_dir, seq_len)
+        qk_mean = torch.load(out_dir / "qk_mean.pt", map_location="cpu", weights_only=True)
+        qk_var = torch.load(out_dir / "qk_var.pt", map_location="cpu", weights_only=True)
+        assert qk_mean.shape == (2, 2, seq_len, seq_len)
+        assert qk_var.shape == (2, 2, seq_len, seq_len)
+        assert torch.isfinite(qk_mean).all()
+        assert torch.isfinite(qk_var).all()
+
+    attr_dir = tmp_path / "attr"
+    attr_dir.mkdir()
+    attr = torch.rand(2, seq_len)
+    per_head = torch.rand(2, 2, seq_len)
+    save_attribution_stats(attr, attr_dir)
+    assert (attr_dir / "input_grad_l2_mean.pt").exists()
+    assert not (attr_dir / "input_grad_l2_per_head.pt").exists()
+    save_attribution_stats(attr, attr_dir, per_head_attribution=per_head)
+    assert (attr_dir / "input_grad_l2_per_head.pt").exists()
+
+
+def test_forward_source_rollout_paper_resume_diagnostic_and_kernel_only(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify paper, checkpoint-resume, diagnostic, and kernel-only RoPE rollout modes."""
+    seq_len = 6
+    factory, _state = _make_qwen2_factory()
+    eval_cfg = EvalConfig(
+        batch_size=1,
+        num_batches=3,
+        sequence_length=seq_len,
+        hf_model_config=HFModelConfig(model_id="tiny/qwen2"),
+    )
+    eval_path = tmp_path / "eval.yaml"
+    measured_path = tmp_path / "measured.npy"
+    save_config(eval_path, eval_cfg)
+    np.save(measured_path, np.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], dtype=np.float64))
+
+    batches = [
+        {"input_ids": torch.tensor([[1, 2, 3, 4, 5, 6]]), "attention_mask": torch.ones(1, seq_len, dtype=torch.long)},
+        {"input_ids": torch.tensor([[2, 3, 4, 5, 6, 7]]), "attention_mask": torch.ones(1, seq_len, dtype=torch.long)},
+        {"input_ids": torch.tensor([[3, 4, 5, 6, 7, 8]]), "attention_mask": torch.ones(1, seq_len, dtype=torch.long)},
+    ]
+
+    orig_sigint = signal.getsignal(signal.SIGINT)
+    orig_sigterm = signal.getsignal(signal.SIGTERM)
+    try:
+        monkeypatch.setattr(rope_rollout, "_load_eager_model", lambda _cfg: (factory(), object()))
+        monkeypatch.setattr(rope_rollout, "setup_dataset", lambda _cfg, _tok: list(batches))
+
+        # 1. Paper mode (uninterrupted)
+        paper_dir = tmp_path / "paper"
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "measure_forward_source_rollout",
+                "--eval-config",
+                str(eval_path),
+                "--measured-profile",
+                str(measured_path),
+                "--output-dir",
+                str(paper_dir),
+                "--num-batches",
+                "3",
+                "--variant-set",
+                "paper",
+                "--query-chunk-size",
+                "2",
+                "--checkpoint-every",
+                "2",
+            ],
+        )
+        rope_rollout.main()
+
+        with np.load(paper_dir / "forward_source_profiles.npz") as paper_npz:
+            paper_arrays = {key: paper_npz[key].copy() for key in paper_npz.files}
+        assert str(paper_arrays["variant_set"]) == "paper"
+        assert int(paper_arrays["sample_count"]) == 3
+        for agg_idx in range(3):
+            for var_idx in range(3):
+                profile = paper_arrays[f"profile_{agg_idx}_{var_idx}"]
+                assert np.all(np.isfinite(profile))
+                assert np.all(profile >= 0.0)
+                assert profile.sum() == pytest.approx(1.0, abs=1e-12)
+
+        mixed = rope_rollout._mix_raw_attention(
+            torch.from_numpy(paper_arrays["mean_forward_alti_attention"]).unsqueeze(0),
+            torch.from_numpy(paper_arrays["mean_three_norm_lambda"]).unsqueeze(0),
+        )
+        expected_sep_adaptive = rope_rollout._rollout(mixed)[0].numpy()
+        expected_sep_adaptive /= expected_sep_adaptive.sum()
+        assert np.allclose(paper_arrays["profile_2_0"], expected_sep_adaptive, atol=1e-6)
+
+        with (paper_dir / "forward_source_metrics.csv").open(encoding="utf-8", newline="") as stream:
+            assert len(list(csv.DictReader(stream))) == 9
+        lambda_csv = np.loadtxt(paper_dir / "lambda_schedule.csv", delimiter=",", skiprows=1)
+        assert lambda_csv.shape == (2, 13)
+        assert (paper_dir / "tokenized_inputs.pt").exists()
+        assert (paper_dir / "forward_source_rollout.png").exists()
+        assert (paper_dir / "lambda_schedule.png").exists()
+
+        # 2. Checkpoint resume parity: interrupt after batch 1, then resume
+        class InterruptAfterFirst:
+            def __init__(self, items: list[dict[str, torch.Tensor]]) -> None:
+                self._items = iter(items)
+                self._count = 0
+
+            def __iter__(self) -> InterruptAfterFirst:
+                return self
+
+            def __next__(self) -> dict[str, torch.Tensor]:
+                item = next(self._items)
+                self._count += 1
+                if self._count == 1:
+                    handler = signal.getsignal(signal.SIGINT)
+                    assert callable(handler)
+                    handler(signal.SIGINT, None)
+                return item
+
+        resume_dir = tmp_path / "resume"
+        monkeypatch.setattr(rope_rollout, "setup_dataset", lambda _cfg, _tok: InterruptAfterFirst(batches))
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "measure_forward_source_rollout",
+                "--eval-config",
+                str(eval_path),
+                "--measured-profile",
+                str(measured_path),
+                "--output-dir",
+                str(resume_dir),
+                "--num-batches",
+                "3",
+                "--variant-set",
+                "paper",
+                "--query-chunk-size",
+                "2",
+                "--checkpoint-every",
+                "1",
+            ],
+        )
+        rope_rollout.main()
+        assert (resume_dir / "rollout_checkpoint.pt").exists()
+
+        monkeypatch.setattr(rope_rollout, "setup_dataset", lambda _cfg, _tok: list(batches))
+        rope_rollout.main()
+        assert not (resume_dir / "rollout_checkpoint.pt").exists()
+        with np.load(resume_dir / "forward_source_profiles.npz") as resume_npz:
+            for key, expected_value in paper_arrays.items():
+                if expected_value.dtype.kind in ("U", "S"):
+                    assert str(resume_npz[key]) == str(expected_value)
+                else:
+                    assert np.allclose(resume_npz[key], expected_value, atol=1e-12)
+
+        # 3. Diagnostic mode
+        diag_dir = tmp_path / "diagnostic"
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "measure_forward_source_rollout",
+                "--eval-config",
+                str(eval_path),
+                "--measured-profile",
+                str(measured_path),
+                "--output-dir",
+                str(diag_dir),
+                "--num-batches",
+                "3",
+                "--variant-set",
+                "diagnostic",
+                "--query-chunk-size",
+                "2",
+                "--checkpoint-every",
+                "0",
+            ],
+        )
+        rope_rollout.main()
+        with (diag_dir / "forward_source_metrics.csv").open(encoding="utf-8", newline="") as stream:
+            diag_rows = list(csv.DictReader(stream))
+        assert len(diag_rows) == 34  # 12 + 12 + 10
+
+        # 4. Kernel-only mode
+        kernel_dir = tmp_path / "kernel_only"
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "measure_forward_source_rollout",
+                "--eval-config",
+                str(eval_path),
+                "--output-dir",
+                str(kernel_dir),
+                "--num-batches",
+                "3",
+                "--variant-set",
+                "paper",
+                "--kernel-only",
+                "--query-chunk-size",
+                "2",
+                "--checkpoint-every",
+                "0",
+            ],
+        )
+        rope_rollout.main()
+        with np.load(kernel_dir / "transport_kernels.npz") as kernel_npz:
+            assert np.allclose(
+                kernel_npz["mean_forward_alti_attention"],
+                paper_arrays["mean_forward_alti_attention"],
+                atol=1e-6,
+            )
+
+        # 5. Smoke-test Qwen3 and SmolLM3 in paper mode
+        for arch_name, builder in _tiny_models()[-2:]:
+            torch.manual_seed(3)
+            arch_model: Any = builder().eval()
+            arch_model.requires_grad_(requires_grad=False)
+            arch_model.config.use_cache = False
+            wrap_attention_layers(arch_model, sequence_length=seq_len)
+            monkeypatch.setattr(rope_rollout, "_load_eager_model", lambda _cfg, m=arch_model: (m, object()))
+            arch_dir = tmp_path / f"smoke_{arch_name}"
+            monkeypatch.setattr(
+                sys,
+                "argv",
+                [
+                    "measure_forward_source_rollout",
+                    "--eval-config",
+                    str(eval_path),
+                    "--measured-profile",
+                    str(measured_path),
+                    "--output-dir",
+                    str(arch_dir),
+                    "--num-batches",
+                    "1",
+                    "--variant-set",
+                    "paper",
+                    "--query-chunk-size",
+                    "2",
+                    "--checkpoint-every",
+                    "0",
+                ],
+            )
+            rope_rollout.main()
+            assert (arch_dir / "forward_source_profiles.npz").exists()
+    finally:
+        signal.signal(signal.SIGINT, orig_sigint)
+        signal.signal(signal.SIGTERM, orig_sigterm)

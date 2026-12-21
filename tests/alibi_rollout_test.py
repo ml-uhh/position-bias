@@ -1,0 +1,373 @@
+"""Characterization tests for ALiBi rollout math and three-norm lambda measurement."""
+
+from __future__ import annotations
+
+import csv
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+import torch
+from transformers import (
+    BloomConfig,
+    BloomForCausalLM,
+    FalconConfig,
+    FalconForCausalLM,
+    MptConfig,
+    MptForCausalLM,
+)
+
+from scripts import measure_alibi_three_norm_lambda as alibi_three_norm
+from src.metrics.metrics import normalized_wasserstein_1
+from src.rollout.attention import AttentionConfig, aggregate_measured_attention
+from src.rollout.content_prior import (
+    ContentPriorConfig,
+    _load_attention_heatmap,
+    _load_attention_probabilities,
+    make_content_prior,
+    make_measured_attention,
+)
+from src.rollout.lambda_schedule import (
+    ConstantLambdaScheduleConfig,
+    CustomLambdaScheduleConfig,
+    PowerDecayLambdaScheduleConfig,
+    make_lambda_schedule,
+)
+from src.rollout.main import ModelConfig, compute_model_results
+from src.rollout.main import main as rollout_main
+from src.rollout.mask import MaskConfig, make_mask
+from src.rollout.positional_encoding import compute_alibi_scores
+from src.util.configs import EvalConfig, HFModelConfig
+from src.util.profiles import load_measured_profile, normalize_profile
+from src.util.pydantic import load_config, save_config
+
+
+def _tiny_bloom() -> BloomForCausalLM:
+    torch.manual_seed(0)
+    return BloomForCausalLM(
+        BloomConfig(
+            vocab_size=32,
+            hidden_size=16,
+            n_layer=3,
+            n_head=2,
+            pretraining_tp=1,
+            slow_but_exact=False,
+        ),
+    ).eval()
+
+
+def _tiny_falcon() -> FalconForCausalLM:
+    torch.manual_seed(0)
+    return FalconForCausalLM(
+        FalconConfig(
+            vocab_size=32,
+            hidden_size=16,
+            num_hidden_layers=2,
+            num_attention_heads=2,
+            alibi=True,
+            new_decoder_architecture=False,
+            parallel_attn=False,
+            multi_query=False,
+        ),
+    ).eval()
+
+
+def _tiny_mpt() -> MptForCausalLM:
+    torch.manual_seed(0)
+    return MptForCausalLM(
+        MptConfig(
+            vocab_size=32,
+            d_model=16,
+            n_heads=2,
+            n_layers=2,
+            expansion_ratio=2,
+            max_seq_len=16,
+        ),
+    ).eval()
+
+
+def _make_rollout_config(
+    *,
+    sequence_length: int = 6,
+    num_layers: int = 3,
+    lambdas: list[float] | None = None,
+    save_dir: Path | None = None,
+) -> ModelConfig:
+    schedule = (
+        CustomLambdaScheduleConfig(lambdas_custom=lambdas)
+        if lambdas is not None
+        else ConstantLambdaScheduleConfig(lambda_const=0.5)
+    )
+    return ModelConfig(
+        sequence_length=sequence_length,
+        num_layers=num_layers,
+        attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25]]),
+        content_config=ContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+        lambda_schedule_config=schedule,
+        save_dir=save_dir,
+    )
+
+
+def _assert_causal_row_stochastic(matrix: np.ndarray) -> None:
+    assert np.all(np.isfinite(matrix))
+    assert np.min(matrix) >= -1e-12
+    assert np.allclose(matrix.sum(axis=1), 1.0, atol=1e-6)
+    upper = np.triu(np.ones_like(matrix, dtype=bool), k=1)
+    assert np.max(np.abs(matrix[upper])) <= 1e-12
+
+
+def test_masks_and_alibi_scores() -> None:
+    """Verify causal, full, and sliding-window masks and ALiBi positional biases."""
+    causal = make_mask(MaskConfig(mask_type="causal"), sequence_length=4)
+    expected_causal = np.tril(np.ones((4, 4), dtype=bool))
+    assert np.array_equal(causal, expected_causal)
+
+    full = make_mask(MaskConfig(mask_type="full"), sequence_length=4)
+    assert np.array_equal(full, np.ones((4, 4), dtype=bool))
+
+    window = make_mask(MaskConfig(mask_type="sliding_window", window_size=2), sequence_length=4)
+    expected_window = np.array(
+        [
+            [True, False, False, False],
+            [True, True, False, False],
+            [False, True, True, False],
+            [False, False, True, True],
+        ],
+    )
+    assert np.array_equal(window, expected_window)
+
+    scores = compute_alibi_scores(alpha=0.5, mask=causal)
+    assert np.allclose(np.diag(scores), 0.0)
+    assert np.allclose(scores[3, :4], np.array([-1.5, -1.0, -0.5, 0.0]))
+    assert np.all(scores[~causal] == -1e30)
+
+
+def test_lambda_schedules_content_priors_and_rollout_cli(tmp_path: Path) -> None:
+    """Verify lambda schedules, all content prior modes, and rollout CLI outputs."""
+    const = make_lambda_schedule(ConstantLambdaScheduleConfig(lambda_const=0.3), num_layers=3)
+    assert np.allclose(const, np.array([0.3, 0.3, 0.3]))
+
+    decay = make_lambda_schedule(PowerDecayLambdaScheduleConfig(lambda_0=1.0, beta=1.0), num_layers=3)
+    assert np.allclose(decay, np.array([1.0, 0.5, 1.0 / 3.0]))
+
+    custom = make_lambda_schedule(CustomLambdaScheduleConfig(lambdas_custom=[-0.2, 0.4, 1.5]), num_layers=3)
+    assert np.allclose(custom, np.array([0.0, 0.4, 1.0]))
+
+    seq_len = 4
+    num_heads = 2
+    scalar_cfg = ContentPriorConfig(diagonal_scores=[[1.0, 2.0]], base_scores=[[0.5, 0.0]])
+    scalar_prior = make_content_prior(scalar_cfg, sequence_length=seq_len, layer_idx=0, num_heads=num_heads)
+    assert scalar_prior.shape == (num_heads, seq_len, seq_len)
+    assert scalar_prior[0, 0, 0] == pytest.approx(1.5)
+    assert scalar_prior[0, 1, 0] == pytest.approx(0.5)
+    assert scalar_prior[1, 0, 0] == pytest.approx(2.0)
+
+    heatmap_dir = tmp_path / "heatmaps"
+    (heatmap_dir / str(seq_len)).mkdir(parents=True)
+    qk = torch.randn(2, num_heads, seq_len, seq_len)
+    torch.save(qk, heatmap_dir / str(seq_len) / "qk_mean.pt")
+    probs_dir = tmp_path / "probs"
+    (probs_dir / str(seq_len)).mkdir(parents=True)
+    causal = make_mask(MaskConfig(mask_type="causal"), sequence_length=seq_len)
+    raw = np.tril(np.ones((num_heads, seq_len, seq_len), dtype=np.float32))
+    raw = raw / raw.sum(axis=-1, keepdims=True)
+    torch.save(torch.from_numpy(raw).unsqueeze(0).repeat(2, 1, 1, 1), probs_dir / str(seq_len) / "attention_probs_mean.pt")
+
+    try:
+        hm_cfg = ContentPriorConfig(attention_heatmap_path=heatmap_dir)
+        hm_prior = make_content_prior(hm_cfg, sequence_length=seq_len, layer_idx=1, num_heads=num_heads)
+        assert np.allclose(hm_prior, qk[1].numpy(), atol=1e-6)
+
+        pr_cfg = ContentPriorConfig(attention_probs_path=probs_dir)
+        measured_attn = make_measured_attention(pr_cfg, layer_idx=0, sequence_length=seq_len, num_heads=num_heads)
+        assert measured_attn is not None
+        agg = aggregate_measured_attention(
+            AttentionConfig(num_heads=num_heads, alibi_slopes=[[0.5, 0.25]]),
+            head_attention=measured_attn,
+            mask=causal,
+            layer_index=0,
+        )
+        _assert_causal_row_stochastic(agg)
+    finally:
+        _load_attention_heatmap.cache_clear()
+        _load_attention_probabilities.cache_clear()
+
+    save_dir = tmp_path / "rollout_out"
+    config_path = tmp_path / "rollout.yaml"
+    cfg = _make_rollout_config(sequence_length=6, num_layers=3, lambdas=[0.2, 0.5, 0.8], save_dir=save_dir)
+    save_config(config_path, cfg)
+    rollout_main(config_path)
+
+    rollout_matrix = np.load(save_dir / "rollout_matrix.npy")
+    per_layer = np.load(save_dir / "per_layer_distributions.npy")
+    _assert_causal_row_stochastic(rollout_matrix)
+    assert per_layer.shape == (3, 6)
+    assert np.allclose(per_layer[-1], rollout_matrix[-1], atol=1e-12)
+    for expected in (
+        save_dir / "lambda_schedule.pdf",
+        save_dir / "lambda_schedule.csv",
+        save_dir / "last_row_distribution.pdf",
+        save_dir / "last_row_distribution.csv",
+    ):
+        assert expected.exists()
+
+
+def test_real_alibi_config_produces_valid_rollout() -> None:
+    """Load the committed Falcon-RW-7B ALiBi config and verify rollout invariants."""
+    config = load_config(Path("config/alibi_rollout/falcon-rw-7b.yaml"), ModelConfig)
+    results = compute_model_results(config)
+    assert len(results.attention_scores_list) == 36
+    assert results.scores_product.shape == (256, 256)
+    for attention in results.attention_scores_list:
+        assert attention.shape == (256, 256)
+        _assert_causal_row_stochastic(attention)
+    _assert_causal_row_stochastic(results.scores_product)
+
+
+def test_three_norm_lambda_formulas_and_last_row_rollout() -> None:
+    """Check closed-form three-norm lambda formulas and factorized rollout parity."""
+    residual = torch.tensor([[[3.0, 0.0], [0.0, 4.0]]])
+    attention = torch.tensor([[[0.0, 4.0], [3.0, 0.0]]])
+    original, seq_tn, tok_tn, ratio_mean = alibi_three_norm._lambda_values(residual, attention)
+
+    r_frob = np.sqrt(25.0)
+    a_frob = np.sqrt(25.0)
+    c_frob = np.sqrt(9.0 + 16.0 + 9.0 + 16.0)
+    assert original.item() == pytest.approx(a_frob / (r_frob + a_frob))
+    assert seq_tn.item() == pytest.approx((c_frob + a_frob - r_frob) / (2.0 * c_frob))
+
+    tok0 = (5.0 + 4.0 - 3.0) / (2.0 * 5.0)
+    tok1 = (5.0 + 3.0 - 4.0) / (2.0 * 5.0)
+    assert tok_tn.item() == pytest.approx(0.5 * (tok0 + tok1))
+    assert ratio_mean.item() == pytest.approx((5.0 + 3.5 - 3.5) / (2.0 * 5.0))
+
+    zeros = torch.zeros(1, 2, 2)
+    _, seq_z, tok_z, ratio_z = alibi_three_norm._lambda_values(zeros, zeros)
+    assert seq_z.item() == pytest.approx(0.5)
+    assert tok_z.item() == pytest.approx(0.5)
+    assert ratio_z.item() == pytest.approx(0.5)
+
+    lambdas = [0.25, 0.5, 0.75]
+    config = _make_rollout_config(sequence_length=6, num_layers=3, lambdas=lambdas)
+    results = compute_model_results(config)
+    attn = torch.from_numpy(np.stack(results.attention_scores_list)).double()
+    last_row = alibi_three_norm._rollout_last_row(attn, torch.tensor(lambdas, dtype=torch.float64))
+    batch_rows = alibi_three_norm._rollout_last_rows(
+        attn,
+        torch.tensor([lambdas, [1.0, 1.0, 1.0]], dtype=torch.float64),
+    )
+    expected = results.scores_product[-1]
+    assert np.allclose(last_row.numpy(), expected, atol=1e-12)
+    assert np.allclose(batch_rows[0].numpy(), expected, atol=1e-12)
+
+
+def test_alibi_three_norm_cli_end_to_end(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Test hook capture on all ALiBi families and both CLI modes end-to-end."""
+    for model in (_tiny_bloom(), _tiny_falcon(), _tiny_mpt()):
+        layers, attn_modules = alibi_three_norm._model_layout(model)
+        handles, residuals, attn_outputs = alibi_three_norm._register_hooks(layers, attn_modules)
+        try:
+            with torch.inference_mode():
+                model(input_ids=torch.tensor([[1, 2, 3, 4]]), attention_mask=torch.ones(1, 4, dtype=torch.long))
+            assert all(t is not None for t in residuals)
+            assert all(t is not None for t in attn_outputs)
+        finally:
+            for handle in handles:
+                handle.remove()
+
+    model = _tiny_bloom()
+    seq_len = 6
+    eval_cfg = EvalConfig(
+        batch_size=1,
+        num_batches=3,
+        sequence_length=seq_len,
+        hf_model_config=HFModelConfig(model_id="tiny/bloom"),
+    )
+    eval_path = tmp_path / "eval.yaml"
+    rollout_path = tmp_path / "rollout.yaml"
+    measured_path = tmp_path / "measured.npy"
+    save_config(eval_path, eval_cfg)
+    save_config(rollout_path, _make_rollout_config(sequence_length=seq_len, num_layers=3, lambdas=[0.2, 0.4, 0.6]))
+    measured_raw = np.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], dtype=np.float64)
+    np.save(measured_path, measured_raw)
+    assert np.allclose(load_measured_profile(measured_path, -1), normalize_profile(measured_raw))
+
+    batches = [
+        {"input_ids": torch.tensor([[1, 2, 3, 4, 5, 6]]), "attention_mask": torch.ones(1, seq_len, dtype=torch.long)},
+        {"input_ids": torch.tensor([[2, 3, 4, 5, 6, 7]]), "attention_mask": torch.ones(1, seq_len, dtype=torch.long)},
+        {"input_ids": torch.tensor([[3, 4, 5, 6, 7, 8]]), "attention_mask": torch.ones(1, seq_len, dtype=torch.long)},
+    ]
+
+    monkeypatch.setattr(alibi_three_norm, "load_model", lambda _cfg: (model, object()))
+    monkeypatch.setattr(alibi_three_norm, "setup_dataset", lambda _cfg, _tok: list(batches))
+
+    full_dir = tmp_path / "full_out"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "measure_alibi_three_norm_lambda",
+            "--eval-config",
+            str(eval_path),
+            "--rollout-config",
+            str(rollout_path),
+            "--measured-profile",
+            str(measured_path),
+            "--output-dir",
+            str(full_dir),
+            "--num-batches",
+            "3",
+        ],
+    )
+    alibi_three_norm.main()
+
+    with np.load(full_dir / "alibi_three_norm_results.npz") as archive:
+        measured = archive["measured"]
+        adaptive = archive["profile_three_norm_frobenius"]
+        assert measured.shape == (seq_len,)
+        assert archive["lambda_three_norm_frobenius"].shape == (3,)
+        assert archive["lambda_ci95_three_norm_frobenius"].shape == (3,)
+
+    summary: dict[str, Any] = json.loads((full_dir / "summary.json").read_text(encoding="utf-8"))
+    assert summary["num_samples"] == 3
+    with (full_dir / "metrics.csv").open(encoding="utf-8", newline="") as stream:
+        rows = {row["variant"]: row for row in csv.DictReader(stream)}
+    assert float(rows["three_norm_frobenius"]["wasserstein_normalized"]) == pytest.approx(
+        normalized_wasserstein_1(measured, adaptive),
+        abs=1e-12,
+    )
+    with (full_dir / "approximation_metrics.csv").open(encoding="utf-8", newline="") as stream:
+        approx = {row["comparison"]: float(row["wasserstein_normalized"]) for row in csv.DictReader(stream)}
+    assert approx["joint_vs_mean_field"] == pytest.approx(0.0)
+    assert approx["input_vs_joint"] == pytest.approx(approx["input_vs_mean_field"])
+    for fname in ("profile_comparison.png", "profile_comparison.pdf", "lambda_schedules.png", "lambda_schedules.pdf"):
+        assert (full_dir / fname).exists()
+
+    approx_dir = tmp_path / "approx_out"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "measure_alibi_three_norm_lambda",
+            "--eval-config",
+            str(eval_path),
+            "--rollout-config",
+            str(rollout_path),
+            "--output-dir",
+            str(approx_dir),
+            "--num-batches",
+            "3",
+        ],
+    )
+    alibi_three_norm.main()
+    assert (approx_dir / "approximation_results.npz").exists()
+    assert (approx_dir / "approximation_metrics.csv").exists()
+    approx_summary = json.loads((approx_dir / "approximation_summary.json").read_text(encoding="utf-8"))
+    assert approx_summary["num_samples"] == 3
+    assert approx_summary["metrics"]["input_vs_joint"] == pytest.approx(approx["input_vs_joint"], abs=1e-12)
