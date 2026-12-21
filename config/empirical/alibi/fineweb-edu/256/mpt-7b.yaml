@@ -1,12 +1,16 @@
 num_batches: 1000
 batch_size: 1
 num_workers: 0
-sequence_length: 256
+
 save_path: ./results
+
+sequence_length: 256
+
 hf_model_config:
   model_id: anas-awadalla/mpt-7b
   cache_dir: null
   device_map: auto
+
 dataset_config:
   dataset_name: fineweb-edu
   repo_id: HuggingFaceFW/fineweb-edu
@@ -14,16 +18,18 @@ dataset_config:
   revision: v1.4.0
   split: train
   streaming: true
+
 wandb_config:
   project: position-bias
   dir: ./wandb/fineweb-edu/256/mpt-7b
   name: mpt-7b-fineweb-edu-256
   tags:
-  - mpt-7b
-  - alibi
-  - fineweb-edu
+    - mpt-7b
+    - alibi
+    - fineweb-edu
   group: alibi
   job_type: evaluating
+
 enable_attention_stats: false
 enable_attribution: false
 enable_qk_stats: false

@@ -1,25 +1,31 @@
 num_batches: 10
 batch_size: 1
 num_workers: 0
-sequence_length: 256
+
 save_path: ./results/example
+
+sequence_length: 256
+
 hf_model_config:
   model_id: tiiuae/falcon-rw-7b
   cache_dir: null
   device_map: auto
+
 dataset_config:
   dataset_name: fineweb-edu
+
 wandb_config:
   project: position-bias-example
   dir: ./wandb/example
   name: example
   notes: Example experiment on Falcon-RW-7B model using FineWeb-Edu dataset.
   tags:
-  - falcon-rw-7b
-  - alibi
-  - fineweb-edu
+    - falcon-rw-7b
+    - alibi
+    - fineweb-edu
   group: alibi
   job_type: evaluating
+
 enable_attention_stats: true
 enable_attribution: true
 enable_qk_stats: true
