@@ -4,7 +4,7 @@ default_install_hook_types:
 
 repos:
   - repo: https://github.com/astral-sh/uv-pre-commit
-    rev: 0.10.4
+    rev: 0.14.0
     hooks:
       - id: uv-lock
 
@@ -19,7 +19,7 @@ repos:
       - id: requirements-txt-fixer
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.15.1
+    rev: v0.17.8
     hooks:
       - id: ruff
         types_or: [python, pyi, jupyter]
@@ -42,13 +42,13 @@ repos:
       - id: gitleaks
 
   - repo: https://github.com/abravalheri/validate-pyproject
-    rev: v0.25
+    rev: v0.27
     hooks:
       - id: validate-pyproject
         additional_dependencies: ["validate-pyproject-schema-store[all]"]
 
   - repo: https://github.com/hukkin/mdformat
-    rev: 0.7.22
+    rev: 0.7.22  # pinned <0.8 for mdformat-dollarmath compatibility
     hooks:
       - id: mdformat
         additional_dependencies:
