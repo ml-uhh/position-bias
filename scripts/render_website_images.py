@@ -1,4 +1,4 @@
-"""Render static website preview and fallback PNGs from docs/data.js."""
+"""Render static website preview PNGs and the rollout animation GIF from docs/data.js."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA_JS = ROOT / "docs" / "data.js"
 OUT_ROLLOUT = ROOT / "docs" / "rollout-final.png"
 OUT_OG = ROOT / "docs" / "og-card.png"
+OUT_GIF = ROOT / "docs" / "rollout-animation.gif"
 
 os.environ.setdefault("MPLCONFIGDIR", str(ROOT / ".cache" / "matplotlib"))
 
@@ -37,6 +38,10 @@ GRID = "#b6c9bf"
 BLUE = "#22618d"
 OCHRE = "#985411"
 MEASURED = "#182726"
+
+LOG_K = 300.0
+LOG_NORM = float(np.log1p(LOG_K))
+LOG_TICKS = [0.0, 0.01, 0.1, 1.0]
 
 PANEL_SPECS = [
     ("attention", "Attention only", "All weight on attention", "Baseline", BLUE, 1.0, [0.0, 0.5, 1.0]),
@@ -76,24 +81,39 @@ def fp(base: FontProperties, px: float) -> FontProperties:
     return copy
 
 
-def load_data() -> tuple[int, int, dict[str, np.ndarray], dict[str, float]]:
+def log_scale_values(values: np.ndarray | float) -> np.ndarray | float:
+    """Map proportions in [0, 1] onto the shared log display axis."""
+    return np.log1p(LOG_K * values) / LOG_NORM
+
+
+def load_data() -> tuple[int, int, dict[str, np.ndarray], np.ndarray, dict[str, float]]:
     raw = DATA_JS.read_text(encoding="utf-8")
     payload = raw.split("=", 1)[1].strip().rstrip(";")
     data = json.loads(payload)
-    profiles = {
-        "attention": np.asarray(data["frames"]["attention"][-1], dtype=float),
-        "fixed": np.asarray(data["frames"]["fixed"][-1], dtype=float),
-        "adaptive": np.asarray(data["frames"]["adaptive"][-1], dtype=float),
-        "measured": np.asarray(data["measured"], dtype=float),
+    frames = {
+        "attention": np.asarray(data["frames"]["attention"], dtype=float),
+        "fixed": np.asarray(data["frames"]["fixed"], dtype=float),
+        "adaptive": np.asarray(data["frames"]["adaptive"], dtype=float),
     }
-    return data["n"], data["depth"], profiles, data["w1"]
+    measured = np.asarray(data["measured"], dtype=float)
+    return data["n"], data["depth"], frames, measured, data["w1"]
+
+
+def final_profiles(frames: dict[str, np.ndarray], measured: np.ndarray) -> dict[str, np.ndarray]:
+    """Return the final-layer profiles dictionary for static renders."""
+    return {
+        "attention": frames["attention"][-1],
+        "fixed": frames["fixed"][-1],
+        "adaptive": frames["adaptive"][-1],
+        "measured": measured,
+    }
 
 
 def fmt_pct(val: float) -> str:
     return f"{round(val * 100)}%"
 
 
-def draw_hline(fig, fig_w, fig_h, x0, x1, y, color=RULE, lw_px=1.0, zorder=2):
+def draw_hline(fig, fig_w, fig_h, x0, x1, y, color=RULE, lw_px=1.0, zorder=2, alpha=1.0):
     line = plt.Line2D(
         [x0 / fig_w, x1 / fig_w],
         [y / fig_h, y / fig_h],
@@ -102,6 +122,7 @@ def draw_hline(fig, fig_w, fig_h, x0, x1, y, color=RULE, lw_px=1.0, zorder=2):
         linewidth=pt(lw_px),
         solid_capstyle="butt",
         zorder=zorder,
+        alpha=alpha,
     )
     fig.add_artist(line)
 
@@ -256,6 +277,8 @@ def draw_panels(
     ref_value_px,
     line_px,
     dash_px,
+    is_final: bool = True,
+    log_scale: bool = False,
 ):
     inner_w = fig_w - 2 * pad_x
     panel_w = (inner_w - 3 * gap) / 4.0
@@ -266,6 +289,7 @@ def draw_panels(
         px1 = px0 + panel_w
         is_ref = key == "measured"
         is_adaptive = key == "adaptive"
+        panel_alpha = 0.55 if (is_ref and not is_final) else 1.0
 
         if idx == 3:
             draw_vline(fig, fig_w, fig_h, px0 - gap / 2.0, y_div_bottom, y_div_top, color=RULE, lw_px=1.0)
@@ -278,6 +302,7 @@ def draw_panels(
             color=GREEN if is_adaptive else SOFT,
             va="baseline",
             ha="left",
+            alpha=panel_alpha,
         )
         fig.text(
             px0 / fig_w,
@@ -287,6 +312,7 @@ def draw_panels(
             color=color,
             va="baseline",
             ha="left",
+            alpha=panel_alpha,
         )
         if gloss is not None and y_gloss is not None:
             fig.text(
@@ -297,21 +323,34 @@ def draw_panels(
                 color=SOFT,
                 va="baseline",
                 ha="left",
+                alpha=panel_alpha,
             )
 
         plot_x0 = px0 + y_label_pad
         plot_w = panel_w - y_label_pad
-        top_pad = limit * 0.055
+        plot_limit = 1.0 if log_scale else limit
+        top_pad = plot_limit * 0.055
+        panel_ticks = LOG_TICKS if log_scale else ticks
         ax = fig.add_axes([plot_x0 / fig_w, plot_bottom / fig_h, plot_w / fig_w, plot_h / fig_h])
         ax.set_facecolor("none")
         ax.set_xlim(0, n - 1)
-        ax.set_ylim(0, limit + top_pad)
+        ax.set_ylim(0, plot_limit + top_pad)
         ax.axis("off")
 
         # Keep strokes unclipped so boundary peaks and the zero baseline render in full.
-        for t in ticks:
-            ax.plot([0, n - 1], [t, t], color=GRID, linewidth=pt(0.95), solid_capstyle="butt", zorder=1, clip_on=False)
-            ty = plot_bottom + plot_h * (t / (limit + top_pad))
+        for t in panel_ticks:
+            t_y = float(log_scale_values(t)) if log_scale else t
+            ax.plot(
+                [0, n - 1],
+                [t_y, t_y],
+                color=GRID,
+                linewidth=pt(0.95),
+                solid_capstyle="butt",
+                zorder=1,
+                clip_on=False,
+                alpha=panel_alpha,
+            )
+            ty = plot_bottom + plot_h * (t_y / (plot_limit + top_pad))
             fig.text(
                 (plot_x0 - 7.0) / fig_w,
                 ty / fig_h,
@@ -320,22 +359,26 @@ def draw_panels(
                 color=SOFT,
                 va="center",
                 ha="right",
+                alpha=panel_alpha,
             )
 
+        ys = log_scale_values(profiles[key]) if log_scale else profiles[key]
         ax.plot(
             xs,
-            profiles[key],
+            ys,
             color=color,
             linewidth=pt(line_px),
             solid_capstyle="round",
             solid_joinstyle="round",
             zorder=3,
             clip_on=False,
+            alpha=panel_alpha,
         )
-        if not is_ref:
+        if not is_ref and is_final:
+            meas_ys = log_scale_values(profiles["measured"]) if log_scale else profiles["measured"]
             ax.plot(
                 xs,
-                profiles["measured"],
+                meas_ys,
                 color=MEASURED,
                 linewidth=pt(dash_px),
                 linestyle=(0, (3.2, 2.7)),
@@ -344,17 +387,21 @@ def draw_panels(
                 clip_on=False,
             )
 
-        fig.text(plot_x0 / fig_w, y_xlabel / fig_h, "First", fontproperties=fp(FONT_SANS_REG, tick_px), color=SOFT, va="baseline", ha="left")
-        fig.text((plot_x0 + plot_w / 2.0) / fig_w, y_xlabel / fig_h, "Middle", fontproperties=fp(FONT_SANS_REG, tick_px), color=SOFT, va="baseline", ha="center")
-        fig.text((plot_x0 + plot_w) / fig_w, y_xlabel / fig_h, "Last", fontproperties=fp(FONT_SANS_REG, tick_px), color=SOFT, va="baseline", ha="right")
+        fig.text(plot_x0 / fig_w, y_xlabel / fig_h, "First", fontproperties=fp(FONT_SANS_REG, tick_px), color=SOFT, va="baseline", ha="left", alpha=panel_alpha)
+        fig.text((plot_x0 + plot_w / 2.0) / fig_w, y_xlabel / fig_h, "Middle", fontproperties=fp(FONT_SANS_REG, tick_px), color=SOFT, va="baseline", ha="center", alpha=panel_alpha)
+        fig.text((plot_x0 + plot_w) / fig_w, y_xlabel / fig_h, "Last", fontproperties=fp(FONT_SANS_REG, tick_px), color=SOFT, va="baseline", ha="right", alpha=panel_alpha)
 
-        draw_hline(fig, fig_w, fig_h, px0, px1, y_metric_rule, color=RULE, lw_px=1.0)
+        draw_hline(fig, fig_w, fig_h, px0, px1, y_metric_rule, color=RULE, lw_px=1.0, alpha=panel_alpha)
         if is_ref:
-            fig.text(px0 / fig_w, y_metric / fig_h, "Reference", fontproperties=fp(FONT_SANS_REG, metric_label_px), color=SOFT, va="center", ha="left")
-            fig.text(px1 / fig_w, y_metric / fig_h, "Final layer", fontproperties=fp(FONT_SANS_SEMI, ref_value_px), color=MEASURED, va="center", ha="right")
+            ref_label = "Reference" if is_final else "Target"
+            fig.text(px0 / fig_w, y_metric / fig_h, ref_label, fontproperties=fp(FONT_SANS_REG, metric_label_px), color=SOFT, va="center", ha="left", alpha=panel_alpha)
+            fig.text(px1 / fig_w, y_metric / fig_h, "Final layer", fontproperties=fp(FONT_SANS_SEMI, ref_value_px), color=MEASURED, va="center", ha="right", alpha=panel_alpha)
         else:
             fig.text(px0 / fig_w, y_metric / fig_h, "Distance", fontproperties=fp(FONT_SANS_REG, metric_label_px), color=SOFT, va="center", ha="left")
-            fig.text(px1 / fig_w, y_metric / fig_h, f"{w1[key]:.2f}", fontproperties=fp(FONT_SANS_BOLD, metric_value_px), color=color, va="center", ha="right")
+            if is_final:
+                fig.text(px1 / fig_w, y_metric / fig_h, f"{w1[key]:.2f}", fontproperties=fp(FONT_SANS_BOLD, metric_value_px), color=color, va="center", ha="right")
+            else:
+                fig.text(px1 / fig_w, y_metric / fig_h, "At final layer", fontproperties=fp(FONT_SANS_MED, ref_value_px), color=color, va="center", ha="right")
 
 
 def save_optimized_png(fig, out_path: Path) -> tuple[tuple[int, int], int]:
@@ -367,16 +414,29 @@ def save_optimized_png(fig, out_path: Path) -> tuple[tuple[int, int], int]:
     return im.size, out_path.stat().st_size
 
 
-def render_rollout_final(n: int, depth: int, profiles: dict[str, np.ndarray], w1: dict[str, float]) -> tuple[tuple[int, int], int]:
+def build_rollout_figure(
+    n: int,
+    depth: int,
+    layer: int,
+    profiles: dict[str, np.ndarray],
+    w1: dict[str, float],
+    *,
+    log_scale: bool = False,
+    show_progress: bool = False,
+):
     w, h = 1320.0, 520.0
     fig = plt.figure(figsize=(w / DPI, h / DPI), dpi=DPI, facecolor=FIELD)
 
     pad_x = 36.0
+    is_final = layer == depth
     # Top figure header row.
     fig.text(pad_x / w, 483.0 / h, "Falcon-RW-7B · ALiBi", fontproperties=fp(FONT_SANS_BOLD, 21.0), color=INK, va="center", ha="left")
-    fig.text(0.5, 483.0 / h, f"Layer {depth} / {depth}", fontproperties=fp(FONT_SANS_BOLD, 21.0), color=GREEN, va="center", ha="center")
+    fig.text(0.5, 483.0 / h, f"Layer {layer} / {depth}", fontproperties=fp(FONT_SANS_BOLD, 21.0), color=GREEN, va="center", ha="center")
     fig.text((w - pad_x) / w, 483.0 / h, f"FineWeb-Edu · {n} tokens", fontproperties=fp(FONT_SANS_REG, 16.5), color=SOFT, va="center", ha="right")
     draw_hline(fig, w, h, pad_x, w - pad_x, 456.0, color=RULE, lw_px=1.0)
+    if show_progress and layer > 0:
+        progress_end = pad_x + (w - 2 * pad_x) * (layer / depth)
+        draw_hline(fig, w, h, pad_x, progress_end, 456.0, color=GREEN, lw_px=2.8, zorder=4)
 
     # Grouped legend matching docs/app.js.
     draw_legend(fig, w, h, pad_x, 429.0, font_px=15.0, item_gap=24.0)
@@ -410,13 +470,77 @@ def render_rollout_final(n: int, depth: int, profiles: dict[str, np.ndarray], w1
         ref_value_px=15.5,
         line_px=2.3,
         dash_px=1.45,
+        is_final=is_final,
+        log_scale=log_scale,
     )
 
     draw_hline(fig, w, h, pad_x, w - pad_x, 38.0, color=RULE, lw_px=1.0)
-    fig.text(pad_x / w, 20.0 / h, "Influence by input position · Separate linear scales per panel", fontproperties=fp(FONT_SANS_REG, 14.0), color=SOFT, va="center", ha="left")
+    scale_label = "Shared log scale (0–100%)" if log_scale else "Separate linear scales per panel"
+    fig.text(pad_x / w, 20.0 / h, f"Influence by input position · {scale_label}", fontproperties=fp(FONT_SANS_REG, 14.0), color=SOFT, va="center", ha="left")
     fig.text((w - pad_x) / w, 20.0 / h, "Smaller distances mean closer agreement.", fontproperties=fp(FONT_SANS_REG, 14.0), color=SOFT, va="center", ha="right")
+    return fig
 
+
+def render_rollout_frame(
+    n: int,
+    depth: int,
+    layer: int,
+    profiles: dict[str, np.ndarray],
+    w1: dict[str, float],
+    *,
+    log_scale: bool = False,
+    show_progress: bool = False,
+) -> Image.Image:
+    """Render one rollout layer frame directly to an RGB Pillow image."""
+    fig = build_rollout_figure(n, depth, layer, profiles, w1, log_scale=log_scale, show_progress=show_progress)
+    fig.canvas.draw()
+    rgba = np.asarray(fig.canvas.buffer_rgba())
+    img = Image.fromarray(rgba[..., :3].copy(), mode="RGB")
+    plt.close(fig)
+    assert img.size == (1320, 520), f"Expected (1320, 520) frame, got {img.size}"
+    return img
+
+
+def render_rollout_final(n: int, depth: int, profiles: dict[str, np.ndarray], w1: dict[str, float]) -> tuple[tuple[int, int], int]:
+    fig = build_rollout_figure(n, depth, depth, profiles, w1, log_scale=False, show_progress=False)
     return save_optimized_png(fig, OUT_ROLLOUT)
+
+
+def render_rollout_gif(
+    n: int,
+    depth: int,
+    frames: dict[str, np.ndarray],
+    measured: np.ndarray,
+    w1: dict[str, float],
+) -> tuple[tuple[int, int], int, int]:
+    """Render the shared-log rollout animation GIF across all layers."""
+    rgb_frames: list[Image.Image] = []
+    for layer in range(depth + 1):
+        profiles = {
+            "attention": frames["attention"][layer],
+            "fixed": frames["fixed"][layer],
+            "adaptive": frames["adaptive"][layer],
+            "measured": measured,
+        }
+        rgb_frames.append(render_rollout_frame(n, depth, layer, profiles, w1, log_scale=True, show_progress=True))
+
+    sample_indices = sorted({0, depth // 6, depth // 2, depth})
+    # Build one shared global palette so static regions stay identical across frames.
+    palette_sample = Image.fromarray(np.vstack([np.asarray(rgb_frames[i]) for i in sample_indices]), mode="RGB")
+    palette = palette_sample.quantize(colors=128, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    quantized = [frame.quantize(palette=palette, dither=Image.Dither.NONE) for frame in rgb_frames]
+
+    durations = [800] + [180] * (depth - 1) + [3000]
+    quantized[0].save(
+        OUT_GIF,
+        format="GIF",
+        save_all=True,
+        append_images=quantized[1:],
+        duration=durations,
+        loop=0,
+        optimize=True,
+    )
+    return quantized[0].size, len(quantized), OUT_GIF.stat().st_size
 
 
 def render_og_card(n: int, depth: int, profiles: dict[str, np.ndarray], w1: dict[str, float]) -> tuple[tuple[int, int], int]:
@@ -528,11 +652,14 @@ def render_og_card(n: int, depth: int, profiles: dict[str, np.ndarray], w1: dict
 
 
 def main() -> None:
-    n, depth, profiles, w1 = load_data()
+    n, depth, frames, measured, w1 = load_data()
+    profiles = final_profiles(frames, measured)
     rollout_size, rollout_bytes = render_rollout_final(n, depth, profiles, w1)
     og_size, og_bytes = render_og_card(n, depth, profiles, w1)
-    print(f"rollout-final.png: {rollout_size}, {rollout_bytes:,} bytes ({rollout_bytes / 1024:.1f} KB)")
-    print(f"og-card.png:       {og_size}, {og_bytes:,} bytes ({og_bytes / 1024:.1f} KB)")
+    gif_size, gif_frames, gif_bytes = render_rollout_gif(n, depth, frames, measured, w1)
+    print(f"rollout-final.png:     {rollout_size}, {rollout_bytes:,} bytes ({rollout_bytes / 1024:.1f} KB)")
+    print(f"og-card.png:           {og_size}, {og_bytes:,} bytes ({og_bytes / 1024:.1f} KB)")
+    print(f"rollout-animation.gif: {gif_size}, {gif_frames} frames, {gif_bytes:,} bytes ({gif_bytes / 1024:.1f} KB)")
 
 
 if __name__ == "__main__":
