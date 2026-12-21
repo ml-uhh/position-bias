@@ -56,6 +56,14 @@ function quarter(profile) {
 
 const fineBounds = [.5, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16, 20, 25, 30, 40, 50, 60, 80, 100];
 const playbackBounds = [4, 20, 100];
+const logK = 300;
+const logNorm = Math.log1p(logK);
+const logTicks = [0, .01, .1, 1];
+const scaleLabels = {
+  separate: 'Separate linear scales per panel',
+  linear: 'Shared linear scale (0–100%)',
+  log: 'Shared log scale (0–100%)'
+};
 function ceiling(value, bounds = fineBounds) {
   return (bounds.find(n => n >= value * 104) || 100) / 100;
 }
@@ -64,14 +72,18 @@ function comparison(root, n) {
   const id = root.id + '-token';
   root.innerHTML = '<div class="plot-tools"><div class="legend"><span>Prediction</span>' +
     '<span class="reference">Measured</span><span class="observed">Measured overlay</span></div>' +
-    '<label class="scale"><input type="checkbox">Shared scale</label></div>' +
+    '<div class="scale" role="group" aria-label="Vertical scale">' +
+    '<button type="button" data-scale="separate" aria-pressed="true">Per panel</button>' +
+    '<button type="button" data-scale="linear" aria-pressed="false">Linear</button>' +
+    '<button type="button" data-scale="log" aria-pressed="false">Log</button></div></div>' +
     '<div class="panels"></div><div class="reading"><span></span>' +
     '<span>Smaller distances mean closer agreement.</span></div>' +
     '<details class="inspect"><summary>Inspect a token</summary><div class="inspector">' +
     '<label for="' + id + '">Position <span></span></label>' +
     '<input type="range" min="1" max="' + n + '" value="' + n/2 + '" id="' + id + '">' +
     '</div><div class="inspect-values"></div></details>';
-  const scale = root.querySelector('.scale input');
+  const scaleButtons = [...root.querySelectorAll('.scale button')];
+  let scaleMode = 'separate';
   const inspect = root.querySelector('.inspect');
   const range = inspect.querySelector('input');
   const readout = inspect.querySelector('.inspect-values');
@@ -96,25 +108,30 @@ function comparison(root, n) {
     const svg = panel.querySelector('svg');
     const tip = panel.querySelector('.tip');
     const metric = panel.querySelector('.metric strong');
-    let left, right, X, Y, bottom, lastLimit = null;
-    function draw(sharedMax) {
+    let left, right, X, Y, bottom, lastScale = null;
+    function draw(mode, sharedMax) {
       const profile = profiles[key];
       const overlay = !reference && distances ? profiles.measured : null;
-      const limit = sharedMax || ceiling(Math.max(...profile, ...(overlay || [])), panelBounds);
+      const isLog = mode === 'log';
+      const limit = isLog ? 1 : (sharedMax || ceiling(Math.max(...profile, ...(overlay || [])), panelBounds));
       const w = svg.clientWidth;
       const h = svg.clientHeight;
       if (!w || !h) return;
-      const shifted = lastLimit !== null && limit !== lastLimit;
-      lastLimit = limit;
+      const scaleKey = mode + ':' + limit;
+      const shifted = lastScale !== null && scaleKey !== lastScale;
+      lastScale = scaleKey;
       left = 44;
       right = w - 13;
       bottom = h - 25;
       X = i => left + i / (n - 1) * (right - left);
-      Y = p => bottom - (bottom - 12) * p / limit;
+      Y = isLog
+        ? p => bottom - (bottom - 12) * Math.log1p(logK * p) / logNorm
+        : p => bottom - (bottom - 12) * p / limit;
       const path = values => 'M' + values.map((p,i) => X(i).toFixed(2) + ',' + Y(p).toFixed(2)).join(' ');
       const text = (x,y,anchor,label,cls) => '<text class="plot-text' + (cls ? ' ' + cls : '') +
         '" x="' + x + '" y="' + y + '" text-anchor="' + anchor + '">' + label + '</text>';
-      const grid = [0,limit/2,limit].map(p =>
+      const ticks = isLog ? logTicks : [0, limit / 2, limit];
+      const grid = ticks.map(p =>
         '<path class="grid" d="M' + left + ' ' + Y(p) + 'H' + right + '"/>' +
         text(left-6,Y(p)+4,'end',pct(p),p > 0 && shifted ? 'shifted' : '')).join('');
       svg.setAttribute('aria-label', name + (reference ? ' at the final layer' : '') +
@@ -177,16 +194,21 @@ function comparison(root, n) {
   }
   function draw() {
     if (!profiles) return;
-    const shared = scale.checked;
-    // Keep the shared axis fixed across Falcon playback, including the initial point mass.
-    const limit = shared ? (root.id === 'falcon' ? 1 : ceiling(Math.max(...Object.values(profiles).flat()))) : null;
+    // Keep the shared linear axis fixed across Falcon playback, including the initial point mass.
+    const sharedLinearLimit = scaleMode === 'linear' ? (root.id === 'falcon' ? 1 : ceiling(Math.max(...Object.values(profiles).flat()))) : null;
     root.querySelector('.observed').style.visibility = distances ? 'visible' : 'hidden';
-    root.querySelector('.reading span').textContent = 'Influence by input position · ' +
-      (shared ? 'Shared vertical scale' : 'Separate vertical scales');
-    panels.forEach(panel => panel.draw(limit));
+    root.querySelector('.reading span').textContent = 'Influence by input position · ' + scaleLabels[scaleMode];
+    panels.forEach(panel => panel.draw(scaleMode, sharedLinearLimit));
     showPosition();
   }
-  scale.onchange = draw;
+  scaleButtons.forEach(button => {
+    button.onclick = () => {
+      if (scaleMode === button.dataset.scale) return;
+      scaleMode = button.dataset.scale;
+      scaleButtons.forEach(b => b.setAttribute('aria-pressed', String(b === button)));
+      draw();
+    };
+  });
   range.oninput = () => { hover = null; showPosition(); };
   inspect.ontoggle = showPosition;
   new ResizeObserver(draw).observe(root.querySelector('.panels'));

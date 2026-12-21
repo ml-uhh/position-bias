@@ -88,7 +88,7 @@
           <p>Final profile distances are 0.66 for attention only, 0.63 for fixed residual mixing and 0.03 for adaptive mixing. <a href="rollout-animation.gif">Watch the rollout as a GIF</a> or <a href="index.html#animation">reload the interactive figure</a>.</p>
         </div>
         <details class="note"><summary>How to read the graphs</summary>
-          <p>Each line distributes 100% of the influence over 256 input positions. The vertical axes adjust separately to reveal the shapes. Use a shared scale to compare heights directly. We measured influence only at the final layer, so the fourth panel stays fixed during playback.</p>
+          <p>Each line distributes 100% of the influence over 256 input positions. The vertical axes adjust separately to reveal the shapes. Use a shared linear or log scale to compare heights directly. We measured influence only at the final layer, so the fourth panel stays fixed during playback.</p>
           <p>Profile distance is the normalized Wasserstein distance between each prediction and the measurement. It measures how far influence would have to move, on average, to make the two distributions match. Zero means an exact match. One means moving all the influence from one end to the other.</p>
         </details>
       </div>
