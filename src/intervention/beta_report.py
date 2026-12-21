@@ -20,7 +20,7 @@ import csv
 import json
 import math
 from pathlib import Path
-from typing import NamedTuple
+from typing import Annotated, NamedTuple
 
 import numpy as np
 from scipy.stats import spearmanr
@@ -28,10 +28,10 @@ import structlog
 import torch
 import typer
 
-from src.metrics.metrics import normalized_wasserstein_1
 from src.intervention.shapley_baseline import mean_shapley_schedule
+from src.metrics.metrics import normalized_wasserstein_1
 from src.rollout.lambda_schedule import CustomLambdaScheduleConfig
-from src.rollout.main import ModelConfig, compute_model_results
+from src.rollout.main import ModelConfig, compute_model_results, rollout_last_row
 from src.util.pydantic import load_config
 
 logger = structlog.get_logger()
@@ -435,20 +435,71 @@ def _compute_beta_sweep_trend(
     )
 
 
+def _load_kernel_array(kernel_npz: Path, kernel_key: str) -> np.ndarray:
+    """Load and validate unmixed layerwise transport kernels from an NPZ archive."""
+    with np.load(kernel_npz) as artifact:
+        if kernel_key not in artifact:
+            available = ", ".join(artifact.files)
+            raise KeyError(f"{kernel_key!r} not found in {kernel_npz}; available: {available}")
+        attention = np.asarray(artifact[kernel_key], dtype=np.float64)
+    if attention.ndim != 3 or attention.shape[-1] != attention.shape[-2]:
+        raise ValueError(f"Expected [layers, n, n] transport kernels, got {attention.shape}")
+    for layer_idx, kernel in enumerate(attention):
+        validate_rollout(kernel, f"{kernel_key}[{layer_idx}]")
+    return attention
+
+
+def _load_beta_outputs_from_kernels(
+    root: Path,
+    attention: np.ndarray,
+    betas: tuple[float, ...],
+    shapley_schedules: dict[float, list[float]],
+) -> tuple[dict[float, np.ndarray], dict[float, np.ndarray], dict[float, torch.Tensor], dict[float, np.ndarray]]:
+    """Load raw/aggregated gradient tensors per beta, and predict profiles from saved kernels."""
+    raw: dict[float, np.ndarray] = {}
+    grad_profile: dict[float, np.ndarray] = {}
+    final_logits: dict[float, torch.Tensor] = {}
+    predicted: dict[float, np.ndarray] = {}
+    attention_tensor = torch.from_numpy(attention)
+    for beta in betas:
+        beta_dir = root / f"beta_{beta}"
+        raw[beta] = torch.load(beta_dir / "raw_gradient_profiles.pt", map_location="cpu", weights_only=True).numpy()
+        grad_profile[beta] = torch.load(
+            beta_dir / "gradient_profile.pt",
+            map_location="cpu",
+            weights_only=True,
+        ).numpy()
+        final_logits[beta] = torch.load(beta_dir / "final_logits.pt", map_location="cpu", weights_only=True)
+        schedule_tensor = torch.tensor(shapley_schedules[beta], dtype=torch.float64)
+        predicted[beta] = rollout_last_row(attention_tensor, schedule_tensor).numpy()
+        torch.save(torch.from_numpy(predicted[beta]), beta_dir / "predicted_rollout.pt")
+    return raw, grad_profile, final_logits, predicted
+
+
 def _compute_baseline_w1(
-    base_config: ModelConfig,
+    base_config: ModelConfig | None,
     num_layers: int,
     grad_profile_beta_one: np.ndarray,
+    *,
+    attention_kernels: np.ndarray | None = None,
 ) -> dict[str, float]:
     seq_len = int(grad_profile_beta_one.shape[0])
     identity_profile = identity_baseline(seq_len)[-1]
     first_token_profile = first_token_baseline(seq_len)[-1]
     uniform_profile = uniform_causal_baseline(seq_len)[-1]
-    attention_only_profile = _build_final_row(
-        base_config,
-        [1.0] * num_layers,
-        label="attention-only (lambda=1) baseline",
-    )
+    if base_config is not None:
+        attention_only_profile = _build_final_row(
+            base_config,
+            [1.0] * num_layers,
+            label="attention-only (lambda=1) baseline",
+        )
+    elif attention_kernels is not None:
+        attention_only_profile = rollout_last_row(
+            torch.from_numpy(attention_kernels),
+            torch.ones(num_layers, dtype=torch.float64),
+        ).numpy()
+    else:
+        raise ValueError("Provide either base_config or attention_kernels")
     return {
         "First-token": normalized_wasserstein_1(first_token_profile, grad_profile_beta_one),
         "Identity/last-token": normalized_wasserstein_1(identity_profile, grad_profile_beta_one),
@@ -699,43 +750,66 @@ def _parse_betas(betas: str) -> tuple[float, ...]:
 
 
 def main(
-    root: Path = DEFAULT_ROOT,
-    baseline_rollout_config: Path = DEFAULT_BASELINE_ROLLOUT_CONFIG,
-    bootstrap_samples: int = DEFAULT_BOOTSTRAP_SAMPLES,
-    seed: int = 42,
-    betas: str = "0.8,1.0,1.2",
-    branch_stats: Path = Path("results/intervention/baseline_branch_stats.pt"),
+    root: Annotated[Path, typer.Option("--root", help="Directory with beta_{beta}/ subdirectories.")] = DEFAULT_ROOT,
+    baseline_rollout_config: Annotated[
+        Path | None,
+        typer.Option("--baseline-rollout-config", help="ALiBi ModelConfig YAML defining baseline kernels."),
+    ] = None,
+    kernel_npz: Annotated[
+        Path | None,
+        typer.Option("--kernel-npz", help="NPZ archive with RoPE unmixed transport kernels."),
+    ] = None,
+    kernel_key: Annotated[
+        str,
+        typer.Option("--kernel-key", help="Key inside --kernel-npz for the transport kernels."),
+    ] = "mean_forward_alti_attention",
+    bootstrap_samples: Annotated[
+        int,
+        typer.Option("--bootstrap-samples", help="Paired prompt-bootstrap resamples for CIs."),
+    ] = DEFAULT_BOOTSTRAP_SAMPLES,
+    seed: Annotated[int, typer.Option("--seed", help="Bootstrap seed.")] = 42,
+    betas: Annotated[str, typer.Option("--betas", help="Comma-separated beta values (must include 1.0).")] = "0.8,1.0,1.2",
+    branch_stats: Annotated[
+        Path,
+        typer.Option("--branch-stats", help="Baseline branch-statistics file from shapley_baseline."),
+    ] = Path("results/intervention/baseline_branch_stats.pt"),
 ) -> None:
     """
-    Assemble the Q3 beta-intervention results table from saved raw tensors. CPU-only.
+    Assemble the no-refit beta-intervention report for ALiBi or RoPE models. CPU-only.
 
-    Args:
-        root: Directory containing ``prompt_manifest.pt`` and ``beta_{beta}/`` subdirectories
-            written by ``make_manifest``/``beta_gradient``.
-        baseline_rollout_config: Path to the paper's variant (b) rollout config.
-        bootstrap_samples: Paired prompt-bootstrap resamples for measured-delta 95% CIs.
-        seed: Bootstrap seed.
-        betas: Comma-separated beta values to report on; must include 1.0. The default
-            (0.8, 1.0, 1.2) writes ``beta_results.md/.csv`` (the pre-registered primary report, never
-            overwritten by a larger sweep). Any other set writes ``beta_sweep_results.md/.csv``
-            instead and adds the beta-sweep trend-test section, for the configured beta sweep
-            option 3 -- it does not touch or supersede the primary report's files.
-        branch_stats: Baseline branch-statistics file written by ``shapley_baseline``.
-
+    Provide either ``--baseline-rollout-config`` (ALiBi content-free kernel YAML) or
+    ``--kernel-npz`` (projection-aware RoPE transport kernels).
     """
+    if (baseline_rollout_config is None) == (kernel_npz is None):
+        raise ValueError("Provide exactly one of --baseline-rollout-config or --kernel-npz")
+
     beta_values = _parse_betas(betas)
     is_sweep = beta_values != DEFAULT_BETAS
     stem = "beta_sweep_results" if is_sweep else "beta_results"
 
-    base_config = _load_base_config(baseline_rollout_config)
     shapley_schedules = _load_shapley_schedules(branch_stats, beta_values)
     calibration = "norm_shapley"
-    raw, grad_profile, final_logits, predicted = _load_beta_outputs(
-        root,
-        base_config,
-        beta_values,
-        shapley_schedules,
-    )
+    base_config: ModelConfig | None = None
+    attention_kernels: np.ndarray | None = None
+    if baseline_rollout_config is not None:
+        base_config = _load_base_config(baseline_rollout_config)
+        num_layers = base_config.num_layers
+        raw, grad_profile, final_logits, predicted = _load_beta_outputs(
+            root,
+            base_config,
+            beta_values,
+            shapley_schedules,
+        )
+    else:
+        assert kernel_npz is not None
+        attention_kernels = _load_kernel_array(kernel_npz, kernel_key)
+        num_layers = int(attention_kernels.shape[0])
+        raw, grad_profile, final_logits, predicted = _load_beta_outputs_from_kernels(
+            root,
+            attention_kernels,
+            beta_values,
+            shapley_schedules,
+        )
 
     w1 = {beta: normalized_wasserstein_1(predicted[beta], grad_profile[beta]) for beta in beta_values}
     delta_prefix_predicted, delta_recency_predicted, delta_prefix_measured, delta_recency_measured = _compute_deltas(
@@ -744,7 +818,12 @@ def main(
         beta_values,
     )
     ci_prefix, ci_recency = _compute_cis(raw, beta_values, bootstrap_samples=bootstrap_samples, seed=seed)
-    baseline_w1 = _compute_baseline_w1(base_config, base_config.num_layers, grad_profile[1.0])
+    baseline_w1 = _compute_baseline_w1(
+        base_config,
+        num_layers,
+        grad_profile[1.0],
+        attention_kernels=attention_kernels,
+    )
     stability = _compute_stability(final_logits, beta_values)
     profile_trend = _compute_profile_trend(
         raw,
@@ -800,7 +879,7 @@ def main(
         calibration=calibration,
     )
 
-    metrics_out = {
+    metrics_out: dict[str, object] = {
         "betas": beta_values,
         "w1": w1,
         "delta_prefix_predicted": delta_prefix_predicted,
@@ -818,7 +897,9 @@ def main(
         "calibration": calibration,
         "lambda_schedules": shapley_schedules,
     }
-    (root / f"{stem}_metrics.json").write_text(json.dumps(metrics_out, indent=2))
+    if kernel_npz is not None:
+        metrics_out["kernel_source"] = str(kernel_npz)
+    (root / f"{stem}_metrics.json").write_text(json.dumps(metrics_out, indent=2), encoding="utf-8")
     logger.info(f"Wrote {stem}.md/csv", root=str(root))
 
 

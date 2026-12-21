@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import csv
 import json
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -20,8 +19,9 @@ from transformers import (
     MptForCausalLM,
 )
 
-from scripts import measure_alibi_three_norm_lambda as alibi_three_norm
-from src.metrics.metrics import normalized_wasserstein_1
+from src.metrics.metrics import compute_lambda_variants, normalized_wasserstein_1
+from src.models.architecture import architecture_layers
+from src.rollout import alibi as alibi_three_norm
 from src.rollout.attention import AttentionConfig, aggregate_measured_attention
 from src.rollout.content_prior import (
     ContentPriorConfig,
@@ -36,7 +36,12 @@ from src.rollout.lambda_schedule import (
     PowerDecayLambdaScheduleConfig,
     make_lambda_schedule,
 )
-from src.rollout.main import ModelConfig, compute_model_results
+from src.rollout.main import (
+    ModelConfig,
+    compute_model_results,
+    rollout_last_row,
+    rollout_last_rows,
+)
 from src.rollout.main import main as rollout_main
 from src.rollout.mask import MaskConfig, make_mask
 from src.rollout.positional_encoding import compute_alibi_scores
@@ -231,7 +236,7 @@ def test_three_norm_lambda_formulas_and_last_row_rollout() -> None:
     """Check closed-form three-norm lambda formulas and factorized rollout parity."""
     residual = torch.tensor([[[3.0, 0.0], [0.0, 4.0]]])
     attention = torch.tensor([[[0.0, 4.0], [3.0, 0.0]]])
-    original, seq_tn, tok_tn, ratio_mean = alibi_three_norm._lambda_values(residual, attention)
+    original, seq_tn, tok_tn, ratio_mean = compute_lambda_variants(residual, attention)
 
     r_frob = np.sqrt(25.0)
     a_frob = np.sqrt(25.0)
@@ -245,7 +250,7 @@ def test_three_norm_lambda_formulas_and_last_row_rollout() -> None:
     assert ratio_mean.item() == pytest.approx((5.0 + 3.5 - 3.5) / (2.0 * 5.0))
 
     zeros = torch.zeros(1, 2, 2)
-    _, seq_z, tok_z, ratio_z = alibi_three_norm._lambda_values(zeros, zeros)
+    _, seq_z, tok_z, ratio_z = compute_lambda_variants(zeros, zeros)
     assert seq_z.item() == pytest.approx(0.5)
     assert tok_z.item() == pytest.approx(0.5)
     assert ratio_z.item() == pytest.approx(0.5)
@@ -254,8 +259,8 @@ def test_three_norm_lambda_formulas_and_last_row_rollout() -> None:
     config = _make_rollout_config(sequence_length=6, num_layers=3, lambdas=lambdas)
     results = compute_model_results(config)
     attn = torch.from_numpy(np.stack(results.attention_scores_list)).double()
-    last_row = alibi_three_norm._rollout_last_row(attn, torch.tensor(lambdas, dtype=torch.float64))
-    batch_rows = alibi_three_norm._rollout_last_rows(
+    last_row = rollout_last_row(attn, torch.tensor(lambdas, dtype=torch.float64))
+    batch_rows = rollout_last_rows(
         attn,
         torch.tensor([lambdas, [1.0, 1.0, 1.0]], dtype=torch.float64),
     )
@@ -270,7 +275,7 @@ def test_alibi_three_norm_cli_end_to_end(
 ) -> None:
     """Test hook capture on all ALiBi families and both CLI modes end-to-end."""
     for model in (_tiny_bloom(), _tiny_falcon(), _tiny_mpt()):
-        layers, attn_modules = alibi_three_norm._model_layout(model)
+        layers, attn_modules = architecture_layers(model)
         handles, residuals, attn_outputs = alibi_three_norm._register_hooks(layers, attn_modules)
         try:
             with torch.inference_mode():
@@ -304,28 +309,17 @@ def test_alibi_three_norm_cli_end_to_end(
         {"input_ids": torch.tensor([[3, 4, 5, 6, 7, 8]]), "attention_mask": torch.ones(1, seq_len, dtype=torch.long)},
     ]
 
-    monkeypatch.setattr(alibi_three_norm, "load_model", lambda _cfg: (model, object()))
-    monkeypatch.setattr(alibi_three_norm, "setup_dataset", lambda _cfg, _tok: list(batches))
+    monkeypatch.setattr(alibi_three_norm, "load_causal_lm", lambda _cfg: (model, object()))
+    monkeypatch.setattr(alibi_three_norm, "setup_dataloader", lambda _cfg, _tok: list(batches))
 
     full_dir = tmp_path / "full_out"
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            "measure_alibi_three_norm_lambda",
-            "--eval-config",
-            str(eval_path),
-            "--rollout-config",
-            str(rollout_path),
-            "--measured-profile",
-            str(measured_path),
-            "--output-dir",
-            str(full_dir),
-            "--num-batches",
-            "3",
-        ],
+    alibi_three_norm.main(
+        eval_config=eval_path,
+        rollout_config=rollout_path,
+        measured_profile=measured_path,
+        output_dir=full_dir,
+        num_batches=3,
     )
-    alibi_three_norm.main()
 
     with np.load(full_dir / "alibi_three_norm_results.npz") as archive:
         measured = archive["measured"]
@@ -350,22 +344,12 @@ def test_alibi_three_norm_cli_end_to_end(
         assert (full_dir / fname).exists()
 
     approx_dir = tmp_path / "approx_out"
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            "measure_alibi_three_norm_lambda",
-            "--eval-config",
-            str(eval_path),
-            "--rollout-config",
-            str(rollout_path),
-            "--output-dir",
-            str(approx_dir),
-            "--num-batches",
-            "3",
-        ],
+    alibi_three_norm.main(
+        eval_config=eval_path,
+        rollout_config=rollout_path,
+        output_dir=approx_dir,
+        num_batches=3,
     )
-    alibi_three_norm.main()
     assert (approx_dir / "approximation_results.npz").exists()
     assert (approx_dir / "approximation_metrics.csv").exists()
     approx_summary = json.loads((approx_dir / "approximation_summary.json").read_text(encoding="utf-8"))
@@ -455,27 +439,16 @@ def test_alibi_three_norm_attention_kernel_pt_and_model_id_override(
         return model, object()
 
     batches = [{"input_ids": torch.tensor([[1, 2, 3, 4, 5, 6]]), "attention_mask": torch.ones(1, seq_len, dtype=torch.long)}]
-    monkeypatch.setattr(alibi_three_norm, "load_model", fake_load_model)
-    monkeypatch.setattr(alibi_three_norm, "setup_dataset", lambda _cfg, _tok: list(batches))
+    monkeypatch.setattr(alibi_three_norm, "load_causal_lm", fake_load_model)
+    monkeypatch.setattr(alibi_three_norm, "setup_dataloader", lambda _cfg, _tok: list(batches))
 
     out_dir = tmp_path / "kernel_pt_out"
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            "measure_alibi_three_norm_lambda",
-            "--eval-config",
-            str(eval_path),
-            "--attention-kernel",
-            str(kernel_path),
-            "--measured-profile",
-            str(measured_path),
-            "--output-dir",
-            str(out_dir),
-            "--model-id",
-            "custom/override-id",
-        ],
+    alibi_three_norm.main(
+        eval_config=eval_path,
+        attention_kernel=kernel_path,
+        measured_profile=measured_path,
+        output_dir=out_dir,
+        model_id="custom/override-id",
     )
-    alibi_three_norm.main()
     assert seen_model_ids == ["custom/override-id"]
     assert (out_dir / "alibi_three_norm_results.npz").exists()

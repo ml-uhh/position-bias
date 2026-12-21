@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import csv
-import sys
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from scripts import analyze_kernel_monotonicity, compute_approximation_ladder
+from src.rollout import approximations as compute_approximation_ladder
+from src.rollout import monotonicity as analyze_kernel_monotonicity
 from src.rollout.attention import AttentionConfig
 from src.rollout.content_prior import ContentPriorConfig
 from src.rollout.lambda_schedule import ConstantLambdaScheduleConfig
@@ -60,10 +60,7 @@ def test_compute_approximation_ladder_exact_values(tmp_path: Path) -> None:
     assert float(saved["variant_b"]["combined"]) == pytest.approx(0.0, abs=1e-12)
 
 
-def test_compute_approximation_ladder_cli(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_compute_approximation_ladder_cli(tmp_path: Path) -> None:
     """Verify the CLI entrypoint invokes compute() and writes approximation_ladder_metrics.csv."""
     aggregations = (
         "Product of corpus-mean kernels",
@@ -81,18 +78,14 @@ def test_compute_approximation_ladder_cli(
         profile_1_0=np.array([1.0, 0.0, 0.0, 0.0]),
         profile_2_0=np.array([0.0, 0.0, 1.0, 0.0]),
     )
-    monkeypatch.setattr(sys, "argv", ["compute_approximation_ladder", str(tmp_path)])
-    compute_approximation_ladder.main()
+    compute_approximation_ladder.main(result_dirs=[tmp_path])
     with (tmp_path / "approximation_ladder_metrics.csv").open(encoding="utf-8", newline="") as stream:
         rows = list(csv.DictReader(stream))
     assert len(rows) == 1
     assert float(rows[0]["combined"]) == pytest.approx(2.0 / 3.0, abs=1e-12)
 
 
-def test_analyze_kernel_monotonicity_monotone_and_violating(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_analyze_kernel_monotonicity_monotone_and_violating(tmp_path: Path) -> None:
     """Verify exact zero violations for pure ALiBi and exact counts for a crafted violation."""
     rollout_cfg = ModelConfig(
         sequence_length=8,
@@ -105,18 +98,7 @@ def test_analyze_kernel_monotonicity_monotone_and_violating(
     alibi_csv = tmp_path / "alibi_mono.csv"
     save_config(rollout_path, rollout_cfg)
 
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            "analyze_kernel_monotonicity",
-            "--rollout-config",
-            str(rollout_path),
-            "--output",
-            str(alibi_csv),
-        ],
-    )
-    analyze_kernel_monotonicity.main()
+    analyze_kernel_monotonicity.main(rollout_config=rollout_path, output=alibi_csv)
     with alibi_csv.open(encoding="utf-8", newline="") as stream:
         alibi_rows = list(csv.DictReader(stream))
     assert alibi_rows[-1]["layer"] == "all"
@@ -144,22 +126,12 @@ def test_analyze_kernel_monotonicity_monotone_and_violating(
     out_csv = tmp_path / "mono.csv"
     np.savez(npz_path, mean_forward_alti_attention=kernels)
 
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            "analyze_kernel_monotonicity",
-            "--profiles",
-            str(npz_path),
-            "--kernel-key",
-            "mean_forward_alti_attention",
-            "--threshold",
-            "1e-6",
-            "--output",
-            str(out_csv),
-        ],
+    analyze_kernel_monotonicity.main(
+        profiles=npz_path,
+        kernel_key="mean_forward_alti_attention",
+        threshold=1e-6,
+        output=out_csv,
     )
-    analyze_kernel_monotonicity.main()
     with out_csv.open(encoding="utf-8", newline="") as stream:
         rows = {row["layer"]: row for row in csv.DictReader(stream)}
 

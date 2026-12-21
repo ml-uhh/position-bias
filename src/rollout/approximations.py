@@ -2,35 +2,25 @@
 
 from __future__ import annotations
 
-import argparse
 import csv
 from pathlib import Path
+from typing import Annotated
 
 import numpy as np
-from scipy.stats import wasserstein_distance
+import structlog
+import typer
 
+from src.metrics.metrics import normalized_wasserstein_1
+from src.util.profiles import normalize_profile
 
-def _normalize(values: np.ndarray) -> np.ndarray:
-    values = np.asarray(values, dtype=np.float64)
-    return values / values.sum()
-
-
-def _w1(left: np.ndarray, right: np.ndarray) -> float:
-    positions = np.arange(left.size, dtype=np.float64)
-    return float(
-        wasserstein_distance(
-            positions,
-            positions,
-            u_weights=_normalize(left),
-            v_weights=_normalize(right),
-        )
-        / (left.size - 1)
-    )
+logger = structlog.get_logger()
 
 
 def compute(result_dir: Path) -> list[dict[str, str | float]]:
+    """Compute cross-layer, within-layer, and combined W1 errors for one rollout directory."""
     with (result_dir / "forward_source_metrics.csv").open(
-        encoding="utf-8", newline=""
+        encoding="utf-8",
+        newline="",
     ) as stream:
         metric_rows = list(csv.DictReader(stream))
 
@@ -47,13 +37,13 @@ def compute(result_dir: Path) -> list[dict[str, str | float]]:
     for aggregation in aggregations[1:]:
         common &= set(variants[aggregation])
 
-    bundle = np.load(result_dir / "forward_source_profiles.npz")
-    profiles: dict[tuple[str, str], np.ndarray] = {}
-    for aggregation_index, aggregation in enumerate(aggregations):
-        for variant_index, variant in enumerate(variants[aggregation]):
-            profiles[aggregation, variant] = bundle[
-                f"profile_{aggregation_index}_{variant_index}"
-            ]
+    with np.load(result_dir / "forward_source_profiles.npz") as bundle:
+        profiles: dict[tuple[str, str], np.ndarray] = {}
+        for aggregation_index, aggregation in enumerate(aggregations):
+            for variant_index, variant in enumerate(variants[aggregation]):
+                profiles[aggregation, variant] = normalize_profile(
+                    bundle[f"profile_{aggregation_index}_{variant_index}"],
+                )
 
     joint = "Product of corpus-mean kernels"
     input_average = "Mean of per-sample rollouts"
@@ -74,7 +64,10 @@ def compute(result_dir: Path) -> list[dict[str, str | float]]:
             continue
         row: dict[str, str | float] = {"variant": variant}
         for left, right, label in pairs:
-            row[label] = _w1(profiles[left, variant], profiles[right, variant])
+            row[label] = normalized_wasserstein_1(
+                profiles[left, variant],
+                profiles[right, variant],
+            )
         rows.append(row)
 
     output = result_dir / "approximation_ladder_metrics.csv"
@@ -85,15 +78,18 @@ def compute(result_dir: Path) -> list[dict[str, str | float]]:
     return rows
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("result_dirs", type=Path, nargs="+")
-    args = parser.parse_args()
-    for result_dir in args.result_dirs:
+def main(
+    result_dirs: Annotated[
+        list[Path],
+        typer.Argument(help="Rollout result directories containing forward_source_profiles.npz."),
+    ],
+) -> None:
+    """Compute approximation-ladder metrics for each supplied result directory."""
+    for result_dir in result_dirs:
         rows = compute(result_dir)
         for row in rows:
-            print(result_dir, row, sep="\t")
+            logger.info("Approximation ladder row", result_dir=str(result_dir), **row)
 
 
 if __name__ == "__main__":
-    main()
+    typer.run(main)

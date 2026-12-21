@@ -18,14 +18,18 @@ from transformers import (
     MptForCausalLM,
     Qwen2Config,
     Qwen2ForCausalLM,
+    Qwen3Config,
+    Qwen3ForCausalLM,
+    SmolLM3Config,
+    SmolLM3ForCausalLM,
 )
 from transformers.models.qwen2 import modeling_qwen2
 import datasets
 import typer
 
 import src.main as eval_main
-from scripts import measure_forward_source_rollout as rope_rollout
-from src import measure_output_attribution
+from src.attribution import main as measure_output_attribution
+from src.dataset_wrapper import close_dataloader_iterator
 from src.models.wrap import wrap_attention_layers
 from src.util.causal_mask import disable_causal_mask
 from src.util.configs import EvalConfig, HFModelConfig
@@ -89,8 +93,8 @@ def test_output_probability_attribution_and_resume(
     orig_sigint = signal.getsignal(signal.SIGINT)
     orig_sigterm = signal.getsignal(signal.SIGTERM)
     try:
-        monkeypatch.setattr(measure_output_attribution, "load_model", lambda _cfg: (model, object()))
-        monkeypatch.setattr(measure_output_attribution, "setup_dataset", lambda _cfg, _tok: list(batches))
+        monkeypatch.setattr(measure_output_attribution, "load_causal_lm", lambda _cfg: (model, object()))
+        monkeypatch.setattr(measure_output_attribution, "setup_dataloader", lambda _cfg, _tok: list(batches))
 
         full_dir = tmp_path / "full"
         measure_output_attribution.main(
@@ -127,7 +131,7 @@ def test_output_probability_attribution_and_resume(
         resume_dir = tmp_path / "resume"
         monkeypatch.setattr(
             measure_output_attribution,
-            "setup_dataset",
+            "setup_dataloader",
             lambda _cfg, _tok: InterruptAfterFirst(batches),
         )
         measure_output_attribution.main(
@@ -138,7 +142,7 @@ def test_output_probability_attribution_and_resume(
         )
         assert (resume_dir / "output_attribution_checkpoint.pt").exists()
 
-        monkeypatch.setattr(measure_output_attribution, "setup_dataset", lambda _cfg, _tok: list(batches))
+        monkeypatch.setattr(measure_output_attribution, "setup_dataloader", lambda _cfg, _tok: list(batches))
         measure_output_attribution.main(
             config_path=config_path,
             output_dir=resume_dir,
@@ -175,6 +179,8 @@ def test_evaluate_model_attention_stats_and_attribution(
         FalconForCausalLM(FalconConfig(vocab_size=32, hidden_size=16, num_hidden_layers=2, num_attention_heads=2, alibi=True, new_decoder_architecture=False, parallel_attn=False, multi_query=False)).eval(),
         MptForCausalLM(MptConfig(vocab_size=32, d_model=16, n_heads=2, n_layers=2, expansion_ratio=2, max_seq_len=16)).eval(),
         _tiny_qwen2(),
+        Qwen3ForCausalLM(Qwen3Config(vocab_size=32, hidden_size=16, intermediate_size=32, num_hidden_layers=2, num_attention_heads=2, num_key_value_heads=2, head_dim=8, attn_implementation="eager")).eval(),
+        SmolLM3ForCausalLM(SmolLM3Config(vocab_size=32, hidden_size=16, intermediate_size=32, num_hidden_layers=2, num_attention_heads=2, num_key_value_heads=2, head_dim=8, no_rope_layers=[0, 1], pad_token_id=0, attn_implementation="eager")).eval(),
     ]
     for model in models:
         logged.clear()
@@ -283,28 +289,26 @@ def test_setup_save_path_variants_and_overwrite_confirmation(
 
 
 def test_close_dataloader_iterator_invokes_cleanup_callbacks() -> None:
-    """Verify close_dataloader_iterator and _close_data_iterator call close and shutdown."""
-    for closer in (eval_main.close_dataloader_iterator, rope_rollout._close_data_iterator):
-        events: list[str] = []
+    """Verify close_dataloader_iterator invokes close and shutdown callbacks safely."""
+    events: list[str] = []
 
-        class _Iter:
-            def close(self) -> None:
-                events.append("close")
+    class _Iter:
+        def close(self) -> None:
+            events.append("close")
 
-        class _Fetcher:
-            dataset_iter = _Iter()
+    class _Fetcher:
+        dataset_iter = _Iter()
 
-        class _LoaderIter:
-            _dataset_fetcher = _Fetcher()
+    class _LoaderIter:
+        _dataset_fetcher = _Fetcher()
 
-            def _shutdown_workers(self) -> None:
-                events.append("shutdown")
+        def _shutdown_workers(self) -> None:
+            events.append("shutdown")
 
-        closer(_LoaderIter())
-        assert events == ["close", "shutdown"]
-        closer(object())
-
-    rope_rollout._close_data_iterator(None)
+    close_dataloader_iterator(_LoaderIter())
+    assert events == ["close", "shutdown"]
+    close_dataloader_iterator(object())
+    close_dataloader_iterator(None)
 
 
 def test_load_model_setup_dataset_and_main_entry_point_mocked(

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import csv
 import signal
-import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -27,12 +26,13 @@ from transformers import (
     SmolLM3ForCausalLM,
 )
 
-from scripts import measure_forward_source_rollout as rope_rollout
+from src.models.architecture import load_causal_lm
 from src.models.wrap import (
     save_attribution_stats,
     save_wrapper_stats,
     wrap_attention_layers,
 )
+from src.rollout import rope as rope_rollout
 from src.util.configs import EvalConfig, HFModelConfig
 from src.util.pydantic import save_config
 
@@ -223,33 +223,20 @@ def test_forward_source_rollout_paper_resume_diagnostic_and_kernel_only(
     orig_sigint = signal.getsignal(signal.SIGINT)
     orig_sigterm = signal.getsignal(signal.SIGTERM)
     try:
-        monkeypatch.setattr(rope_rollout, "_load_eager_model", lambda _cfg: (factory(), object()))
-        monkeypatch.setattr(rope_rollout, "setup_dataset", lambda _cfg, _tok: list(batches))
+        monkeypatch.setattr(rope_rollout, "load_causal_lm", lambda _cfg, **_kw: (factory(), object()))
+        monkeypatch.setattr(rope_rollout, "setup_dataloader", lambda _cfg, _tok: list(batches))
 
         # 1. Paper mode (uninterrupted)
         paper_dir = tmp_path / "paper"
-        monkeypatch.setattr(
-            sys,
-            "argv",
-            [
-                "measure_forward_source_rollout",
-                "--eval-config",
-                str(eval_path),
-                "--measured-profile",
-                str(measured_path),
-                "--output-dir",
-                str(paper_dir),
-                "--num-batches",
-                "3",
-                "--variant-set",
-                "paper",
-                "--query-chunk-size",
-                "2",
-                "--checkpoint-every",
-                "2",
-            ],
+        rope_rollout.main(
+            eval_config=eval_path,
+            measured_profile=measured_path,
+            output_dir=paper_dir,
+            num_batches=3,
+            variant_set="paper",
+            query_chunk_size=2,
+            checkpoint_every=2,
         )
-        rope_rollout.main()
 
         with np.load(paper_dir / "forward_source_profiles.npz") as paper_npz:
             paper_arrays = {key: paper_npz[key].copy() for key in paper_npz.files}
@@ -297,33 +284,28 @@ def test_forward_source_rollout_paper_resume_diagnostic_and_kernel_only(
                 return item
 
         resume_dir = tmp_path / "resume"
-        monkeypatch.setattr(rope_rollout, "setup_dataset", lambda _cfg, _tok: InterruptAfterFirst(batches))
-        monkeypatch.setattr(
-            sys,
-            "argv",
-            [
-                "measure_forward_source_rollout",
-                "--eval-config",
-                str(eval_path),
-                "--measured-profile",
-                str(measured_path),
-                "--output-dir",
-                str(resume_dir),
-                "--num-batches",
-                "3",
-                "--variant-set",
-                "paper",
-                "--query-chunk-size",
-                "2",
-                "--checkpoint-every",
-                "1",
-            ],
+        monkeypatch.setattr(rope_rollout, "setup_dataloader", lambda _cfg, _tok: InterruptAfterFirst(batches))
+        rope_rollout.main(
+            eval_config=eval_path,
+            measured_profile=measured_path,
+            output_dir=resume_dir,
+            num_batches=3,
+            variant_set="paper",
+            query_chunk_size=2,
+            checkpoint_every=1,
         )
-        rope_rollout.main()
         assert (resume_dir / "rollout_checkpoint.pt").exists()
 
-        monkeypatch.setattr(rope_rollout, "setup_dataset", lambda _cfg, _tok: list(batches))
-        rope_rollout.main()
+        monkeypatch.setattr(rope_rollout, "setup_dataloader", lambda _cfg, _tok: list(batches))
+        rope_rollout.main(
+            eval_config=eval_path,
+            measured_profile=measured_path,
+            output_dir=resume_dir,
+            num_batches=3,
+            variant_set="paper",
+            query_chunk_size=2,
+            checkpoint_every=1,
+        )
         assert not (resume_dir / "rollout_checkpoint.pt").exists()
         with np.load(resume_dir / "forward_source_profiles.npz") as resume_npz:
             for key, expected_value in paper_arrays.items():
@@ -334,55 +316,30 @@ def test_forward_source_rollout_paper_resume_diagnostic_and_kernel_only(
 
         # 3. Diagnostic mode
         diag_dir = tmp_path / "diagnostic"
-        monkeypatch.setattr(
-            sys,
-            "argv",
-            [
-                "measure_forward_source_rollout",
-                "--eval-config",
-                str(eval_path),
-                "--measured-profile",
-                str(measured_path),
-                "--output-dir",
-                str(diag_dir),
-                "--num-batches",
-                "3",
-                "--variant-set",
-                "diagnostic",
-                "--query-chunk-size",
-                "2",
-                "--checkpoint-every",
-                "0",
-            ],
+        rope_rollout.main(
+            eval_config=eval_path,
+            measured_profile=measured_path,
+            output_dir=diag_dir,
+            num_batches=3,
+            variant_set="diagnostic",
+            query_chunk_size=2,
+            checkpoint_every=0,
         )
-        rope_rollout.main()
         with (diag_dir / "forward_source_metrics.csv").open(encoding="utf-8", newline="") as stream:
             diag_rows = list(csv.DictReader(stream))
         assert len(diag_rows) == 34  # 12 + 12 + 10
 
         # 4. Kernel-only mode
         kernel_dir = tmp_path / "kernel_only"
-        monkeypatch.setattr(
-            sys,
-            "argv",
-            [
-                "measure_forward_source_rollout",
-                "--eval-config",
-                str(eval_path),
-                "--output-dir",
-                str(kernel_dir),
-                "--num-batches",
-                "3",
-                "--variant-set",
-                "paper",
-                "--kernel-only",
-                "--query-chunk-size",
-                "2",
-                "--checkpoint-every",
-                "0",
-            ],
+        rope_rollout.main(
+            eval_config=eval_path,
+            output_dir=kernel_dir,
+            num_batches=3,
+            variant_set="paper",
+            kernel_only=True,
+            query_chunk_size=2,
+            checkpoint_every=0,
         )
-        rope_rollout.main()
         with np.load(kernel_dir / "transport_kernels.npz") as kernel_npz:
             assert np.allclose(
                 kernel_npz["mean_forward_alti_attention"],
@@ -397,30 +354,17 @@ def test_forward_source_rollout_paper_resume_diagnostic_and_kernel_only(
             arch_model.requires_grad_(requires_grad=False)
             arch_model.config.use_cache = False
             wrap_attention_layers(arch_model, sequence_length=seq_len)
-            monkeypatch.setattr(rope_rollout, "_load_eager_model", lambda _cfg, m=arch_model: (m, object()))
+            monkeypatch.setattr(rope_rollout, "load_causal_lm", lambda _cfg, m=arch_model, **_kw: (m, object()))
             arch_dir = tmp_path / f"smoke_{arch_name}"
-            monkeypatch.setattr(
-                sys,
-                "argv",
-                [
-                    "measure_forward_source_rollout",
-                    "--eval-config",
-                    str(eval_path),
-                    "--measured-profile",
-                    str(measured_path),
-                    "--output-dir",
-                    str(arch_dir),
-                    "--num-batches",
-                    "1",
-                    "--variant-set",
-                    "paper",
-                    "--query-chunk-size",
-                    "2",
-                    "--checkpoint-every",
-                    "0",
-                ],
+            rope_rollout.main(
+                eval_config=eval_path,
+                measured_profile=measured_path,
+                output_dir=arch_dir,
+                num_batches=1,
+                variant_set="paper",
+                query_chunk_size=2,
+                checkpoint_every=0,
             )
-            rope_rollout.main()
             assert (arch_dir / "forward_source_profiles.npz").exists()
     finally:
         signal.signal(signal.SIGINT, orig_sigint)
@@ -516,15 +460,15 @@ def test_row_normalize_with_identity_and_load_eager_model(
         captured.update({"model_id": model_id, **kwargs})
         return Qwen2ForCausalLM(factory().config).eval()
 
-    monkeypatch.setattr(rope_rollout.AutoTokenizer, "from_pretrained", lambda *_a, **_k: _StubTokenizer())
-    monkeypatch.setattr(rope_rollout.AutoModelForCausalLM, "from_pretrained", fake_model)
+    monkeypatch.setattr("src.models.architecture.AutoTokenizer.from_pretrained", lambda *_a, **_k: _StubTokenizer())
+    monkeypatch.setattr("src.models.architecture.AutoModelForCausalLM.from_pretrained", fake_model)
     cfg = EvalConfig(
         batch_size=1,
         num_batches=1,
         sequence_length=6,
         hf_model_config=HFModelConfig(model_id="tiny/qwen2"),
     )
-    model, tok = rope_rollout._load_eager_model(cfg)
+    model, tok = load_causal_lm(cfg, eager_attention=True, wrap_attention=True)
     assert tok.pad_token == "<eos>"
     assert captured["attn_implementation"] == "eager"
     assert captured["dtype"] is torch.bfloat16

@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import json
 import shutil
-import sys
 from pathlib import Path
 
-import numpy as np
 import datasets
+import numpy as np
 import pytest
 import torch
 from transformers import BloomConfig, BloomForCausalLM, MptConfig, MptForCausalLM
@@ -18,7 +17,6 @@ from src.intervention import (
     beta_report,
     intervention,
     make_manifest,
-    rope_beta_report,
     shapley_baseline,
 )
 from src.rollout.attention import AttentionConfig
@@ -118,27 +116,18 @@ def test_full_intervention_pipeline_and_alibi_rope_report_parity(
     kernels_npz = tmp_path / "kernels.npz"
     np.savez(kernels_npz, mean_forward_alti_attention=kernels)
 
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            "rope_beta_report",
-            "--root",
-            str(rope_root),
-            "--kernel-npz",
-            str(kernels_npz),
-            "--branch-stats",
-            str(branch_stats_pt),
-            "--betas",
-            "0.8,1.0,1.2",
-            "--bootstrap",
-            "50",
-        ],
+    beta_report.main(
+        root=rope_root,
+        kernel_npz=kernels_npz,
+        branch_stats=branch_stats_pt,
+        betas="0.8,1.0,1.2",
+        bootstrap_samples=50,
+        seed=42,
     )
-    rope_beta_report.main()
 
     alibi_metrics = json.loads((alibi_root / "beta_results_metrics.json").read_text(encoding="utf-8"))
-    rope_metrics = json.loads((rope_root / "rope_beta_results_metrics.json").read_text(encoding="utf-8"))
+    rope_metrics = json.loads((rope_root / "beta_results_metrics.json").read_text(encoding="utf-8"))
+    assert rope_metrics["kernel_source"] == str(kernels_npz)
 
     for key in (
         "w1",

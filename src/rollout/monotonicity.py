@@ -1,13 +1,19 @@
-# ruff: noqa: INP001, T201
-"""Report paper-style stochastic-monotonicity violations for layer kernels."""
+"""Report stochastic-monotonicity violations for layer transport kernels."""
 
 from __future__ import annotations
 
-import argparse
 import csv
 from pathlib import Path
+from typing import Annotated
 
 import numpy as np
+import structlog
+import typer
+
+from src.rollout.main import ModelConfig, compute_model_results
+from src.util.pydantic import load_config
+
+logger = structlog.get_logger()
 
 
 def _measure_kernel(kernel: np.ndarray, threshold: float) -> dict[str, float | int]:
@@ -19,10 +25,7 @@ def _measure_kernel(kernel: np.ndarray, threshold: float) -> dict[str, float | i
     threshold_sum = 0.0
     maximum = 0.0
     for row_index in range(cumulative.shape[0] - 1):
-        gaps = (
-            cumulative[row_index + 1 :]
-            - cumulative[row_index][None, :]
-        ).ravel()
+        gaps = (cumulative[row_index + 1 :] - cumulative[row_index][None, :]).ravel()
         positive = gaps[gaps > 0.0]
         above_threshold = gaps[gaps > threshold]
         triple_count += gaps.size
@@ -65,37 +68,47 @@ def _finalize(
     }
 
 
-def main() -> None:
+def main(
+    profiles: Annotated[
+        Path | None,
+        typer.Option("--profiles", help="NPZ archive containing transport kernels."),
+    ] = None,
+    rollout_config: Annotated[
+        Path | None,
+        typer.Option("--rollout-config", help="ALiBi ModelConfig YAML defining layer kernels."),
+    ] = None,
+    kernel_key: Annotated[
+        str,
+        typer.Option("--kernel-key", help="NPZ key for the unmixed transport kernels A^(t)."),
+    ] = "mean_forward_alti_attention",
+    threshold: Annotated[
+        float,
+        typer.Option("--threshold", help="Tolerance threshold for monotonicity violations."),
+    ] = 1e-6,
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", help="Optional CSV path to save per-layer and aggregate rows."),
+    ] = None,
+) -> None:
     """Analyze layer kernels stored in an NPZ file or defined by an ALiBi config."""
-    parser = argparse.ArgumentParser()
-    source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--profiles", type=Path)
-    source.add_argument("--rollout-config", type=Path)
-    parser.add_argument(
-        "--kernel-key",
-        default="mean_forward_alti_attention",
-        help="NPZ key for the unmixed transport kernels A^(t)",
-    )
-    parser.add_argument("--threshold", type=float, default=1e-6)
-    parser.add_argument("--output", type=Path)
-    args = parser.parse_args()
+    if (profiles is None) == (rollout_config is None):
+        raise ValueError("Provide exactly one of --profiles or --rollout-config")
 
-    if args.profiles is not None:
-        with np.load(args.profiles) as archive:
-            if args.kernel_key not in archive:
+    if profiles is not None:
+        with np.load(profiles) as archive:
+            if kernel_key not in archive:
                 available = ", ".join(archive.files)
-                raise KeyError(f"{args.kernel_key!r} not found; available keys: {available}")
-            kernels = archive[args.kernel_key]
+                raise KeyError(f"{kernel_key!r} not found; available keys: {available}")
+            kernels = archive[kernel_key]
     else:
-        from src.rollout.main import ModelConfig, compute_model_results
-        from src.util.pydantic import load_config
-
-        config = load_config(args.rollout_config, ModelConfig)
+        assert rollout_config is not None
+        config = load_config(rollout_config, ModelConfig)
         kernels = np.stack(compute_model_results(config).attention_scores_list)
+
     if kernels.ndim != 3 or kernels.shape[-1] != kernels.shape[-2]:
         raise ValueError("Expected kernels with shape [layers, positions, positions]")
 
-    raw_rows = [_measure_kernel(kernel, args.threshold) for kernel in kernels]
+    raw_rows = [_measure_kernel(kernel, threshold) for kernel in kernels]
     totals = {
         name: sum(float(row[name]) for row in raw_rows)
         for name in (
@@ -113,16 +126,15 @@ def main() -> None:
     ]
     rows.append(_finalize(totals, layer="all"))
 
-    if args.output is not None:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        with args.output.open("w", newline="", encoding="utf-8") as stream:
+    if output is not None:
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with output.open("w", newline="", encoding="utf-8") as stream:
             writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
             writer.writeheader()
             writer.writerows(rows)
-    print(f"threshold={args.threshold:g}")
-    for name, value in rows[-1].items():
-        print(f"{name}={value}")
+
+    logger.info("Computed monotonicity summary", threshold=threshold, **rows[-1])
 
 
 if __name__ == "__main__":
-    main()
+    typer.run(main)

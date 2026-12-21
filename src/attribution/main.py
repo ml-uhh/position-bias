@@ -1,19 +1,25 @@
 """Measure final-output next-token probability attribution over a corpus."""
 
+from __future__ import annotations
+
 import gc
-import signal
 from pathlib import Path
-from typing import Any
+import signal
+from typing import Annotated, Any
 
 import numpy as np
+import structlog
 import torch
 from tqdm import tqdm
 from transformers import enable_full_determinism
 import typer
 
-from src.main import close_dataloader_iterator, load_model, setup_dataset
+from src.dataset_wrapper import close_dataloader_iterator, setup_dataloader
+from src.models.architecture import load_causal_lm
 from src.util.configs import EvalConfig
 from src.util.pydantic import load_config
+
+logger = structlog.get_logger()
 
 
 def output_probability_attribution(
@@ -40,11 +46,17 @@ def output_probability_attribution(
 
 
 def main(
-    config_path: Path,
-    output_dir: Path,
-    seed: int = 42,
-    checkpoint_every: int = 50,
-    no_resume: bool = False,
+    config_path: Annotated[Path, typer.Argument(help="Path to an EvalConfig YAML file.")],
+    output_dir: Annotated[Path, typer.Argument(help="Directory to write attribution outputs.")],
+    seed: Annotated[int, typer.Option("--seed", help="Random seed for determinism.")] = 42,
+    checkpoint_every: Annotated[
+        int,
+        typer.Option("--checkpoint-every", help="Save a checkpoint every N batches (0 disables)."),
+    ] = 50,
+    no_resume: Annotated[
+        bool,
+        typer.Option("--no-resume", help="Ignore any existing checkpoint and start fresh."),
+    ] = False,
 ) -> None:
     """Measure and save the corpus-mean final-output attribution profile."""
     if checkpoint_every < 0:
@@ -79,9 +91,10 @@ def main(
         confidence_sum = float(saved["confidence_sum"])
         sample_count = int(saved["sample_count"])
         batches_processed = int(saved["batches_processed"])
-        print(
-            f"Resuming from {batches_processed} batches and {sample_count} samples",
-            flush=True,
+        logger.info(
+            "Resuming attribution run",
+            batches_processed=batches_processed,
+            sample_count=sample_count,
         )
 
     def save_checkpoint() -> None:
@@ -104,13 +117,13 @@ def main(
     def request_stop(_signum: int, _frame: Any) -> None:
         nonlocal stop_requested
         stop_requested = True
-        print("Stop requested; checkpointing after the current batch.", flush=True)
+        logger.info("Stop requested; checkpointing after the current batch.")
 
     signal.signal(signal.SIGINT, request_stop)
     signal.signal(signal.SIGTERM, request_stop)
 
-    model, tokenizer = load_model(config)
-    dataloader = setup_dataset(config, tokenizer)
+    model, tokenizer = load_causal_lm(config)
+    dataloader = setup_dataloader(config, tokenizer)
     data_iterator = iter(dataloader)
     try:
         for _ in tqdm(range(batches_processed), desc="Skipping completed samples"):
@@ -149,10 +162,11 @@ def main(
                 save_checkpoint()
             if stop_requested:
                 save_checkpoint()
-                print(
-                    f"Stopped after {batches_processed} batches and {sample_count} "
-                    f"samples; resume state saved to {checkpoint_path}",
-                    flush=True,
+                logger.info(
+                    "Stopped attribution run; resume state saved",
+                    batches_processed=batches_processed,
+                    sample_count=sample_count,
+                    checkpoint=str(checkpoint_path),
                 )
                 return
     finally:
@@ -181,9 +195,11 @@ def main(
         header="token_position,attribution",
         comments="",
     )
-    print(
-        f"saved {sample_count} samples to {output_dir}; "
-        f"mean predicted-token probability={confidence_sum / sample_count:.8f}",
+    logger.info(
+        "Saved output attribution",
+        samples=sample_count,
+        output_dir=str(output_dir),
+        mean_predicted_prob=confidence_sum / sample_count,
     )
     checkpoint_path.unlink(missing_ok=True)
 
