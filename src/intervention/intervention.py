@@ -96,7 +96,10 @@ class BetaScale:
 
     def _make_hook(
         self,
-    ) -> Callable[[nn.Module, object, torch.Tensor | tuple[torch.Tensor, ...]], torch.Tensor | tuple[torch.Tensor, ...]]:
+    ) -> Callable[
+        [nn.Module, object, torch.Tensor | tuple[torch.Tensor, ...]],
+        torch.Tensor | tuple[torch.Tensor, ...],
+    ]:
         beta = self.beta
 
         def hook(

@@ -1,11 +1,11 @@
 """Helpers for loading and normalizing 1D token influence profiles."""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import numpy as np
 import torch
+
+_PROFILE_2D = 2
 
 
 def normalize_profile(values: np.ndarray) -> np.ndarray:
@@ -26,7 +26,7 @@ def load_measured_profile(path: Path, layer: int) -> np.ndarray:
     else:
         loaded = torch.load(path, map_location="cpu")
         values = loaded.detach().float().numpy()
-    if values.ndim == 2:
+    if values.ndim == _PROFILE_2D:
         values = values[layer]
     if values.ndim != 1:
         raise ValueError(f"Expected 1D or layer-by-position profile, got {values.shape}")

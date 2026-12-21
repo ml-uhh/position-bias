@@ -6,6 +6,7 @@ wrapping attention layers, computing attributions, and saving statistics and
 plots generated during evaluation.
 """
 
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -155,15 +156,11 @@ def log_attention_stats(
             )
 
         attn_mean = layer_metrics["attn_sum"] / layer_metrics["attn_count"]
-        attn_var = (layer_metrics["attn_sum_sq"] / layer_metrics["attn_count"]) - (
-            attn_mean**2
-        )
+        attn_var = (layer_metrics["attn_sum_sq"] / layer_metrics["attn_count"]) - (attn_mean**2)
         attn_std = max(attn_var, 0.0) ** 0.5
 
         res_mean = layer_metrics["res_sum"] / layer_metrics["res_count"]
-        res_var = (layer_metrics["res_sum_sq"] / layer_metrics["res_count"]) - (
-            res_mean**2
-        )
+        res_var = (layer_metrics["res_sum_sq"] / layer_metrics["res_count"]) - (res_mean**2)
         res_std = max(res_var, 0.0) ** 0.5
 
         logger.info(
@@ -191,10 +188,10 @@ def _get_decoder_layers(model: PreTrainedModel) -> list[nn.Module]:
         return []
 
 
-def evaluate_model(  # noqa: C901, PLR0915
+def evaluate_model(  # noqa: C901, PLR0912, PLR0915
     eval_config: EvalConfig,
     model: PreTrainedModel,
-    dataloader: DataLoader,
+    dataloader: Iterable[dict[str, torch.Tensor]],
     save_path: Path,
 ) -> None:
     """
@@ -274,14 +271,15 @@ def evaluate_model(  # noqa: C901, PLR0915
             o_proj_inputs.append(o_proj_in)
 
         hook_handles_attr = [
-            layer.register_forward_hook(_capture_layer_output)
-            for layer in decoder_layers
+            layer.register_forward_hook(_capture_layer_output) for layer in decoder_layers
         ]
         if eval_config.enable_attribution_per_head:
-            hook_handles_attr.extend(
-                layer.self_attn.o_proj.register_forward_pre_hook(_capture_o_proj_input)
-                for layer in decoder_layers
-            )
+            for layer in decoder_layers:
+                self_attn = layer.self_attn
+                assert isinstance(self_attn, nn.Module)
+                o_proj = self_attn.o_proj
+                assert isinstance(o_proj, nn.Module)
+                hook_handles_attr.append(o_proj.register_forward_pre_hook(_capture_o_proj_input))
 
     for batch_idx, inputs in tqdm(enumerate(dataloader), total=eval_config.num_batches):
         if batch_idx >= eval_config.num_batches:
@@ -324,8 +322,7 @@ def evaluate_model(  # noqa: C901, PLR0915
             )
             if eval_config.enable_attribution_per_head:
                 assert len(o_proj_inputs) == num_layers, (
-                    f"Captured {len(o_proj_inputs)} o_proj inputs, "
-                    f"expected {num_layers}."
+                    f"Captured {len(o_proj_inputs)} o_proj inputs, expected {num_layers}."
                 )
             per_layer_grads = []
             per_layer_head_grads: list[torch.Tensor] = []
@@ -348,9 +345,7 @@ def evaluate_model(  # noqa: C901, PLR0915
                     head_grads_per_head: list[torch.Tensor] = []
                     for head_idx in range(num_heads):
                         # scalar = ||pre_proj[:, -1, h, :]||_2 summed over batch
-                        head_scalar = (
-                            pre_proj_heads[:, -1, head_idx, :].norm(dim=-1).sum()
-                        )
+                        head_scalar = pre_proj_heads[:, -1, head_idx, :].norm(dim=-1).sum()
                         last_head = head_idx == num_heads - 1
                         head_retain = not (is_last_layer and last_head)
                         head_grad = torch.autograd.grad(

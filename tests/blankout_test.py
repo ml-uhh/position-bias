@@ -1,11 +1,10 @@
 """Tests for token blank-out estimation and matched-prompt validation CLI."""
 
-from __future__ import annotations
-
 import csv
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, cast
 
 import numpy as np
 import pytest
@@ -104,8 +103,8 @@ def test_blankout_batching_fixed_target_and_manual_scores() -> None:
     model = _ToyCausalLM().eval()
     ids = torch.arange(7)[None]
     mask = torch.ones_like(ids)
-    small, target, z0 = blankout_profile(model, ids, mask, 1)  # type: ignore[arg-type]
-    batched, t2, z2 = blankout_profile(model, ids, mask, 3)  # type: ignore[arg-type]
+    small, target, z0 = blankout_profile(cast("Any", model), ids, mask, 1)
+    batched, t2, z2 = blankout_profile(cast("Any", model), ids, mask, 3)
     torch.testing.assert_close(small, batched, atol=2e-6, rtol=2e-6)
     assert target == t2
     assert z0 == z2

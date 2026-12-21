@@ -83,22 +83,21 @@ class MptAttentionWrapper(MptAttention):  # type: ignore[misc]
         ).transpose(1, 2)
 
         if past_key_values is not None:
+            assert self.layer_idx is not None
             cache_kwargs = {"cache_position": cache_position}
             key_states, value_states = past_key_values.update(
                 key_states,
                 value_states,
-                self.layer_idx,  # pyright: ignore[reportArgumentType]
+                self.layer_idx,
                 cache_kwargs,
             )
 
-        attention_scores = (  # pyright: ignore[reportOperatorIssue]
-            torch.matmul(query_states, key_states.transpose(-1, -2))
-            * self.softmax_scale
+        assert self.softmax_scale is not None
+        attention_scores = (
+            torch.matmul(query_states, key_states.transpose(-1, -2)) * self.softmax_scale
         )
         query_length = (
-            seq_length
-            if past_key_values is None
-            else seq_length + past_key_values.get_seq_length()
+            seq_length if past_key_values is None else seq_length + past_key_values.get_seq_length()
         )
 
         qk_prod = torch.matmul(
@@ -156,9 +155,7 @@ class MptAttentionWrapper(MptAttention):  # type: ignore[misc]
 
         context_states = torch.matmul(attn_weights, value_states)
         context_states = (
-            context_states.permute(0, 2, 1, 3)
-            .contiguous()
-            .view(batch_size, seq_length, -1)
+            context_states.permute(0, 2, 1, 3).contiguous().view(batch_size, seq_length, -1)
         )
         attn_output = self.out_proj(context_states)
 

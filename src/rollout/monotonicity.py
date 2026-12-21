@@ -1,7 +1,5 @@
 """Report stochastic-monotonicity violations for layer transport kernels."""
 
-from __future__ import annotations
-
 import csv
 from pathlib import Path
 from typing import Annotated
@@ -14,6 +12,8 @@ from src.rollout.main import ModelConfig, compute_model_results
 from src.util.pydantic import load_config
 
 logger = structlog.get_logger()
+
+_KERNEL_NDIM = 3
 
 
 def _measure_kernel(kernel: np.ndarray, threshold: float) -> dict[str, float | int]:
@@ -105,7 +105,7 @@ def main(
         config = load_config(rollout_config, ModelConfig)
         kernels = np.stack(compute_model_results(config).attention_scores_list)
 
-    if kernels.ndim != 3 or kernels.shape[-1] != kernels.shape[-2]:
+    if kernels.ndim != _KERNEL_NDIM or kernels.shape[-1] != kernels.shape[-2]:
         raise ValueError("Expected kernels with shape [layers, positions, positions]")
 
     raw_rows = [_measure_kernel(kernel, threshold) for kernel in kernels]
@@ -120,10 +120,7 @@ def main(
         )
     }
     totals["max_gap"] = max(float(row["max_gap"]) for row in raw_rows)
-    rows = [
-        _finalize(row, layer=layer_index)
-        for layer_index, row in enumerate(raw_rows)
-    ]
+    rows = [_finalize(row, layer=layer_index) for layer_index, row in enumerate(raw_rows)]
     rows.append(_finalize(totals, layer="all"))
 
     if output is not None:

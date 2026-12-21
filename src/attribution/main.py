@@ -1,17 +1,16 @@
 """Measure final-output next-token probability attribution over a corpus."""
 
-from __future__ import annotations
-
 import gc
 from pathlib import Path
 import signal
-from typing import Annotated, Any
+from types import FrameType
+from typing import Annotated, cast
 
 import numpy as np
 import structlog
 import torch
 from tqdm import tqdm
-from transformers import enable_full_determinism
+from transformers import PreTrainedModel, enable_full_determinism
 import typer
 
 from src.dataset_wrapper import close_dataloader_iterator, setup_dataloader
@@ -28,9 +27,11 @@ def output_probability_attribution(
     attention_mask: torch.Tensor,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Return per-token gradient norms and predicted-token probabilities."""
-    embed_device = model.get_input_embeddings().weight.device  # type: ignore[attr-defined]
+    embed = cast("PreTrainedModel", model).get_input_embeddings()
+    assert isinstance(embed, torch.nn.Embedding)
+    embed_device = embed.weight.device
     attention_mask = attention_mask.to(embed_device)
-    inputs_embeds = model.get_input_embeddings()(input_ids.to(embed_device)).detach()  # type: ignore[attr-defined]
+    inputs_embeds = embed(input_ids.to(embed_device)).detach()
     inputs_embeds.requires_grad_(requires_grad=True)
 
     outputs = model(
@@ -45,7 +46,7 @@ def output_probability_attribution(
     return attribution.detach(), predicted_probabilities.detach()
 
 
-def main(
+def main(  # noqa: C901, PLR0912, PLR0915
     config_path: Annotated[Path, typer.Argument(help="Path to an EvalConfig YAML file.")],
     output_dir: Annotated[Path, typer.Argument(help="Directory to write attribution outputs.")],
     seed: Annotated[int, typer.Option("--seed", help="Random seed for determinism.")] = 42,
@@ -114,7 +115,7 @@ def main(
 
     stop_requested = False
 
-    def request_stop(_signum: int, _frame: Any) -> None:
+    def request_stop(_signum: int, _frame: FrameType | None) -> None:
         nonlocal stop_requested
         stop_requested = True
         logger.info("Stop requested; checkpointing after the current batch.")
@@ -152,8 +153,13 @@ def main(
                 dtype=attribution.dtype,
             )
             attribution_sum += (attribution * mask).sum(dim=0).cpu().to(torch.float64)
-            attribution_count += inputs["attention_mask"].sum(dim=0).cpu().to(
-                torch.int64,
+            attribution_count += (
+                inputs["attention_mask"]
+                .sum(dim=0)
+                .cpu()
+                .to(
+                    torch.int64,
+                )
             )
             confidence_sum += confidence.sum().item()
             sample_count += confidence.numel()

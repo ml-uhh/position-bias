@@ -1,8 +1,6 @@
 """Shared transformer architecture dispatch and causal LM loading helpers."""
 
-from __future__ import annotations
-
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 import structlog
 import torch
@@ -36,8 +34,8 @@ def architecture_layers(model: nn.Module) -> tuple[list[nn.Module], list[nn.Modu
     """
     match model:
         case MptForCausalLM():
-            blocks = list(model.transformer.blocks)  # pyright: ignore[reportAttributeAccessIssue]
-            return blocks, [block.attn for block in blocks]  # pyright: ignore[reportReturnType]
+            blocks = list(model.transformer.blocks)
+            return blocks, [cast("nn.Module", getattr(block, "attn")) for block in blocks]  # noqa: B009
         case FalconForCausalLM():
             if model.config.new_decoder_architecture or model.config.parallel_attn:
                 raise NotImplementedError(
@@ -46,8 +44,11 @@ def architecture_layers(model: nn.Module) -> tuple[list[nn.Module], list[nn.Modu
                     "self_attention; got new_decoder_architecture="
                     f"{model.config.new_decoder_architecture}, parallel_attn={model.config.parallel_attn}.",
                 )
-            blocks = list(model.transformer.h)  # pyright: ignore[reportAttributeAccessIssue]
-            return blocks, [layer.self_attention for layer in blocks]  # pyright: ignore[reportReturnType]
+            blocks = list(model.transformer.h)
+            return blocks, [
+                cast("nn.Module", getattr(layer, "self_attention"))  # noqa: B009
+                for layer in blocks
+            ]
         case BloomForCausalLM():
             if model.config.pretraining_tp > 1 and model.config.slow_but_exact:
                 raise NotImplementedError(
@@ -55,18 +56,27 @@ def architecture_layers(model: nn.Module) -> tuple[list[nn.Module], list[nn.Modu
                     "pretraining_tp>1 with slow_but_exact bypasses self_attention.dense with a "
                     "manual tensor-parallel sum.",
                 )
-            blocks = list(model.transformer.h)  # pyright: ignore[reportAttributeAccessIssue]
-            return blocks, [block.self_attention.dense for block in blocks]  # pyright: ignore[reportReturnType, reportAttributeAccessIssue]
+            blocks = list(model.transformer.h)
+            return blocks, [
+                cast("nn.Module", getattr(block, "self_attention").dense)  # noqa: B009
+                for block in blocks
+            ]
         case _ if hasattr(model, "model") and hasattr(model.model, "layers"):
-            blocks = list(model.model.layers)  # pyright: ignore[reportAttributeAccessIssue, reportArgumentType]
+            blocks = cast("list[nn.Module]", list(cast("Any", model.model).layers))
             if not blocks or not all(hasattr(block, "self_attn") for block in blocks):
                 raise TypeError(
                     f"{type(model)} exposes model.layers but not one self_attn module per layer",
                 )
-            return blocks, [block.self_attn for block in blocks]  # pyright: ignore[reportGeneralTypeIssues]
+            return blocks, [
+                cast("nn.Module", getattr(block, "self_attn"))  # noqa: B009
+                for block in blocks
+            ]
         case _ if hasattr(model, "transformer") and hasattr(model.transformer, "blocks"):
-            blocks = list(model.transformer.blocks)  # pyright: ignore[reportAttributeAccessIssue, reportArgumentType]
-            return blocks, [block.attn for block in blocks]  # pyright: ignore[reportGeneralTypeIssues]
+            blocks = cast("list[nn.Module]", list(cast("Any", model.transformer).blocks))
+            return blocks, [
+                cast("nn.Module", getattr(block, "attn"))  # noqa: B009
+                for block in blocks
+            ]
         case _:
             raise TypeError(f"This module does not support {type(model)}")
 
@@ -82,7 +92,7 @@ def attention_branch_modules(model: nn.Module) -> list[nn.Module]:
 
 
 def load_causal_lm(
-    eval_config: EvalConfig,
+    eval_config: "EvalConfig",
     *,
     eager_attention: bool = False,
     wrap_attention: bool = False,

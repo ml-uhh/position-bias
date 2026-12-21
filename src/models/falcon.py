@@ -1,6 +1,6 @@
 """Falcon attention wrapper utilities."""
 
-from typing import override
+from typing import Any, override
 
 import einops
 import structlog
@@ -49,7 +49,7 @@ class FalconAttentionWrapper(FalconAttention):  # type: ignore[misc]
         self.attention_probs_count = 0
 
     @override
-    def forward(
+    def forward(  # noqa: PLR0915
         self,
         hidden_states: torch.Tensor,
         alibi: torch.Tensor | None,
@@ -66,9 +66,7 @@ class FalconAttentionWrapper(FalconAttention):  # type: ignore[misc]
         fused_qkv = self.query_key_value(
             hidden_states,
         )  # [batch_size, seq_length, 3 x hidden_size]
-        num_kv_heads = (
-            self.num_heads if self.new_decoder_architecture else self.num_kv_heads
-        )
+        num_kv_heads = self.num_heads if self.new_decoder_architecture else self.num_kv_heads
         # 3 x [batch_size, seq_length, num_heads, head_dim]
         (query_layer, key_layer, value_layer) = self._split_heads(fused_qkv)
 
@@ -93,8 +91,11 @@ class FalconAttentionWrapper(FalconAttention):  # type: ignore[misc]
             self.head_dim,
         )
 
+        cos: torch.Tensor | None = None
+        sin: torch.Tensor | None = None
         if alibi is None:
-            cos, sin = position_embeddings  # type: ignore[misc] # pyright: ignore[reportGeneralTypeIssues]
+            assert position_embeddings is not None
+            cos, sin = position_embeddings
             query_layer, key_layer = apply_rotary_pos_emb(
                 query_layer,
                 key_layer,
@@ -103,13 +104,14 @@ class FalconAttentionWrapper(FalconAttention):  # type: ignore[misc]
             )
 
         if layer_past is not None:
-            cache_kwargs = {"cache_position": cache_position}
+            assert self.layer_idx is not None
+            cache_kwargs: dict[str, Any] = {"cache_position": cache_position}
             if alibi is None:
-                cache_kwargs.update({"sin": sin, "cos": cos})  # pyright: ignore[reportCallIssue, reportArgumentType, reportPossiblyUnboundVariable]
+                cache_kwargs.update({"sin": sin, "cos": cos})
             key_layer, value_layer = layer_past.update(
                 key_layer,
                 value_layer,
-                self.layer_idx,  # pyright: ignore[reportArgumentType]
+                self.layer_idx,
                 cache_kwargs,
             )
 

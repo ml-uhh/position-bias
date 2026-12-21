@@ -1,7 +1,5 @@
 """Render paper tables and figures from canonical result directories."""
 
-from __future__ import annotations
-
 import csv
 import json
 import os
@@ -96,29 +94,23 @@ def rollout_metrics(family: str, directory: Path) -> dict[str, float]:
         }
         by_name = {row["variant"]: row for row in rows}
         return {
-            key: float(by_name[value]["wasserstein_normalized"])
-            for key, value in aliases.items()
+            key: float(by_name[value]["wasserstein_normalized"]) for key, value in aliases.items()
         }
     target_aggregation = "Separate means"
-    by_name = {
-        row["variant"]: row
-        for row in rows
-        if row["aggregation"] == target_aggregation
-    }
+    by_name = {row["variant"]: row for row in rows if row["aggregation"] == target_aggregation}
     aliases = {
         "attention_only": "Forward ALTI attention only",
         "fixed_half": "Forward ALTI attention kernel plus fixed-half lambda",
         "adaptive": "Forward ALTI attention kernel plus three-norm Frobenius lambda",
     }
-    return {
-        key: float(by_name[value]["wasserstein_normalized"])
-        for key, value in aliases.items()
-    }
+    return {key: float(by_name[value]["wasserstein_normalized"]) for key, value in aliases.items()}
 
 
 def rollout_profiles(family: str, directory: Path) -> dict[str, np.ndarray]:
     """Load normalized rollout profiles and adaptive lambda schedule from NPZ."""
-    filename = "alibi_three_norm_results.npz" if family == "alibi" else "forward_source_profiles.npz"
+    filename = (
+        "alibi_three_norm_results.npz" if family == "alibi" else "forward_source_profiles.npz"
+    )
     with np.load(directory / filename) as data:
         if family == "alibi":
             return {
@@ -255,11 +247,7 @@ def render_approximation_table(
                     "combined": float(by_name["input_vs_mean_field"]["wasserstein_normalized"]),
                 }
             else:
-                target = next(
-                    item
-                    for item in values
-                    if "three-norm Frobenius" in item["variant"]
-                )
+                target = next(item for item in values if "three-norm Frobenius" in item["variant"])
                 row = {
                     "model": model,
                     "dataset": dataset,

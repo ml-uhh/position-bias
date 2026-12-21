@@ -1,10 +1,8 @@
 """Characterization tests for the end-to-end intervention pipeline and report parity."""
 
-from __future__ import annotations
-
 import json
-import shutil
 from pathlib import Path
+import shutil
 
 import datasets
 import numpy as np
@@ -41,7 +39,7 @@ def _tiny_bloom() -> BloomForCausalLM:
     ).eval()
 
 
-def test_full_intervention_pipeline_and_alibi_rope_report_parity(
+def test_full_intervention_pipeline_and_alibi_rope_report_parity(  # noqa: C901
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -112,7 +110,9 @@ def test_full_intervention_pipeline_and_alibi_rope_report_parity(
     for beta in (0.8, 1.0, 1.2):
         shutil.copytree(alibi_root / f"beta_{beta}", rope_root / f"beta_{beta}")
 
-    kernels = np.stack(compute_model_results(load_config(rollout_path, ModelConfig)).attention_scores_list)
+    kernels = np.stack(
+        compute_model_results(load_config(rollout_path, ModelConfig)).attention_scores_list
+    )
     kernels_npz = tmp_path / "kernels.npz"
     np.savez(kernels_npz, mean_forward_alti_attention=kernels)
 
@@ -125,7 +125,9 @@ def test_full_intervention_pipeline_and_alibi_rope_report_parity(
         seed=42,
     )
 
-    alibi_metrics = json.loads((alibi_root / "beta_results_metrics.json").read_text(encoding="utf-8"))
+    alibi_metrics = json.loads(
+        (alibi_root / "beta_results_metrics.json").read_text(encoding="utf-8")
+    )
     rope_metrics = json.loads((rope_root / "beta_results_metrics.json").read_text(encoding="utf-8"))
     assert rope_metrics["kernel_source"] == str(kernels_npz)
 
@@ -144,7 +146,9 @@ def test_full_intervention_pipeline_and_alibi_rope_report_parity(
             assert np.allclose(rope_metrics[key][beta_key], expected, atol=1e-12)
 
     for beta_key, expected in alibi_metrics["stability"].items():
-        assert rope_metrics["stability"][beta_key]["mean_kl"] == pytest.approx(expected["mean_kl"], abs=1e-12)
+        assert rope_metrics["stability"][beta_key]["mean_kl"] == pytest.approx(
+            expected["mean_kl"], abs=1e-12
+        )
         assert rope_metrics["stability"][beta_key]["top1_unchanged_fraction"] == pytest.approx(
             expected["top1_unchanged_fraction"],
             abs=1e-12,
@@ -161,8 +165,16 @@ def test_full_intervention_pipeline_and_alibi_rope_report_parity(
         assert np.allclose(rope_metrics["lambda_schedules"][beta_key], expected, atol=1e-12)
 
     for beta in (0.8, 1.0, 1.2):
-        alibi_pred = torch.load(alibi_root / f"beta_{beta}" / "predicted_rollout.pt", map_location="cpu", weights_only=True)
-        rope_pred = torch.load(rope_root / f"beta_{beta}" / "predicted_rollout.pt", map_location="cpu", weights_only=True)
+        alibi_pred = torch.load(
+            alibi_root / f"beta_{beta}" / "predicted_rollout.pt",
+            map_location="cpu",
+            weights_only=True,
+        )
+        rope_pred = torch.load(
+            rope_root / f"beta_{beta}" / "predicted_rollout.pt",
+            map_location="cpu",
+            weights_only=True,
+        )
         assert torch.allclose(rope_pred, alibi_pred, atol=1e-12)
 
 
@@ -177,7 +189,12 @@ def test_compute_baseline_w1_on_length_256() -> None:
     )
     grad_profile = np.full(256, 1.0 / 256.0)
     baselines = beta_report._compute_baseline_w1(rollout_cfg, 2, grad_profile)
-    assert set(baselines) == {"First-token", "Identity/last-token", "Uniform", "Attention-only (lambda_t=1)"}
+    assert set(baselines) == {
+        "First-token",
+        "Identity/last-token",
+        "Uniform",
+        "Attention-only (lambda_t=1)",
+    }
     assert baselines["Uniform"] == pytest.approx(0.0, abs=1e-12)
     assert baselines["First-token"] == pytest.approx(0.5, abs=1e-12)
     assert baselines["Identity/last-token"] == pytest.approx(0.5, abs=1e-12)
@@ -204,9 +221,13 @@ def test_mpt_intervention_dispatch_and_mocked_loaders(
     with torch.no_grad():
         ref = mpt(input_ids=input_ids, attention_mask=attention_mask, use_cache=False).logits
         with intervention.BetaScale(mpt, 1.0):
-            scaled_one = mpt(input_ids=input_ids, attention_mask=attention_mask, use_cache=False).logits
+            scaled_one = mpt(
+                input_ids=input_ids, attention_mask=attention_mask, use_cache=False
+            ).logits
         with intervention.BetaScale(mpt, 0.5):
-            scaled_half = mpt(input_ids=input_ids, attention_mask=attention_mask, use_cache=False).logits
+            scaled_half = mpt(
+                input_ids=input_ids, attention_mask=attention_mask, use_cache=False
+            ).logits
     torch.testing.assert_close(scaled_one, ref)
     assert not torch.allclose(scaled_half, ref)
 
@@ -222,17 +243,20 @@ def test_mpt_intervention_dispatch_and_mocked_loaders(
             self,
             text: str,
             *,
-            padding: bool = False,
             truncation: bool = True,
             max_length: int,
-            return_tensors: str = "pt",
+            **_kwargs: object,
         ) -> dict[str, torch.Tensor]:
             tokens = text.split()[:max_length] if truncation else text.split()
             ids = torch.arange(1, len(tokens) + 1, dtype=torch.long).unsqueeze(0)
             return {"input_ids": ids, "attention_mask": torch.ones_like(ids)}
 
-    monkeypatch.setattr("src.models.architecture.AutoTokenizer.from_pretrained", lambda *_a, **_k: _StubTokenizer())
-    monkeypatch.setattr("src.models.architecture.AutoModelForCausalLM.from_pretrained", lambda *_a, **_k: mpt)
+    monkeypatch.setattr(
+        "src.models.architecture.AutoTokenizer.from_pretrained", lambda *_a, **_k: _StubTokenizer()
+    )
+    monkeypatch.setattr(
+        "src.models.architecture.AutoModelForCausalLM.from_pretrained", lambda *_a, **_k: mpt
+    )
     cfg = EvalConfig(
         batch_size=1,
         num_batches=1,
@@ -243,7 +267,9 @@ def test_mpt_intervention_dispatch_and_mocked_loaders(
     assert loaded_model is mpt
     assert loaded_tok.pad_token == "<eos>"
 
-    offline_ds = datasets.Dataset.from_dict({"text": ["a b c d e", "f g h i j"]}).to_iterable_dataset()
+    offline_ds = datasets.Dataset.from_dict(
+        {"text": ["a b c d e", "f g h i j"]}
+    ).to_iterable_dataset()
     monkeypatch.setattr("src.dataset_wrapper.datasets.load_dataset", lambda *_a, **_k: offline_ds)
     loaded_prompts = make_manifest.load_prompts(cfg, loaded_tok, num_prompts=2)
     assert len(loaded_prompts) == 2
@@ -252,7 +278,6 @@ def test_mpt_intervention_dispatch_and_mocked_loaders(
 
 def test_beta_report_multi_beta_sweep_mode(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Verify beta_report writes beta_sweep_results.* for non-default beta sweeps."""
     seq_len = 8
@@ -298,4 +323,9 @@ def test_beta_report_multi_beta_sweep_mode(
     assert not (root / "beta_results.md").exists()
     metrics = json.loads((root / "beta_sweep_results_metrics.json").read_text(encoding="utf-8"))
     assert metrics["beta_sweep_trend"] is not None
-    assert set(metrics["beta_sweep_trend"]) == {"prefix_trend", "prefix_trend_ci", "recency_trend", "recency_trend_ci"}
+    assert set(metrics["beta_sweep_trend"]) == {
+        "prefix_trend",
+        "prefix_trend_ci",
+        "recency_trend",
+        "recency_trend_ci",
+    }

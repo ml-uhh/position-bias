@@ -1,15 +1,15 @@
 """Characterization tests for approximation ladder and kernel monotonicity analyses."""
 
-from __future__ import annotations
-
 import csv
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from src.rollout import approximations as compute_approximation_ladder
-from src.rollout import monotonicity as analyze_kernel_monotonicity
+from src.rollout import (
+    approximations as compute_approximation_ladder,
+    monotonicity as analyze_kernel_monotonicity,
+)
 from src.rollout.attention import AttentionConfig
 from src.rollout.content_prior import ContentPriorConfig
 from src.rollout.lambda_schedule import ConstantLambdaScheduleConfig
@@ -30,8 +30,12 @@ def test_compute_approximation_ladder_exact_values(tmp_path: Path) -> None:
         for aggregation in aggregations
         for variant in variants
     ]
-    with (tmp_path / "forward_source_metrics.csv").open("w", encoding="utf-8", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=["aggregation", "variant", "wasserstein_normalized"])
+    with (tmp_path / "forward_source_metrics.csv").open(
+        "w", encoding="utf-8", newline=""
+    ) as stream:
+        writer = csv.DictWriter(
+            stream, fieldnames=["aggregation", "variant", "wasserstein_normalized"]
+        )
         writer.writeheader()
         writer.writerows(metrics_rows)
 
@@ -49,7 +53,9 @@ def test_compute_approximation_ladder_exact_values(tmp_path: Path) -> None:
 
     rows = compute_approximation_ladder.compute(tmp_path)
     assert len(rows) == 2
-    with (tmp_path / "approximation_ladder_metrics.csv").open(encoding="utf-8", newline="") as stream:
+    with (tmp_path / "approximation_ladder_metrics.csv").open(
+        encoding="utf-8", newline=""
+    ) as stream:
         saved = {row["variant"]: row for row in csv.DictReader(stream)}
 
     assert float(saved["variant_a"]["cross_layer"]) == pytest.approx(1.0 / 3.0, abs=1e-12)
@@ -67,8 +73,12 @@ def test_compute_approximation_ladder_cli(tmp_path: Path) -> None:
         "Mean of per-sample rollouts",
         "Separate means",
     )
-    with (tmp_path / "forward_source_metrics.csv").open("w", encoding="utf-8", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=["aggregation", "variant", "wasserstein_normalized"])
+    with (tmp_path / "forward_source_metrics.csv").open(
+        "w", encoding="utf-8", newline=""
+    ) as stream:
+        writer = csv.DictWriter(
+            stream, fieldnames=["aggregation", "variant", "wasserstein_normalized"]
+        )
         writer.writeheader()
         for agg in aggregations:
             writer.writerow({"aggregation": agg, "variant": "v0", "wasserstein_normalized": "0.0"})
@@ -79,7 +89,9 @@ def test_compute_approximation_ladder_cli(tmp_path: Path) -> None:
         profile_2_0=np.array([0.0, 0.0, 1.0, 0.0]),
     )
     compute_approximation_ladder.main(result_dirs=[tmp_path])
-    with (tmp_path / "approximation_ladder_metrics.csv").open(encoding="utf-8", newline="") as stream:
+    with (tmp_path / "approximation_ladder_metrics.csv").open(
+        encoding="utf-8", newline=""
+    ) as stream:
         rows = list(csv.DictReader(stream))
     assert len(rows) == 1
     assert float(rows[0]["combined"]) == pytest.approx(2.0 / 3.0, abs=1e-12)

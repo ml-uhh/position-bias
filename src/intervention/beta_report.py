@@ -45,19 +45,24 @@ GRADIENT_VS_BLANKOUT_W1_REFERENCE = 0.0528
 NEGATIVE_ENTRY_TOL = -1e-6
 CAUSAL_LEAK_TOL = 1e-4
 ROW_STOCHASTIC_TOL = 1e-4
+_STAT_COUNT = 3
+_MONOTONE_TOL = -1e-12
 
 
 def identity_baseline(n: int) -> np.ndarray:
+    """Return the identity rollout baseline matrix."""
     return np.eye(n)
 
 
 def first_token_baseline(n: int) -> np.ndarray:
+    """Return the first-token collapse rollout baseline matrix."""
     matrix = np.zeros((n, n))
     matrix[:, 0] = 1.0
     return matrix
 
 
 def uniform_causal_baseline(n: int) -> np.ndarray:
+    """Return the uniform causal rollout baseline matrix."""
     matrix = np.zeros((n, n))
     for row in range(n):
         matrix[row, : row + 1] = 1.0 / (row + 1)
@@ -98,7 +103,7 @@ def _load_shapley_schedules(
     statistics = payload["statistics"].to(torch.float64)
     schedules = {beta: mean_shapley_schedule(statistics, beta) for beta in betas}
     if not np.all(
-        np.diff(np.asarray([schedules[beta] for beta in sorted(betas)]), axis=0) >= -1e-12
+        np.diff(np.asarray([schedules[beta] for beta in sorted(betas)]), axis=0) >= _MONOTONE_TOL
     ):
         raise ValueError("norm-Shapley schedules are not monotone in beta")
     return schedules
@@ -474,7 +479,7 @@ def _load_kernel_array(kernel_npz: Path, kernel_key: str) -> np.ndarray:
             available = ", ".join(artifact.files)
             raise KeyError(f"{kernel_key!r} not found in {kernel_npz}; available: {available}")
         attention = np.asarray(artifact[kernel_key], dtype=np.float64)
-    if attention.ndim != 3 or attention.shape[-1] != attention.shape[-2]:
+    if attention.ndim != _STAT_COUNT or attention.shape[-1] != attention.shape[-2]:
         raise ValueError(f"Expected [layers, n, n] transport kernels, got {attention.shape}")
     for layer_idx, kernel in enumerate(attention):
         validate_rollout(kernel, f"{kernel_key}[{layer_idx}]")
@@ -636,7 +641,6 @@ def _write_markdown(
     bootstrap_samples: int,
     seed: int,
     num_prompts: int,
-    calibration: str,
 ) -> None:
     is_sweep = beta_sweep_trend is not None
     betas_str = ", ".join(str(b) for b in betas)
@@ -945,7 +949,6 @@ def main(
         bootstrap_samples=bootstrap_samples,
         seed=seed,
         num_prompts=raw[1.0].shape[0],
-        calibration=calibration,
     )
 
     metrics_out: dict[str, object] = {

@@ -1,12 +1,10 @@
 """Characterization tests for attention wrappers and RoPE forward-source rollouts."""
 
-from __future__ import annotations
-
-import csv
-import signal
 from collections.abc import Callable
+import csv
 from pathlib import Path
-from typing import Any
+import signal
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import pytest
@@ -22,9 +20,9 @@ from transformers import (
     Qwen2ForCausalLM,
     Qwen3Config,
     Qwen3ForCausalLM,
-    SmolLM3Config,
-    SmolLM3ForCausalLM,
 )
+from transformers.models.smollm3.configuration_smollm3 import SmolLM3Config
+from transformers.models.smollm3.modeling_smollm3 import SmolLM3ForCausalLM
 
 from src.models.architecture import load_causal_lm
 from src.models.wrap import (
@@ -35,6 +33,9 @@ from src.models.wrap import (
 from src.rollout import rope as rope_rollout
 from src.util.configs import EvalConfig, HFModelConfig
 from src.util.pydantic import save_config
+
+if TYPE_CHECKING:
+    from types import FrameType
 
 
 def _tiny_models() -> list[tuple[str, Callable[[], torch.nn.Module]]]:
@@ -200,7 +201,7 @@ def test_wrap_attention_layers_preserves_logits_and_saves_stats(tmp_path: Path) 
     assert (attr_dir / "input_grad_l2_per_head.pt").exists()
 
 
-def test_forward_source_rollout_paper_resume_diagnostic_and_kernel_only(
+def test_forward_source_rollout_paper_resume_diagnostic_and_kernel_only(  # noqa: PLR0915
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -288,7 +289,7 @@ def test_forward_source_rollout_paper_resume_diagnostic_and_kernel_only(
                 self._items = iter(items)
                 self._count = 0
 
-            def __iter__(self) -> InterruptAfterFirst:
+            def __iter__(self) -> "InterruptAfterFirst":
                 return self
 
             def __next__(self) -> dict[str, torch.Tensor]:
@@ -297,7 +298,8 @@ def test_forward_source_rollout_paper_resume_diagnostic_and_kernel_only(
                 if self._count == 1:
                     handler = signal.getsignal(signal.SIGINT)
                     assert callable(handler)
-                    handler(signal.SIGINT, None)
+                    assert not isinstance(handler, int)
+                    cast("Callable[[int, FrameType | None], object]", handler)(signal.SIGINT, None)
                 return item
 
         resume_dir = tmp_path / "resume"
@@ -477,7 +479,7 @@ def test_row_normalize_with_identity_and_load_eager_model(
     captured: dict[str, Any] = {}
     factory, _state = _make_qwen2_factory()
 
-    def fake_model(model_id: str, **kwargs: Any) -> Qwen2ForCausalLM:
+    def fake_model(model_id: str, **kwargs: object) -> Qwen2ForCausalLM:
         captured.update({"model_id": model_id, **kwargs})
         return Qwen2ForCausalLM(factory().config).eval()
 
@@ -496,7 +498,7 @@ def test_row_normalize_with_identity_and_load_eager_model(
     assert captured["attn_implementation"] == "eager"
     assert captured["dtype"] is torch.bfloat16
     assert model.config.use_cache is False
-    assert hasattr(model.model.layers[0].self_attn, "capture_source_projection_state")  # type: ignore[union-attr]
+    assert hasattr(cast("Any", model).model.layers[0].self_attn, "capture_source_projection_state")
 
 
 def test_rope_rollout_config_and_mismatch_guards(

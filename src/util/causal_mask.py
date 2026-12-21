@@ -4,6 +4,8 @@ import sys
 
 import torch
 
+_ATTENTION_MASK_POS = 2
+
 
 def disable_causal_mask(model: torch.nn.Module) -> None:
     """
@@ -28,7 +30,7 @@ def disable_causal_mask(model: torch.nn.Module) -> None:
 
     for submodule in model.modules():
         if getattr(submodule, "is_causal", None) is True:
-            submodule.is_causal = False  # type: ignore[reportArgumentTyp, unused-ignore]
+            setattr(submodule, "is_causal", False)  # noqa: B010
             _wrap_forward_with_assert(submodule)
 
 
@@ -41,8 +43,8 @@ def _wrap_forward_with_assert(attn_module: torch.nn.Module) -> None:
             f"causal mask is disabled, got {attn_module.is_causal!r}"
         )
         attention_mask = kwargs.get("attention_mask")
-        if attention_mask is None and len(args) >= 3:
-            attention_mask = args[2]
+        if attention_mask is None and len(args) > _ATTENTION_MASK_POS:
+            attention_mask = args[_ATTENTION_MASK_POS]
         assert attention_mask is None, (
             f"{type(attn_module).__name__}.forward received non-None "
             f"attention_mask when causal mask is disabled"

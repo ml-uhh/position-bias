@@ -1,12 +1,19 @@
 """Sanity checks for attention-branch scaling."""
-# ruff: noqa: INP001 (test module, intentionally not a package)
 
 from collections.abc import Callable
+from typing import Any, cast
 
 import pytest
 import torch
 from torch import nn
-from transformers import BloomConfig, BloomForCausalLM, FalconConfig, FalconForCausalLM, Qwen2Config, Qwen2ForCausalLM
+from transformers import (
+    BloomConfig,
+    BloomForCausalLM,
+    FalconConfig,
+    FalconForCausalLM,
+    Qwen2Config,
+    Qwen2ForCausalLM,
+)
 
 from src.intervention.intervention import BetaScale, _attention_modules
 
@@ -103,7 +110,7 @@ def test_beta_one_reproduces_unmodified_output() -> None:
     x = torch.randn(2, 4, 3)
 
     baseline = model(x)
-    with BetaScale(model, 1.0):  # type: ignore[arg-type]
+    with BetaScale(cast("Any", model), 1.0):
         scaled = model(x)
 
     assert torch.equal(baseline, scaled)
@@ -119,10 +126,12 @@ def test_only_attention_branch_scaled() -> None:
 
     captured: dict[str, torch.Tensor] = {}
 
-    def capture_hook(_module: nn.Module, _input: object, output: tuple[torch.Tensor, torch.Tensor]) -> None:
+    def capture_hook(
+        _module: nn.Module, _input: object, output: tuple[torch.Tensor, torch.Tensor]
+    ) -> None:
         captured["attn_output"], captured["attn_weights"] = output
 
-    with BetaScale(model, beta):  # type: ignore[arg-type]
+    with BetaScale(cast("Any", model), beta):
         # Registered after BetaScale's own hook, so this one observes the already-scaled output --
         # the same value the block actually uses for its residual add.
         handle = model.transformer.blocks[0].attn.register_forward_hook(capture_hook)
@@ -142,7 +151,7 @@ def test_gradients_flow_through_scaled_branch() -> None:
     x = torch.randn(2, 4, 3, requires_grad=True)
     beta = 1.2
 
-    with BetaScale(model, beta):  # type: ignore[arg-type]
+    with BetaScale(cast("Any", model), beta):
         output = model(x)
     output.sum().backward()
 
@@ -165,7 +174,7 @@ def test_beta_one_reproduces_unmodified_gradients() -> None:
     x_scaled.requires_grad_(True)  # noqa: FBT003 (Tensor.requires_grad_ is a positional-bool API)
 
     model(x_baseline).sum().backward()
-    with BetaScale(model, 1.0):  # type: ignore[arg-type]
+    with BetaScale(cast("Any", model), 1.0):
         model(x_scaled).sum().backward()
 
     assert x_baseline.grad is not None
@@ -179,14 +188,14 @@ def test_hooks_removed_after_exit() -> None:
     x = torch.randn(2, 4, 3)
     baseline = model(x)
 
-    with BetaScale(model, 2.0):  # type: ignore[arg-type]
+    with BetaScale(cast("Any", model), 2.0):
         scaled = model(x)
     assert not torch.equal(baseline, scaled)
 
     after_exit = model(x)
     assert torch.equal(baseline, after_exit)
     for block in model.transformer.blocks:
-        assert len(block.attn._forward_hooks) == 0  # noqa: SLF001 (verifying no leaked hooks)
+        assert len(block.attn._forward_hooks) == 0
 
 
 def _tiny_falcon_model() -> FalconForCausalLM:
@@ -220,7 +229,9 @@ def test_falcon_rw_style_beta_one_reproduces_unmodified_output() -> None:
     with torch.no_grad():
         baseline = model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False).logits
         with BetaScale(model, 1.0):
-            scaled = model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False).logits
+            scaled = model(
+                input_ids=input_ids, attention_mask=attention_mask, use_cache=False
+            ).logits
 
     assert torch.equal(baseline, scaled)
 
@@ -246,7 +257,7 @@ def test_falcon_parallel_attn_variant_rejected() -> None:
 def test_unsupported_model_type_rejected() -> None:
     """An architecture with no dispatch case (and no MPT-shaped duck-typed attributes) raises TypeError."""
     with pytest.raises(TypeError):
-        _attention_modules(nn.Linear(2, 2))  # type: ignore[arg-type]
+        _attention_modules(cast("Any", nn.Linear(2, 2)))
 
 
 def _tiny_bloom_model() -> BloomForCausalLM:
@@ -262,7 +273,7 @@ def test_bloom_attention_modules_dispatch_targets_dense_not_self_attention() -> 
     modules = _attention_modules(model)
 
     assert len(modules) == _TINY_BLOOM_CONFIG.n_layer
-    assert modules == [layer.self_attention.dense for layer in model.transformer.h]  # pyright: ignore[reportAttributeAccessIssue]
+    assert modules == [cast("Any", layer.self_attention).dense for layer in model.transformer.h]
 
 
 def test_bloom_beta_one_reproduces_unmodified_output() -> None:
@@ -281,7 +292,9 @@ def test_bloom_beta_one_reproduces_unmodified_output() -> None:
     with torch.no_grad():
         baseline = model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False).logits
         with BetaScale(model, 1.0):
-            scaled = model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False).logits
+            scaled = model(
+                input_ids=input_ids, attention_mask=attention_mask, use_cache=False
+            ).logits
 
     assert torch.equal(baseline, scaled)
 
@@ -298,7 +311,9 @@ def test_bloom_beta_scales_dense_output_before_residual_add() -> None:
     bare-tensor hook branch -- not the tuple-output branch used for MPT/Falcon -- produces the
     expected ``beta * dense_output`` value before Bloom's internal residual add ever sees it.
     """
-    config = BloomConfig(vocab_size=32, hidden_size=16, n_layer=1, n_head=2, pretraining_tp=1, slow_but_exact=False)
+    config = BloomConfig(
+        vocab_size=32, hidden_size=16, n_layer=1, n_head=2, pretraining_tp=1, slow_but_exact=False
+    )
     model = BloomForCausalLM(config).eval()
     model.requires_grad_(requires_grad=False)
     input_ids = torch.randint(0, config.vocab_size, (1, 6))
@@ -306,7 +321,9 @@ def test_bloom_beta_scales_dense_output_before_residual_add() -> None:
     beta = 2.0
     dense: nn.Module = model.transformer.h[0].self_attention.dense  # pyright: ignore[reportAttributeAccessIssue, reportAssignmentType]
 
-    def capture_hook(storage: list[torch.Tensor]) -> Callable[[nn.Module, object, torch.Tensor], None]:
+    def capture_hook(
+        storage: list[torch.Tensor],
+    ) -> Callable[[nn.Module, object, torch.Tensor], None]:
         def hook(_module: nn.Module, _input_data: object, output: torch.Tensor) -> None:
             storage.append(output)
 
@@ -323,7 +340,9 @@ def test_bloom_beta_scales_dense_output_before_residual_add() -> None:
         handle = dense.register_forward_hook(capture_hook(scaled_captured))
         try:
             with torch.no_grad():
-                scaled = model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False).logits
+                scaled = model(
+                    input_ids=input_ids, attention_mask=attention_mask, use_cache=False
+                ).logits
         finally:
             handle.remove()
 
@@ -360,5 +379,7 @@ def test_qwen2_attention_modules_and_beta_one() -> None:
     with torch.no_grad():
         baseline = model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False).logits
         with BetaScale(model, 1.0):
-            scaled = model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False).logits
+            scaled = model(
+                input_ids=input_ids, attention_mask=attention_mask, use_cache=False
+            ).logits
     assert torch.equal(baseline, scaled)

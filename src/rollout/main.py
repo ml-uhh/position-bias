@@ -52,6 +52,9 @@ from src.util.pydantic import load_config
 
 logger = structlog.get_logger()
 
+_ATTENTION_3D = 3
+_ATTENTION_4D = 4
+
 
 class ModelConfig(pydantic.BaseModel):
     """Configuration for the residual-aware attention rollout model."""
@@ -195,15 +198,17 @@ def rollout_last_rows(
     )
     profiles[:, -1] = 1.0
     for layer_idx in range(num_layers - 1, -1, -1):
-        if attention.ndim == 3:
+        if attention.ndim == _ATTENTION_3D:
             attended = profiles @ attention[layer_idx].double()
-        elif attention.ndim == 4:
+        elif attention.ndim == _ATTENTION_4D:
             attended = torch.bmm(
                 profiles.unsqueeze(1),
                 attention[:, layer_idx].double(),
             ).squeeze(1)
         else:
-            raise ValueError(f"Expected 3D or 4D attention tensor, got shape {tuple(attention.shape)}")
+            raise ValueError(
+                f"Expected 3D or 4D attention tensor, got shape {tuple(attention.shape)}"
+            )
         strength = lambdas[:, layer_idx].double().unsqueeze(-1)
         profiles = (1.0 - strength) * profiles + strength * attended
     return profiles / profiles.sum(dim=-1, keepdim=True).clamp_min(1e-300)

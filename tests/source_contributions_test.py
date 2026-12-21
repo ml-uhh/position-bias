@@ -108,27 +108,37 @@ def test_cancellation_sums_match_brute_force_source_vectors() -> None:
             head_sources,
             ord=1,
             dim=-1,
-        ).sum(dim=(1, 2, 3)).double(),
+        )
+        .sum(dim=(1, 2, 3))
+        .double(),
         "head_pre_token0_l1": torch.linalg.vector_norm(
             head_sources[:, :, :, 0],
             ord=1,
             dim=-1,
-        ).sum(dim=(1, 2)).double(),
+        )
+        .sum(dim=(1, 2))
+        .double(),
         "head_post_l1": torch.linalg.vector_norm(
             source_vectors,
             ord=1,
             dim=-1,
-        ).sum(dim=(1, 2)).double(),
+        )
+        .sum(dim=(1, 2))
+        .double(),
         "head_post_token0_l1": torch.linalg.vector_norm(
             source_vectors[:, :, 0],
             ord=1,
             dim=-1,
-        ).sum(dim=1).double(),
+        )
+        .sum(dim=1)
+        .double(),
         "source_post_l1": torch.linalg.vector_norm(
             source_vectors.sum(dim=2),
             ord=1,
             dim=-1,
-        ).sum(dim=1).double(),
+        )
+        .sum(dim=1)
+        .double(),
     }
 
     actual = value_source_cancellation_sums(module, query_chunk_size=1)

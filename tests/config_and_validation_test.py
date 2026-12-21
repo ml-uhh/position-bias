@@ -1,10 +1,9 @@
 """Characterization tests for committed YAML configs, validators, and metric edge cases."""
 
-from __future__ import annotations
-
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 from typing import Any
 
@@ -39,7 +38,7 @@ def _assert_causal_row_stochastic(matrix: np.ndarray) -> None:
     assert np.max(np.abs(matrix[upper])) <= 1e-12
 
 
-def test_all_committed_configs_load_and_validate() -> None:
+def test_all_committed_configs_load_and_validate() -> None:  # noqa: PLR0915
     """Validate all 62 committed YAML configs and assert legacy manifests are removed."""
     assert not Path("config/paper.json").exists()
     assert not Path("config/alibi_rollout").exists()
@@ -55,9 +54,7 @@ def test_all_committed_configs_load_and_validate() -> None:
     assert emp_example_cfg.enable_qk_stats is True
     validated.add(emp_example)
 
-    emp_paths = sorted(
-        p for p in Path("config/empirical").rglob("*.yaml") if p != emp_example
-    )
+    emp_paths = sorted(p for p in Path("config/empirical").rglob("*.yaml") if p != emp_example)
     assert len(emp_paths) == 40
     rope_model_ids: dict[str, str] = {}
     for path in emp_paths:
@@ -82,7 +79,9 @@ def test_all_committed_configs_load_and_validate() -> None:
     # 2. Rollout example + 10 ALiBi rollout configs
     rollout_example = Path("config/rollout/example.yaml")
     rollout_example_cfg = load_config(rollout_example, ModelConfig)
-    example_results = compute_model_results(rollout_example_cfg.model_copy(update={"num_layers": 2}))
+    example_results = compute_model_results(
+        rollout_example_cfg.model_copy(update={"num_layers": 2})
+    )
     _assert_causal_row_stochastic(example_results.scores_product)
     validated.add(rollout_example)
 
@@ -157,13 +156,15 @@ def test_all_committed_configs_load_and_validate() -> None:
 
 def test_shell_runner_scripts_syntax_and_referenced_configs() -> None:
     """Verify shell runners are executable, pass bash -n, and reference existing YAMLs."""
+    bash = shutil.which("bash")
+    assert bash is not None
     yaml_ref = re.compile(r"config/[A-Za-z0-9_./-]+\.yaml")
     for script_name in ("empirical.sh", "rollout.sh", "intervention.sh"):
         script = Path(script_name)
         assert script.is_file()
         assert os.access(script, os.X_OK), f"{script_name} is not executable"
-        result = subprocess.run(
-            ["bash", "-n", str(script)],
+        result = subprocess.run(  # noqa: S603
+            [bash, "-n", str(script)],
             check=False,
             capture_output=True,
             text=True,
@@ -204,16 +205,17 @@ def test_pydantic_yaml_and_rollout_config_validators(tmp_path: Path) -> None:
             MaskConfig.model_construct(mask_type="invalid", window_size=None), sequence_length=4
         )
 
-    for bad_attn_kwargs in (
+    bad_attn_dicts: tuple[dict[str, Any], ...] = (
         {"num_heads": 2, "alibi_slopes": []},
         {"num_heads": 3, "alibi_slopes": [[0.5, 0.25]]},
         {"num_heads": 2, "alibi_slopes": [[0.5], [0.5, 0.25]]},
         {"num_heads": 2, "alibi_slopes": [[0.5, 0.25]], "head_weights": [[1.0, 0.0], [0.5, 0.5]]},
         {"num_heads": 2, "alibi_slopes": [[0.5, 0.25]], "head_weights": [[1.0]]},
         {"num_heads": 2, "alibi_slopes": [[0.5, 0.25]], "head_weights": [[0.0, 0.0]]},
-    ):
+    )
+    for bad_attn_kwargs in bad_attn_dicts:
         with pytest.raises(pydantic.ValidationError):
-            AttentionConfig(**bad_attn_kwargs)  # type: ignore[arg-type]
+            AttentionConfig(**bad_attn_kwargs)
 
     causal = make_mask(MaskConfig(mask_type="causal"), sequence_length=2)
     attn_cfg = AttentionConfig(num_heads=1, alibi_slopes=[[0.5]])
@@ -223,23 +225,24 @@ def test_pydantic_yaml_and_rollout_config_validators(tmp_path: Path) -> None:
         np.array([[[0.5, 0.5], [0.5, 0.5]]]),
         np.array([[[0.5, 0.0], [0.5, 0.5]]]),
     ):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Measured attention"):
             aggregate_measured_attention(
                 attn_cfg, head_attention=bad_probs, mask=causal, layer_index=0
             )
 
     heatmap_dir = tmp_path / "hm"
     heatmap_dir.mkdir()
-    for bad_content_kwargs in (
+    bad_content_dicts: tuple[dict[str, Any], ...] = (
         {"attention_heatmap_path": heatmap_dir, "diagonal_scores": [[0.0]], "base_scores": [[0.0]]},
         {},
         {"diagonal_scores": [[0.0]], "base_scores": [[0.0], [0.0]]},
         {"diagonal_scores": [], "base_scores": []},
         {"diagonal_scores": [[]], "base_scores": [[]]},
         {"diagonal_scores": [[0.0]], "base_scores": [[0.0, 1.0]]},
-    ):
+    )
+    for bad_content_kwargs in bad_content_dicts:
         with pytest.raises(pydantic.ValidationError):
-            ContentPriorConfig(**bad_content_kwargs)  # type: ignore[arg-type]
+            ContentPriorConfig(**bad_content_kwargs)
 
     with pytest.raises(pydantic.ValidationError):
         ModelConfig(
@@ -269,7 +272,7 @@ def test_metrics_profiles_and_hooks_edge_cases(
         normalized_wasserstein_1(np.zeros(3), np.ones(3))
 
     for bad_profile in (np.array([-1.0, 2.0]), np.array([np.nan, 1.0]), np.zeros(3)):
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="Profile must"):
             normalize_profile(bad_profile)
 
     pt_2d = tmp_path / "profile_2d.pt"

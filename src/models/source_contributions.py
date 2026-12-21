@@ -1,7 +1,5 @@
 """Forward-only source-vector attribution utilities for attention wrappers."""
 
-from __future__ import annotations
-
 from typing import Protocol
 
 import torch
@@ -156,7 +154,8 @@ def value_source_cancellation_sums(
     module: SourceContributionAttention,
     query_chunk_size: int = 16,
 ) -> dict[str, torch.Tensor]:
-    """Return forward-only masses used to quantify head and source cancellation.
+    """
+    Return forward-only masses used to quantify head and source cancellation.
 
     Values are returned per batch item. Ratios should be formed only after
     summing these masses over the corpus, so negligible token pairs do not
@@ -205,20 +204,32 @@ def value_source_cancellation_sums(
             dim=-1,
         )
         sums["raw_mass"] += probabilities.sum(dim=(1, 2, 3)).double()
-        sums["raw_token0_mass"] += probabilities[:, :, :, 0].sum(
-            dim=(1, 2),
-        ).double()
+        sums["raw_token0_mass"] += (
+            probabilities[:, :, :, 0]
+            .sum(
+                dim=(1, 2),
+            )
+            .double()
+        )
         sums["head_pre_l1"] += head_pre.sum(dim=(1, 2)).double()
-        sums["head_pre_token0_l1"] += torch.einsum(
-            "bhi,bh->bi",
-            probabilities[:, :, :, 0],
-            projected_value_norms[:, :, 0],
-        ).sum(dim=1).double()
+        sums["head_pre_token0_l1"] += (
+            torch.einsum(
+                "bhi,bh->bi",
+                probabilities[:, :, :, 0],
+                projected_value_norms[:, :, 0],
+            )
+            .sum(dim=1)
+            .double()
+        )
         sums["head_post_l1"] += head_post.sum(dim=(1, 2)).double()
         sums["head_post_token0_l1"] += head_post[:, :, 0].sum(dim=1).double()
-        sums["source_post_l1"] += torch.linalg.vector_norm(
-            projected_sources.sum(dim=2),
-            ord=1,
-            dim=-1,
-        ).sum(dim=1).double()
+        sums["source_post_l1"] += (
+            torch.linalg.vector_norm(
+                projected_sources.sum(dim=2),
+                ord=1,
+                dim=-1,
+            )
+            .sum(dim=1)
+            .double()
+        )
     return sums

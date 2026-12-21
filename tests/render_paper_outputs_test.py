@@ -1,7 +1,6 @@
 """Characterization tests for rendering paper tables and figures from canonical results."""
 
-from __future__ import annotations
-
+from collections.abc import Mapping, Sequence
 import csv
 import json
 from pathlib import Path
@@ -10,10 +9,11 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 
+from src.util.pydantic import save_config
 from src.visualization import render as render_paper_outputs
 
 
-def _write_csv(path: Path, rows: list[dict[str, object]]) -> None:
+def _write_csv(path: Path, rows: Sequence[Mapping[str, object]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
@@ -21,7 +21,7 @@ def _write_csv(path: Path, rows: list[dict[str, object]]) -> None:
         writer.writerows(rows)
 
 
-def _write_json(path: Path, payload: dict[str, object]) -> None:
+def _write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
@@ -86,9 +86,21 @@ def test_render_paper_outputs_tables_and_figures(tmp_path: Path) -> None:
         _write_csv(
             rope_roll / "forward_source_metrics.csv",
             [
-                {"aggregation": "Separate means", "variant": "Forward ALTI attention only", "wasserstein_normalized": 0.63},
-                {"aggregation": "Separate means", "variant": "Forward ALTI attention kernel plus fixed-half lambda", "wasserstein_normalized": 0.58},
-                {"aggregation": "Separate means", "variant": "Forward ALTI attention kernel plus three-norm Frobenius lambda", "wasserstein_normalized": 0.09},
+                {
+                    "aggregation": "Separate means",
+                    "variant": "Forward ALTI attention only",
+                    "wasserstein_normalized": 0.63,
+                },
+                {
+                    "aggregation": "Separate means",
+                    "variant": "Forward ALTI attention kernel plus fixed-half lambda",
+                    "wasserstein_normalized": 0.58,
+                },
+                {
+                    "aggregation": "Separate means",
+                    "variant": "Forward ALTI attention kernel plus three-norm Frobenius lambda",
+                    "wasserstein_normalized": 0.09,
+                },
             ],
         )
         np.savez(
@@ -120,7 +132,12 @@ def test_render_paper_outputs_tables_and_figures(tmp_path: Path) -> None:
         )
 
     _write_csv(
-        results / "fineweb-edu" / "256" / "qwen2.5-7b" / "rollout_diagnostic" / "forward_source_metrics.csv",
+        results
+        / "fineweb-edu"
+        / "256"
+        / "qwen2.5-7b"
+        / "rollout_diagnostic"
+        / "forward_source_metrics.csv",
         [
             {
                 "aggregation": "Separate means",
@@ -157,7 +174,13 @@ def test_render_paper_outputs_tables_and_figures(tmp_path: Path) -> None:
     }
     _write_csv(results / "fineweb-edu" / "256" / "falcon-rw-7b" / "monotonicity.csv", [mono_row])
     _write_csv(
-        results / "fineweb-edu" / "256" / "qwen2.5-7b" / "monotonicity" / "samples-100" / "monotonicity.csv",
+        results
+        / "fineweb-edu"
+        / "256"
+        / "qwen2.5-7b"
+        / "monotonicity"
+        / "samples-100"
+        / "monotonicity.csv",
         [mono_row],
     )
 
@@ -174,12 +197,15 @@ def test_render_paper_outputs_tables_and_figures(tmp_path: Path) -> None:
             "1.2": {"mean_kl": 0.06, "top1_unchanged_fraction": 0.88},
         },
     }
-    _write_json(results / "intervention" / "falcon-rw-7b" / "beta_results_metrics.json", intervention_payload)
-    _write_json(results / "intervention" / "qwen2.5-7b" / "beta_results_metrics.json", intervention_payload)
+    _write_json(
+        results / "intervention" / "falcon-rw-7b" / "beta_results_metrics.json",
+        intervention_payload,
+    )
+    _write_json(
+        results / "intervention" / "qwen2.5-7b" / "beta_results_metrics.json", intervention_payload
+    )
 
     config_path = tmp_path / "render.yaml"
-    from src.util.pydantic import save_config
-
     save_config(config_path, render_cfg)
     render_paper_outputs.main(results_dir=results, output_dir=output, config_path=config_path)
     plt.close("all")

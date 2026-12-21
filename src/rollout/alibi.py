@@ -1,13 +1,11 @@
 """Compare the original and three-norm lambda definitions on ALiBi models."""
 
-from __future__ import annotations
-
 import csv
 import gc
 from itertools import islice
 import json
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -36,6 +34,9 @@ from src.util.pydantic import load_config
 
 logger = structlog.get_logger()
 
+_KERNEL_3D = 3
+_KERNEL_4D = 4
+
 
 def _register_hooks(
     layers: list[nn.Module],
@@ -52,9 +53,10 @@ def _register_hooks(
     for layer_idx, (layer, attention_module) in enumerate(
         zip(layers, attention_modules, strict=True),
     ):
+
         def capture_residual(
             _module: nn.Module,
-            args: tuple[Any, ...],
+            args: tuple[torch.Tensor, ...],
             *,
             index: int = layer_idx,
         ) -> None:
@@ -62,8 +64,8 @@ def _register_hooks(
 
         def capture_attention(
             _module: nn.Module,
-            _args: tuple[Any, ...],
-            output: Any,
+            _args: tuple[object, ...],
+            output: torch.Tensor | tuple[torch.Tensor, ...],
             *,
             index: int = layer_idx,
         ) -> None:
@@ -76,9 +78,9 @@ def _register_hooks(
 
 def _load_attention(path: Path, sequence_length: int) -> torch.Tensor:
     loaded = torch.load(path, map_location="cpu").float()
-    if loaded.ndim == 4:
+    if loaded.ndim == _KERNEL_4D:
         loaded = loaded.mean(dim=1)
-    if loaded.ndim != 3 or loaded.shape[-2:] != (sequence_length, sequence_length):
+    if loaded.ndim != _KERNEL_3D or loaded.shape[-2:] != (sequence_length, sequence_length):
         raise ValueError(f"Unexpected attention-kernel shape: {tuple(loaded.shape)}")
     return loaded.double()
 
@@ -103,12 +105,10 @@ def _save_results(
     output_dir.mkdir(parents=True, exist_ok=True)
     np.savez(
         output_dir / "alibi_three_norm_results.npz",
+        allow_pickle=True,
         measured=measured,
         **{f"lambda_{name}": value for name, value in schedules.items()},
-        **{
-            f"lambda_ci95_{name}": value
-            for name, value in confidence_intervals.items()
-        },
+        **{f"lambda_ci95_{name}": value for name, value in confidence_intervals.items()},
         **{f"profile_{name}": value for name, value in profiles.items()},
     )
     with (output_dir / "summary.json").open("w", encoding="utf-8") as stream:
@@ -116,9 +116,7 @@ def _save_results(
             {
                 "num_samples": sample_count,
                 "metrics": metrics,
-                "lambda_schedules": {
-                    name: values.tolist() for name, values in schedules.items()
-                },
+                "lambda_schedules": {name: values.tolist() for name, values in schedules.items()},
             },
             stream,
             indent=2,
@@ -169,9 +167,11 @@ def _save_results(
     plt.close(fig)
 
 
-def main(
+def main(  # noqa: C901, PLR0912, PLR0915
     eval_config: Annotated[Path, typer.Option("--eval-config", help="Path to an EvalConfig YAML.")],
-    output_dir: Annotated[Path, typer.Option("--output-dir", help="Directory to write rollout results.")],
+    output_dir: Annotated[
+        Path, typer.Option("--output-dir", help="Directory to write rollout results.")
+    ],
     attention_kernel: Annotated[
         Path | None,
         typer.Option("--attention-kernel", help="Saved attention-kernel tensor (.pt)."),
@@ -191,7 +191,9 @@ def main(
         int | None,
         typer.Option("--num-batches", help="Override eval_config.num_batches."),
     ] = None,
-    layer: Annotated[int, typer.Option("--layer", help="Layer index when measured profile is 2D.")] = -1,
+    layer: Annotated[
+        int, typer.Option("--layer", help="Layer index when measured profile is 2D.")
+    ] = -1,
     model_id: Annotated[
         str | None,
         typer.Option("--model-id", help="Override the configured Hugging Face model ID."),
@@ -250,7 +252,8 @@ def main(
                 raise RuntimeError("Not all layer activations were captured")
             batch_values: list[list[torch.Tensor]] = [[], [], [], []]
             for residual, attention_output in zip(residuals, attention_outputs, strict=True):
-                assert residual is not None and attention_output is not None
+                assert residual is not None
+                assert attention_output is not None
                 for values, value in zip(
                     batch_values,
                     compute_lambda_variants(residual, attention_output),
@@ -351,8 +354,7 @@ def main(
         ),
     }
     metrics = {
-        name: profile_distance_metrics(measured, profile)
-        for name, profile in profiles.items()
+        name: profile_distance_metrics(measured, profile) for name, profile in profiles.items()
     }
     _save_results(
         output_dir,

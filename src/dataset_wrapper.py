@@ -1,16 +1,14 @@
 """Dataset wrapper for sequence filtering and dataloader setup helpers."""
 
-from __future__ import annotations
-
 from collections.abc import Iterator
 import itertools
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import datasets
 from einops import rearrange
 import structlog
 import torch
-from torch.utils.data import DataLoader, Dataset, IterableDataset
+from torch.utils.data import DataLoader, IterableDataset
 from transformers import PreTrainedTokenizer
 
 if TYPE_CHECKING:
@@ -24,8 +22,8 @@ class DatasetWrapper(IterableDataset):  # type: ignore[misc]
 
     def __init__(
         self,
-        dataset: Dataset | IterableDataset,
-        tokenizer: PreTrainedTokenizer,
+        dataset: Any,  # noqa: ANN401
+        tokenizer: Any,  # noqa: ANN401
         seq_length: int,
     ) -> None:
         """
@@ -43,7 +41,7 @@ class DatasetWrapper(IterableDataset):  # type: ignore[misc]
         self.tokenizer = tokenizer
         self.seq_length = seq_length
 
-        self.dataset = self.dataset.filter(lambda x: len(x["text"]) >= self.seq_length)  # pyright: ignore[reportAttributeAccessIssue]
+        self.dataset = self.dataset.filter(lambda x: len(x["text"]) >= self.seq_length)
 
     def __iter__(self) -> Iterator[dict[str, torch.Tensor]]:
         """
@@ -53,27 +51,25 @@ class DatasetWrapper(IterableDataset):  # type: ignore[misc]
             Dictionary containing tokenized inputs (e.g., input_ids, attention_mask) as tensors.
 
         """
-        if isinstance(self.dataset, IterableDataset):
+        if isinstance(self.dataset, (IterableDataset, datasets.IterableDataset)):
             iterator = iter(self.dataset)
         else:
-            iterator = (self.dataset[i] for i in range(len(self.dataset)))  # pyright: ignore[reportArgumentType]
+            iterator = (self.dataset[i] for i in range(len(self.dataset)))
 
         try:
             while True:
                 try:
                     sample = next(iterator)
                     text = sample["text"]
-                    tokenized = self.tokenizer(  # pyright: ignore[reportCallIssue]
+                    tokenized = self.tokenizer(
                         text,
                         padding=False,
                         truncation=True,
                         max_length=self.seq_length,
                         return_tensors="pt",
                     )
-                    if tokenized["input_ids"].shape[-1] == self.seq_length:  # pyright: ignore[reportAttributeAccessIssue]
-                        yield {
-                            k: rearrange(v, "1 ... -> ...") for k, v in tokenized.items()
-                        }
+                    if tokenized["input_ids"].shape[-1] == self.seq_length:
+                        yield {k: rearrange(v, "1 ... -> ...") for k, v in tokenized.items()}
 
                 except StopIteration:
                     break
@@ -84,7 +80,7 @@ class DatasetWrapper(IterableDataset):  # type: ignore[misc]
 
 
 def load_wrapped_dataset(
-    eval_config: EvalConfig,
+    eval_config: "EvalConfig",
     tokenizer: PreTrainedTokenizer,
 ) -> DatasetWrapper:
     """Load the configured Hugging Face dataset and wrap it with length filtering."""
@@ -97,28 +93,28 @@ def load_wrapped_dataset(
         streaming=dataset_config.streaming,
     )
     return DatasetWrapper(
-        dataset,  # pyright: ignore[reportArgumentType]
+        dataset,
         tokenizer,
         seq_length=eval_config.sequence_length,
     )
 
 
 def setup_dataloader(
-    eval_config: EvalConfig,
+    eval_config: "EvalConfig",
     tokenizer: PreTrainedTokenizer,
 ) -> DataLoader:
     """Create a wrapped dataset and DataLoader for evaluation."""
     logger.info("Creating DataLoader")
     wrapped_dataset = load_wrapped_dataset(eval_config, tokenizer)
     return DataLoader(
-        wrapped_dataset,  # pyright: ignore[reportArgumentType]
+        wrapped_dataset,
         batch_size=eval_config.batch_size,
         num_workers=eval_config.num_workers,
     )
 
 
 def load_prompts(
-    eval_config: EvalConfig,
+    eval_config: "EvalConfig",
     tokenizer: PreTrainedTokenizer,
     num_prompts: int,
 ) -> list[dict[str, torch.Tensor]]:

@@ -37,9 +37,7 @@ class ContentPriorConfig(pydantic.BaseModel):
         """Validate the dimensions of the content prior configuration."""
         has_heatmap = self.attention_heatmap_path is not None
         has_probs = self.attention_probs_path is not None
-        has_scalar_config = (
-            self.diagonal_scores is not None or self.base_scores is not None
-        )
+        has_scalar_config = self.diagonal_scores is not None or self.base_scores is not None
 
         if sum((has_heatmap, has_probs, has_scalar_config)) > 1:
             raise ValueError(

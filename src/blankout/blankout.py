@@ -9,11 +9,10 @@ target logit ``z_y(x)``. For each position ``j`` we zero the token embedding at
 untouched) and measure ``b_j(x) = |z_y(x) - z_y(x^{(-j)})|``. Forward passes only.
 """
 
-from __future__ import annotations
-
 from typing import TYPE_CHECKING
 
 import torch
+from torch import nn
 
 if TYPE_CHECKING:
     from transformers import PreTrainedModel
@@ -33,13 +32,14 @@ def _blank_positions(
 
 @torch.no_grad()
 def blankout_profile(
-    model: PreTrainedModel,
+    model: "PreTrainedModel",
     input_ids: torch.Tensor,
     attention_mask: torch.Tensor,
     position_batch_size: int,
 ) -> tuple[torch.Tensor, int, float]:
     """Compute the per-position blank-out influence for a single prompt."""
     embed = model.get_input_embeddings()
+    assert isinstance(embed, nn.Embedding)
     device = embed.weight.device
     input_ids = input_ids.reshape(-1).to(device)
     attention_mask = attention_mask.reshape(-1).to(device)

@@ -52,14 +52,14 @@ The representative profiles below use 256-token FineWeb-Edu sequences.
 
 ### Representative ALiBi profile: Falcon-RW-7B
 
-| Attention-only | Fixed residual | Adaptive residual | Measured influence |
-| :---: | :---: | :---: | :---: |
+|                                           Attention-only                                           |                                           Fixed residual                                           |                                           Adaptive residual                                           |                                       Measured influence                                       |
+| :------------------------------------------------------------------------------------------------: | :------------------------------------------------------------------------------------------------: | :---------------------------------------------------------------------------------------------------: | :--------------------------------------------------------------------------------------------: |
 | <img src="figures/readme/alibi_attention_only.png" width="220" alt="ALiBi attention-only rollout"> | <img src="figures/readme/alibi_fixed_residual.png" width="220" alt="ALiBi fixed-residual rollout"> | <img src="figures/readme/alibi_adaptive.png" width="220" alt="ALiBi adaptive residual-aware rollout"> | <img src="figures/readme/alibi_measured.png" width="220" alt="Measured ALiBi token influence"> |
 
 ### Representative RoPE profile: Qwen3-8B-Base
 
-| Attention-only | Fixed residual | Adaptive residual | Measured influence |
-| :---: | :---: | :---: | :---: |
+|                                          Attention-only                                          |                                          Fixed residual                                          |                                          Adaptive residual                                          |                                      Measured influence                                      |
+| :----------------------------------------------------------------------------------------------: | :----------------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------------------: | :------------------------------------------------------------------------------------------: |
 | <img src="figures/readme/rope_attention_only.png" width="220" alt="RoPE attention-only rollout"> | <img src="figures/readme/rope_fixed_residual.png" width="220" alt="RoPE fixed-residual rollout"> | <img src="figures/readme/rope_adaptive.png" width="220" alt="RoPE adaptive residual-aware rollout"> | <img src="figures/readme/rope_measured.png" width="220" alt="Measured RoPE token influence"> |
 
 ## Installation
@@ -75,69 +75,139 @@ Set `HF_TOKEN` in `.env` if a Hugging Face access token is required in your
 environment. Model weights and datasets are read from the Hugging Face Hub and
 cached under `HF_HOME`.
 
-## Reproduction interface
+## Configuration
 
-`reproduce.py` is the single entry point. Commands accept `--models` and
-`--datasets` filters, so the same interface supports a quick verification run,
-one paper row, or the complete experiment matrix.
+Every experiment uses static, Pydantic-validated YAML configs under `config/`
+(organized symmetrically by model family, dataset, and sequence length):
 
-```bash
-# Validate the environment and generated experiment configurations.
-uv run python reproduce.py check
+- `config/empirical/example.yaml`: 10-batch smoke config for `src.main` with
+  attention stats, QK stats, and hidden-state attribution enabled.
+- `config/empirical/{alibi,rope}/{fineweb-edu,dclm-baseline,wikipedia}/256/<model>.yaml`:
+  30 `EvalConfig` files for the 256-token experiments (`1000` prompts).
+- `config/empirical/{alibi,rope}/wikipedia/2048/<model>.yaml`:
+  10 `EvalConfig` files for the 2048-token Wikipedia context experiment.
+- `config/rollout/example.yaml`: standalone theoretical rollout example for
+  `src.rollout.main`.
+- `config/rollout/alibi/{256,2048}/<model>.yaml`: 10 ALiBi `ModelConfig` files
+  containing each model's exact slopes and baseline custom schedules.
+- `config/rollout/rope/{256,2048}/<model>.yaml`: 10 matching
+  `RopeRolloutConfig` files specifying depth, variant suite, chunk size, and
+  checkpoint interval.
 
-# Download the public model snapshots and initialize dataset caches.
-uv run python reproduce.py download --models all --datasets all
+The main comparison uses normalized one-dimensional Wasserstein distance with
+ground metric `|i-j|/(n-1)`. The adaptive mixing coefficient is computed from
+the residual and attention branches using the norm-Shapley formula. Gradient
+and blank-out profiles are used only for evaluation, not for construction of
+the rollout kernels or mixing schedules.
 
-# Run the 256-token measurements and rollouts used in the central tables.
-uv run python reproduce.py run main --models all --datasets all
+## Running Experiments
 
-# Run the 2048-token Wikipedia experiment.
-uv run python reproduce.py run context --models all
+### Full experiment suites
 
-# Run the influence-measurement, approximation, and monotonicity analyses.
-uv run python reproduce.py run blankout --models all
-uv run python reproduce.py run approximations --models all --datasets all
-uv run python reproduce.py run mixing --models all
-uv run python reproduce.py run monotonicity --models all --datasets all
-
-# Run the attention-branch intervention on the six paper models.
-uv run python reproduce.py run intervention --models all
-
-# Regenerate publication-ready CSV/LaTeX tables and PDF/PNG figures.
-uv run python reproduce.py render
-```
-
-For the RoPE monotonicity verification, the pipeline averages the unmixed
-projection-aware transport kernels and evaluates Assumption 4.1 directly. To
-run all RoPE models and all three corpora with 1,000 prompts each:
+The three executable shell runners mirror the full paper matrix and skip
+steps whose output files already exist:
 
 ```bash
-uv run python reproduce.py run monotonicity \
-  --models qwen2.5-7b,qwen2.5-32b,qwen2.5-72b,qwen3-8b-base,smollm3-3b-base \
-  --datasets all --prompts 1000
+# 1. Corpus-mean final-output probability attribution (256 and 2048 tokens)
+./empirical.sh
+
+# 2. ALiBi/RoPE rollouts, approximation ladders, diagnostic mixing ablations,
+#    monotonicity checks, blank-out validation, and figure/table rendering
+./rollout.sh
+
+# 3. Attention-branch beta-scaling interventions (6 models, beta in {0.8, 1.0, 1.2})
+./intervention.sh
 ```
 
-Replace `1000` by `10000` for the larger verification. Results are stored in
-prompt-count-specific directories, so the two runs cannot overwrite or
-silently reuse one another.
+### Single-model and standalone commands
 
-For a small end-to-end verification before a full run:
+Run individual experiments directly via `uv run --env-file .env -m src.<module>`:
 
 ```bash
-uv run python reproduce.py run main \
-  --models qwen2.5-7b --datasets fineweb-edu --prompts 2
-uv run python reproduce.py render
+# Standalone measurement / theoretical rollout examples
+uv run --env-file .env -m src.main config/empirical/example.yaml
+uv run --env-file .env -m src.rollout.main config/rollout/example.yaml
+
+# Output-probability attribution for one model and dataset
+uv run --env-file .env -m src.attribution.main \
+  config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml \
+  results/fineweb-edu/256/qwen2.5-7b/attribution \
+  --seed 42 --checkpoint-every 25
+
+# ALiBi rollout (evaluates original & three-norm lambda schedules)
+uv run --env-file .env -m src.rollout.alibi \
+  --eval-config config/empirical/alibi/fineweb-edu/256/falcon-rw-7b.yaml \
+  --rollout-config config/rollout/alibi/256/falcon-rw-7b.yaml \
+  --measured-profile results/fineweb-edu/256/falcon-rw-7b/attribution/output_prob_input_grad_l2_mean.npy \
+  --output-dir results/fineweb-edu/256/falcon-rw-7b/rollout
+
+# RoPE forward-source rollout and approximation ladder
+uv run --env-file .env -m src.rollout.rope \
+  --eval-config config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml \
+  --rollout-config config/rollout/rope/256/qwen2.5-7b.yaml \
+  --measured-profile results/fineweb-edu/256/qwen2.5-7b/attribution/output_prob_input_grad_l2_mean.npy \
+  --output-dir results/fineweb-edu/256/qwen2.5-7b/rollout
+uv run --env-file .env -m src.rollout.approximations \
+  results/fineweb-edu/256/qwen2.5-7b/rollout
+
+# RoPE mixing-schedule diagnostic ablation
+uv run --env-file .env -m src.rollout.rope \
+  --eval-config config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml \
+  --rollout-config config/rollout/rope/256/qwen2.5-7b.yaml \
+  --variant-set diagnostic \
+  --measured-profile results/fineweb-edu/256/qwen2.5-7b/attribution/output_prob_input_grad_l2_mean.npy \
+  --output-dir results/fineweb-edu/256/qwen2.5-7b/rollout_diagnostic
+
+# Stochastic monotonicity verification (override --num-batches 10000 for larger runs)
+uv run --env-file .env -m src.rollout.monotonicity \
+  --rollout-config config/rollout/alibi/256/falcon-rw-7b.yaml \
+  --output results/fineweb-edu/256/falcon-rw-7b/monotonicity.csv
+uv run --env-file .env -m src.rollout.rope \
+  --eval-config config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml \
+  --rollout-config config/rollout/rope/256/qwen2.5-7b.yaml \
+  --kernel-only \
+  --output-dir results/fineweb-edu/256/qwen2.5-7b/monotonicity/samples-1000
+uv run --env-file .env -m src.rollout.monotonicity \
+  --profiles results/fineweb-edu/256/qwen2.5-7b/monotonicity/samples-1000/transport_kernels.npz \
+  --kernel-key mean_forward_alti_attention \
+  --output results/fineweb-edu/256/qwen2.5-7b/monotonicity/samples-1000/monotonicity.csv
+
+# Matched-prompt token blank-out validation (100 prompts)
+uv run --env-file .env -m src.blankout.main \
+  --eval-config config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml \
+  --rollout-profiles results/fineweb-edu/256/qwen2.5-7b/rollout/forward_source_profiles.npz \
+  --output-dir results/fineweb-edu/256/qwen2.5-7b/blankout \
+  --num-samples 100 --checkpoint-every 25 --seed 42
+
+# Attention-branch beta intervention pipeline (repeat beta_gradient for 0.8, 1.0, 1.2)
+uv run --env-file .env -m src.intervention.make_manifest \
+  --config config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml \
+  --num-prompts 1024 --seed 42 --output results/intervention/mpt-7b/prompt_manifest.pt
+uv run --env-file .env -m src.intervention.shapley_baseline \
+  --config config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml \
+  --manifest results/intervention/mpt-7b/prompt_manifest.pt \
+  --output results/intervention/mpt-7b/baseline_branch_stats.pt
+uv run --env-file .env -m src.intervention.beta_gradient \
+  --config config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml \
+  --manifest results/intervention/mpt-7b/prompt_manifest.pt \
+  --beta 0.8 --output-dir results/intervention/mpt-7b/beta_0.8 --seed 42
+uv run --env-file .env -m src.intervention.beta_report \
+  --root results/intervention/mpt-7b \
+  --baseline-rollout-config config/rollout/alibi/256/mpt-7b.yaml \
+  --branch-stats results/intervention/mpt-7b/baseline_branch_stats.pt
+
+# Regenerate CSV/LaTeX tables and PDF/PNG figures
+uv run --env-file .env -m src.visualization.render
 ```
 
-The gradient and RoPE rollout stages write resumable checkpoints and
-deterministic run metadata under `results/`. Re-running a completed command
-preserves completed outputs and continues incomplete runs. `paper_outputs/`
-contains the generated tables and figures.
+The attribution, blank-out, and RoPE rollout stages write resumable checkpoints
+and deterministic run metadata under `results/`. Re-running a completed command
+preserves completed outputs and resumes incomplete runs.
 
-GPU selection follows the standard `CUDA_VISIBLE_DEVICES` environment
-variable. The models up to 8B run on one modern GPU, the 30B and 32B models can
-use one high-memory GPU or automatic multi-GPU placement, Qwen2.5-72B uses two
-high-memory GPUs, and BLOOM-176B uses four high-memory GPUs.
+GPU selection follows `CUDA_VISIBLE_DEVICES`. Models up to 8B run on one
+modern GPU, the 30B and 32B models can use one high-memory GPU or automatic
+multi-GPU placement, Qwen2.5-72B uses two high-memory GPUs, and BLOOM-176B uses
+four high-memory GPUs.
 
 ## Experiment outputs
 
@@ -147,38 +217,36 @@ Each model, corpus, and sequence length uses the directory
 - `attribution/`: corpus-mean next-token probability gradient profile;
 - `rollout/`: attention-only, fixed-residual, and adaptive rollout profiles,
   norm-Shapley schedules, kernels, approximation statistics, and W1 metrics;
+- `rollout_diagnostic/`: full mixing-schedule diagnostic ablation for RoPE;
 - `blankout/`: blank-out and matched gradient profiles and metrics;
-- `monotonicity.csv`: layerwise and aggregate monotonicity statistics.
+- `monotonicity.csv` (ALiBi) or `monotonicity/samples-<N>/monotonicity.csv`
+  (RoPE): layerwise and aggregate monotonicity statistics.
 
 Intervention results are stored in `results/intervention/<model>/`. Generated
 paper assets are stored in `paper_outputs/tables/` and
 `paper_outputs/figures/`.
 
-## Configuration
-
-`config/paper.json` is the authoritative experiment manifest. It records the
-public model identifiers, dataset identifiers and revisions, sample counts,
-sequence lengths, intervention factors, and ALiBi rollout configurations.
-`reproduce.py` materializes complete evaluation YAML files under
-`results/run_configs/`.
-
-The main comparison uses normalized one-dimensional Wasserstein distance with
-ground metric `|i-j|/(n-1)`. The adaptive mixing coefficient is computed from
-the residual and attention branches using the norm-Shapley formula. Gradient
-and blank-out profiles are used only for evaluation, not for construction of
-the rollout kernels or mixing schedules.
-The mixing-coefficient ablation replaces norm-Shapley by the sequence-level
-Frobenius relative norm reported in the paper.
-
 ## Tests
 
 ```bash
 uv run pytest -q
+uv run ruff check src/ tests/
+uv run ty check src/ tests/
 ```
 
 The test suite checks source-contribution kernels, rollout normalization,
-blank-out evaluation, norm-Shapley calibration, and attention-branch
-intervention semantics without downloading model weights.
+blank-out evaluation, norm-Shapley calibration, attention-branch intervention
+semantics, all 62 committed YAML configs, and shell runner syntax without
+downloading model weights.
+
+## Contributing
+
+Install and run the pre-commit hooks before committing changes:
+
+```bash
+uv run pre-commit install
+uv run pre-commit run --all-files
+```
 
 ## Citation
 
@@ -194,6 +262,6 @@ intervention semantics without downloading model weights.
 ## External assets
 
 The code downloads the exact public model and dataset repositories listed in
-`config/paper.json`. Their licenses and terms are available on the respective
+`config/empirical/`. Their licenses and terms are available on the respective
 Hugging Face repository pages. No model weights or dataset samples are bundled
 with this repository.

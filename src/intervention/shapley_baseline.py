@@ -1,4 +1,5 @@
-"""Measure baseline branch geometry for a no-refit norm-Shapley beta intervention.
+"""
+Measure baseline branch geometry for a no-refit norm-Shapley beta intervention.
 
 The script uses only forward activations of the unmodified model.  For every
 prompt and layer it records the three scalar sufficient statistics
@@ -7,12 +8,14 @@ coefficient after a hypothetical attention-branch scaling ``a -> beta*a``
 without consulting an intervened influence profile.
 """
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated
 
 import structlog
 import torch
 from torch import nn
+from transformers import PreTrainedModel
 import typer
 
 from src.intervention.intervention import (
@@ -25,6 +28,8 @@ from src.util.pydantic import load_config
 
 logger = structlog.get_logger()
 
+_STAT_DIM = 3
+
 
 def _attention_tensor(output: torch.Tensor | tuple[torch.Tensor, ...]) -> torch.Tensor:
     """Return the pre-residual attention branch from a supported hook output."""
@@ -34,24 +39,26 @@ def _attention_tensor(output: torch.Tensor | tuple[torch.Tensor, ...]) -> torch.
 
 
 def capture_branch_statistics(
-    model: nn.Module,
+    model: PreTrainedModel,
     input_ids: torch.Tensor,
     attention_mask: torch.Tensor,
 ) -> torch.Tensor:
     """Return per-layer ``[||r||^2, ||a||^2, <r,a>]`` for one prompt."""
-    blocks = _decoder_blocks(model)  # type: ignore[arg-type]
-    attention_modules = _attention_modules(model)  # type: ignore[arg-type]
+    blocks = _decoder_blocks(model)
+    attention_modules = _attention_modules(model)
     residuals: dict[int, torch.Tensor] = {}
     statistics: dict[int, torch.Tensor] = {}
     handles: list[torch.utils.hooks.RemovableHandle] = []
 
-    def residual_hook(layer: int):
+    def residual_hook(layer: int) -> Callable[[nn.Module, tuple[torch.Tensor, ...]], None]:
         def hook(_module: nn.Module, inputs: tuple[torch.Tensor, ...]) -> None:
             residuals[layer] = inputs[0].detach()
 
         return hook
 
-    def attention_hook(layer: int):
+    def attention_hook(
+        layer: int,
+    ) -> Callable[[nn.Module, object, torch.Tensor | tuple[torch.Tensor, ...]], None]:
         def hook(
             _module: nn.Module,
             _inputs: object,
@@ -87,12 +94,15 @@ def capture_branch_statistics(
             handle.remove()
 
     if residuals:
-        raise RuntimeError(f"attention hooks did not consume residuals for layers {sorted(residuals)}")
+        raise RuntimeError(
+            f"attention hooks did not consume residuals for layers {sorted(residuals)}"
+        )
     return torch.stack([statistics[layer] for layer in range(len(blocks))]).to(torch.float64)
 
 
 def shapley_lambdas_from_statistics(statistics: torch.Tensor, beta: float) -> torch.Tensor:
-    """Compute per-prompt, per-layer norm-Shapley coefficients at ``beta``.
+    """
+    Compute per-prompt, per-layer norm-Shapley coefficients at ``beta``.
 
     ``statistics`` has final dimension ``[r_sq, a_sq, dot]``.  The original
     residual and attention directions are held fixed, making this a baseline
@@ -100,7 +110,7 @@ def shapley_lambdas_from_statistics(statistics: torch.Tensor, beta: float) -> to
     """
     if beta <= 0:
         raise ValueError(f"beta must be positive, got {beta}")
-    if statistics.shape[-1] != 3:
+    if statistics.shape[-1] != _STAT_DIM:
         raise ValueError(f"statistics must have final dimension 3, got {statistics.shape}")
 
     r_sq, a_sq, dot = statistics.unbind(dim=-1)
@@ -109,20 +119,24 @@ def shapley_lambdas_from_statistics(statistics: torch.Tensor, beta: float) -> to
     sum_sq = r_sq + 2.0 * beta * dot + beta * beta * a_sq
     sum_norm = torch.sqrt(torch.clamp(sum_sq, min=0.0))
     numerator = sum_norm + beta * a_norm - r_norm
-    coefficient = torch.where(sum_norm > 0, numerator / (2.0 * sum_norm), torch.full_like(sum_norm, 0.5))
+    coefficient = torch.where(
+        sum_norm > 0, numerator / (2.0 * sum_norm), torch.full_like(sum_norm, 0.5)
+    )
     return torch.clamp(coefficient, min=0.0, max=1.0)
 
 
 def mean_shapley_schedule(statistics: torch.Tensor, beta: float) -> list[float]:
     """Average per-input norm-Shapley coefficients within each layer."""
-    if statistics.ndim != 3:
+    if statistics.ndim != _STAT_DIM:
         raise ValueError(f"expected [prompts,layers,3] statistics, got {statistics.shape}")
     return shapley_lambdas_from_statistics(statistics, beta).mean(dim=0).tolist()
 
 
 def main(
     config: Annotated[Path, typer.Option("--config", help="Path to the n=256 EvalConfig YAML.")],
-    manifest: Annotated[Path, typer.Option("--manifest", help="Shared fixed-target prompt manifest.")],
+    manifest: Annotated[
+        Path, typer.Option("--manifest", help="Shared fixed-target prompt manifest.")
+    ],
     output: Path = Path("results/intervention/baseline_branch_stats.pt"),
 ) -> None:
     """Measure and save baseline branch statistics for all manifest prompts."""
@@ -136,7 +150,9 @@ def main(
     assert isinstance(embed, nn.Embedding)
     device = embed.weight.device
     all_statistics = []
-    for index, (input_ids, attention_mask) in enumerate(zip(input_ids_all, attention_mask_all, strict=True)):
+    for index, (input_ids, attention_mask) in enumerate(
+        zip(input_ids_all, attention_mask_all, strict=True)
+    ):
         statistics = capture_branch_statistics(
             model,
             input_ids.unsqueeze(0).to(device),

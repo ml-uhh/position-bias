@@ -1,7 +1,5 @@
 """Compute corpus-rollout approximation errors from saved profile bundles."""
 
-from __future__ import annotations
-
 import csv
 from pathlib import Path
 from typing import Annotated
@@ -15,6 +13,8 @@ from src.util.profiles import normalize_profile
 
 logger = structlog.get_logger()
 
+_EXPECTED_AGGREGATIONS = 3
+
 
 def compute(result_dir: Path) -> list[dict[str, str | float]]:
     """Compute cross-layer, within-layer, and combined W1 errors for one rollout directory."""
@@ -25,12 +25,10 @@ def compute(result_dir: Path) -> list[dict[str, str | float]]:
         metric_rows = list(csv.DictReader(stream))
 
     aggregations = list(dict.fromkeys(row["aggregation"] for row in metric_rows))
-    if len(aggregations) < 3:
+    if len(aggregations) < _EXPECTED_AGGREGATIONS:
         raise ValueError(f"{result_dir}: expected three aggregation levels")
     variants = {
-        aggregation: [
-            row["variant"] for row in metric_rows if row["aggregation"] == aggregation
-        ]
+        aggregation: [row["variant"] for row in metric_rows if row["aggregation"] == aggregation]
         for aggregation in aggregations
     }
     common = set(variants[aggregations[0]])

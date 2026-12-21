@@ -1,7 +1,5 @@
 """Characterization tests for ALiBi rollout math and three-norm lambda measurement."""
 
-from __future__ import annotations
-
 import csv
 import json
 from pathlib import Path
@@ -39,10 +37,10 @@ from src.rollout.lambda_schedule import (
 from src.rollout.main import (
     ModelConfig,
     compute_model_results,
+    main as rollout_main,
     rollout_last_row,
     rollout_last_rows,
 )
-from src.rollout.main import main as rollout_main
 from src.rollout.mask import MaskConfig, make_mask
 from src.rollout.positional_encoding import compute_alibi_scores
 from src.util.configs import EvalConfig, HFModelConfig

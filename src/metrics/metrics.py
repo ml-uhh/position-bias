@@ -11,6 +11,8 @@ import torch
 logger = structlog.get_logger()
 
 NormType = Literal["frobenius", "spectral"]
+_MIN_PROFILE_LENGTH = 2
+_NORM_EPS = 1e-30
 
 
 def normalized_wasserstein_1(left: np.ndarray, right: np.ndarray) -> float:
@@ -18,8 +20,10 @@ def normalized_wasserstein_1(left: np.ndarray, right: np.ndarray) -> float:
     left = np.asarray(left, dtype=float)
     right = np.asarray(right, dtype=float)
     if left.ndim != 1 or right.ndim != 1 or left.shape != right.shape:
-        raise ValueError(f"profiles must be same-length vectors, got {left.shape} and {right.shape}")
-    if left.size < 2 or left.sum() <= 0 or right.sum() <= 0:
+        raise ValueError(
+            f"profiles must be same-length vectors, got {left.shape} and {right.shape}"
+        )
+    if left.size < _MIN_PROFILE_LENGTH or left.sum() <= 0 or right.sum() <= 0:
         raise ValueError("profiles must contain at least two positions and positive total mass")
     positions = np.arange(left.size, dtype=float)
     return float(
@@ -71,14 +75,14 @@ def compute_lambda_variants(
     attention_token_norm = torch.linalg.vector_norm(attention_f, dim=-1)
     combined_token_norm = torch.linalg.vector_norm(combined, dim=-1)
 
-    original = attention_frobenius / (residual_frobenius + attention_frobenius).clamp_min(1e-30)
+    original = attention_frobenius / (residual_frobenius + attention_frobenius).clamp_min(_NORM_EPS)
 
     token_three_norm = (combined_token_norm + attention_token_norm - residual_token_norm) / (
         2.0 * combined_token_norm
-    ).clamp_min(1e-30)
+    ).clamp_min(_NORM_EPS)
     token_three_norm = (
         torch.where(
-            combined_token_norm > 1e-30,
+            combined_token_norm > _NORM_EPS,
             token_three_norm,
             torch.full_like(token_three_norm, 0.5),
         )
@@ -91,18 +95,18 @@ def compute_lambda_variants(
     mean_combined_norm = combined_token_norm.mean(dim=-1)
     ratio_of_mean_norms = (mean_combined_norm + mean_attention_norm - mean_residual_norm) / (
         2.0 * mean_combined_norm
-    ).clamp_min(1e-30)
+    ).clamp_min(_NORM_EPS)
     ratio_of_mean_norms = torch.where(
-        mean_combined_norm > 1e-30,
+        mean_combined_norm > _NORM_EPS,
         ratio_of_mean_norms,
         torch.full_like(ratio_of_mean_norms, 0.5),
     ).clamp(0.0, 1.0)
 
     sequence_three_norm = (combined_frobenius + attention_frobenius - residual_frobenius) / (
         2.0 * combined_frobenius
-    ).clamp_min(1e-30)
+    ).clamp_min(_NORM_EPS)
     sequence_three_norm = torch.where(
-        combined_frobenius > 1e-30,
+        combined_frobenius > _NORM_EPS,
         sequence_three_norm,
         torch.full_like(sequence_three_norm, 0.5),
     ).clamp(0.0, 1.0)

@@ -1,6 +1,7 @@
 """Functions to wrap attention layers in models."""
 
 from pathlib import Path
+from typing import Any, cast
 
 import structlog
 import torch
@@ -28,7 +29,7 @@ from src.models.smollm3 import SmolLM3AttentionWrapper
 logger = structlog.get_logger()
 
 
-def wrap_attention_layers(model: nn.Module, sequence_length: int) -> None:  # noqa: C901, PLR0912, PLR0915
+def wrap_attention_layers(model: nn.Module, sequence_length: int) -> None:  # noqa: C901, PLR0912
     """
     Replace supported model attention layers with wrapper implementations.
 
@@ -128,13 +129,13 @@ def _wrapped_attention_layers(model: nn.Module) -> list[nn.Module] | None:
     """Return wrapped attention submodules for supported architectures."""
     match model:
         case BloomForCausalLM():
-            return [layer.self_attention for layer in model.transformer.h]
+            return [cast("nn.Module", layer.self_attention) for layer in model.transformer.h]
         case FalconForCausalLM():
-            return [layer.self_attention for layer in model.transformer.h]
+            return [cast("nn.Module", layer.self_attention) for layer in model.transformer.h]
         case MptForCausalLM():
-            return [layer.attn for layer in model.transformer.blocks]
+            return [cast("nn.Module", layer.attn) for layer in model.transformer.blocks]
         case Qwen2ForCausalLM() | Qwen3ForCausalLM() | SmolLM3ForCausalLM():
-            return [layer.self_attn for layer in model.model.layers]
+            return [cast("nn.Module", layer.self_attn) for layer in model.model.layers]
         case _:
             return None
 
@@ -152,9 +153,10 @@ def save_wrapper_stats(
         )
         return
 
+    config = cast("Any", model.config)
     shape = (
         len(attention_layers),
-        model.config.num_attention_heads,  # pyright: ignore[reportAttributeAccessIssue]
+        int(config.num_attention_heads),
         sequence_length,
         sequence_length,
     )
@@ -166,16 +168,17 @@ def save_wrapper_stats(
 
     for layer_idx, attn in enumerate(attention_layers):
         logger.info(f"Saving stats for layer {layer_idx}")
-        qk_mean = attn.qk_sum / attn.qk_count  # type: ignore[operator]
-        qk_var = attn.qk_sum_sq / attn.qk_count - qk_mean**2  # type: ignore[operator]
+        wrapper = cast("Any", attn)
+        qk_mean = wrapper.qk_sum / wrapper.qk_count
+        qk_var = wrapper.qk_sum_sq / wrapper.qk_count - qk_mean**2
         global_qk_mean[layer_idx] = qk_mean
         global_qk_var[layer_idx] = qk_var
 
-        prob_count = getattr(attn, "attention_probs_count", 0)
+        prob_count = int(getattr(attn, "attention_probs_count", 0))
         if prob_count > 0:
             has_probs = True
-            prob_mean = attn.attention_probs / prob_count  # type: ignore[operator]
-            prob_var = attn.attention_probs_sq / prob_count - prob_mean**2  # type: ignore[operator]
+            prob_mean = wrapper.attention_probs / prob_count
+            prob_var = wrapper.attention_probs_sq / prob_count - prob_mean**2
             global_prob_mean[layer_idx] = prob_mean
             global_prob_var[layer_idx] = prob_var
 

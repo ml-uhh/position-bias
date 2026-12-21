@@ -22,6 +22,7 @@ from typing import Annotated
 import structlog
 import torch
 from torch import nn
+from transformers import PreTrainedTokenizer
 import typer
 
 from src.dataset_wrapper import load_prompts as _shared_load_prompts
@@ -35,7 +36,7 @@ DEFAULT_OUTPUT = Path("results/intervention/prompt_manifest.pt")
 
 
 def load_prompts(
-    eval_config: EvalConfig, tokenizer, num_prompts: int
+    eval_config: EvalConfig, tokenizer: PreTrainedTokenizer, num_prompts: int
 ) -> list[dict[str, torch.Tensor]]:
     """Load the first length-filtered prompts from the configured streaming dataset."""
     return _shared_load_prompts(eval_config, tokenizer, num_prompts)

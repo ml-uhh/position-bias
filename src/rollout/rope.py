@@ -1,11 +1,10 @@
 """Measure forward-only source-vector rollouts for causal RoPE models."""
 
-from __future__ import annotations
-
 import csv
 import os
 from pathlib import Path
 import signal
+from types import FrameType
 from typing import Annotated, Any, Literal, Protocol, cast
 
 import matplotlib.pyplot as plt
@@ -19,7 +18,7 @@ import typer
 
 from src.dataset_wrapper import close_dataloader_iterator, setup_dataloader
 from src.metrics.metrics import compute_lambda_variants, profile_distance_metrics
-from src.models.architecture import load_causal_lm
+from src.models.architecture import architecture_layers, load_causal_lm
 from src.models.source_contributions import SourceContributionAttention
 from src.rollout.main import rollout_last_rows
 from src.util.configs import EvalConfig
@@ -278,9 +277,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
 ) -> None:
     """Run the forward source-contribution rollout experiment for RoPE models."""
     cfg = load_config(eval_config, EvalConfig)
-    rcfg = (
-        load_config(rollout_config, RopeRolloutConfig) if rollout_config is not None else None
-    )
+    rcfg = load_config(rollout_config, RopeRolloutConfig) if rollout_config is not None else None
     if rcfg is not None:
         if rcfg.sequence_length != cfg.sequence_length:
             raise ValueError("Evaluation and rollout sequence lengths differ")
@@ -300,9 +297,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
         else query_chunk_size
     )
     variant_set = (
-        (rcfg.variant_set if rcfg is not None else "paper")
-        if variant_set is None
-        else variant_set
+        (rcfg.variant_set if rcfg is not None else "paper") if variant_set is None else variant_set
     )
     checkpoint_every = (
         (rcfg.checkpoint_every if rcfg is not None else 25)
@@ -326,7 +321,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
     ckpt_path = checkpoint_path or (output_dir / "rollout_checkpoint.pt")
     cache_path = input_cache or (output_dir / "tokenized_inputs.pt")
     model, tokenizer = load_causal_lm(cfg, eager_attention=True, wrap_attention=True)
-    layers = model.model.layers  # type: ignore[attr-defined]
+    layers, attention_modules = architecture_layers(model)
     num_layers = len(layers)
     if rcfg is not None and rcfg.num_layers != num_layers:
         raise ValueError(
@@ -358,8 +353,8 @@ def main(  # noqa: C901, PLR0912, PLR0915
     full_scores: list[torch.Tensor | None] = [None] * num_layers
     handles: list[torch.utils.hooks.RemovableHandle] = []
 
-    for layer_idx, layer in enumerate(layers):
-        wrapper = cast("ForwardSourceAttention", layer.self_attn)
+    for layer_idx, (layer, attn_module) in enumerate(zip(layers, attention_modules, strict=True)):
+        wrapper = cast("ForwardSourceAttention", attn_module)
         required = (
             "capture_source_projection_state",
             "value_source_removal_scores",
@@ -395,7 +390,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
             attention_outputs[index] = attention_output.detach()
             post_attention[index] = (residual + attention_output.float()).detach()
             if variant_set == "paper":
-                layer_wrapper = cast("ForwardSourceAttention", layers[index].self_attn)
+                layer_wrapper = cast("ForwardSourceAttention", attention_modules[index])
                 (attention_raw,) = layer_wrapper.value_source_removal_scores(
                     [(None, attention_output.float())],
                     query_chunk_size=query_chunk_size,
@@ -423,7 +418,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
             attention_output = attention_output.to(block_float.device)
             post = post.to(block_float.device)
             mlp_update = block_float - post
-            layer_wrapper = cast("ForwardSourceAttention", layers[index].self_attn)
+            layer_wrapper = cast("ForwardSourceAttention", attention_modules[index])
             attention_raw, post_raw, full_raw = layer_wrapper.value_source_removal_scores(
                 [
                     (None, attention_output.float()),
@@ -438,7 +433,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
             layer_wrapper.clear_source_projection_state()
 
         handles.append(layer.register_forward_pre_hook(capture_residual))
-        handles.append(layer.self_attn.register_forward_hook(capture_attention_output))
+        handles.append(attn_module.register_forward_hook(capture_attention_output))
         handles.append(layer.register_forward_hook(capture_block_output))
 
     names = _PAPER_NAMES if variant_set == "paper" else _DIAGNOSTIC_NAMES
@@ -521,7 +516,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
     }
 
     def save_checkpoint() -> None:
-        state = {
+        state: dict[str, Any] = {
             "signature": run_signature,
             "variant_names": names,
             "sample_count": sample_count,
@@ -533,7 +528,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
 
     stop_requested = False
 
-    def request_stop(_signum: int, _frame: Any) -> None:
+    def request_stop(_signum: int, _frame: FrameType | None) -> None:
         nonlocal stop_requested
         stop_requested = True
         logger.info("Stop requested; checkpointing after the current batch.")
@@ -607,8 +602,8 @@ def main(  # noqa: C901, PLR0912, PLR0915
                 continue
 
             raw_probabilities = [
-                cast("ForwardSourceAttention", layer.self_attn).last_attention_probs
-                for layer in layers
+                cast("ForwardSourceAttention", attn_module).last_attention_probs
+                for attn_module in attention_modules
             ]
             if any(value is None for value in raw_probabilities):
                 raise RuntimeError("Not all raw attention kernels were captured")
@@ -916,6 +911,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
     )
     np.savez(
         output_dir / "forward_source_profiles.npz",
+        allow_pickle=True,
         variant_names=np.asarray(names),
         variant_set=np.asarray(variant_set),
         sample_count=np.asarray(sample_count),

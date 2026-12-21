@@ -66,13 +66,14 @@ class BloomAttentionWrapper(BloomAttention):  # type: ignore[misc]
         query_layer, key_layer, value_layer = self._reshape(fused_qkv)
 
         if layer_past is not None:
+            assert self.layer_idx is not None
             cache_kwargs = {"cache_position": cache_position}
             key_layer, value_layer = layer_past.update(
                 key_layer,
                 value_layer,
-                self.layer_idx,  # pyright: ignore[reportArgumentType]
+                self.layer_idx,
                 cache_kwargs,
-            )  # pyright: ignore[reportArgumentType]
+            )
 
         # reshape qkv for further computations
         query_layer = query_layer.reshape(

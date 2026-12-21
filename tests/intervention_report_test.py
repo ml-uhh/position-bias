@@ -1,5 +1,4 @@
 """Sanity checks for the attention-scaling intervention report."""
-# ruff: noqa: INP001 (test module, intentionally not a package)
 
 import numpy as np
 import pytest
@@ -96,7 +95,9 @@ def _profile_with_prefix_recency_mass(prefix_mass: float, recency_mass: float) -
     profile[:PREFIX_RECENCY_M] = prefix_mass / PREFIX_RECENCY_M
     profile[-PREFIX_RECENCY_M:] = recency_mass / PREFIX_RECENCY_M
     middle = 256 - 2 * PREFIX_RECENCY_M
-    profile[PREFIX_RECENCY_M:-PREFIX_RECENCY_M] = max(1.0 - prefix_mass - recency_mass, 0.0) / middle
+    profile[PREFIX_RECENCY_M:-PREFIX_RECENCY_M] = (
+        max(1.0 - prefix_mass - recency_mass, 0.0) / middle
+    )
     return profile
 
 
@@ -110,17 +111,35 @@ def test_compute_beta_sweep_trend_detects_perfect_monotonic_agreement() -> None:
     """
     betas = (1.4, 0.6, 1.0, 0.8, 1.2)  # deliberately unsorted
     n_prompts = 6
-    prefix_mass_by_beta = {0.6: 0.05, 0.8: 0.08, 1.0: 0.10, 1.2: 0.13, 1.4: 0.17}  # increasing in beta
-    recency_mass_by_beta = {0.6: 0.17, 0.8: 0.13, 1.0: 0.10, 1.2: 0.08, 1.4: 0.05}  # decreasing in beta
+    prefix_mass_by_beta = {
+        0.6: 0.05,
+        0.8: 0.08,
+        1.0: 0.10,
+        1.2: 0.13,
+        1.4: 0.17,
+    }  # increasing in beta
+    recency_mass_by_beta = {
+        0.6: 0.17,
+        0.8: 0.13,
+        1.0: 0.10,
+        1.2: 0.08,
+        1.4: 0.05,
+    }  # decreasing in beta
     raw = {
         beta: np.tile(
-            _profile_with_prefix_recency_mass(prefix_mass_by_beta[beta], recency_mass_by_beta[beta]),
+            _profile_with_prefix_recency_mass(
+                prefix_mass_by_beta[beta], recency_mass_by_beta[beta]
+            ),
             (n_prompts, 1),
         )
         for beta in betas
     }
-    delta_prefix_measured = {beta: prefix_mass_by_beta[beta] - prefix_mass_by_beta[1.0] for beta in betas}
-    delta_recency_measured = {beta: recency_mass_by_beta[beta] - recency_mass_by_beta[1.0] for beta in betas}
+    delta_prefix_measured = {
+        beta: prefix_mass_by_beta[beta] - prefix_mass_by_beta[1.0] for beta in betas
+    }
+    delta_recency_measured = {
+        beta: recency_mass_by_beta[beta] - recency_mass_by_beta[1.0] for beta in betas
+    }
     # Predicted deltas: same rank order as measured, different magnitudes -- only rank order matters.
     delta_prefix_predicted = {0.6: -0.06, 0.8: -0.03, 1.0: 0.0, 1.2: 0.02, 1.4: 0.05}
     delta_recency_predicted = {beta: -delta_prefix_predicted[beta] for beta in betas}
@@ -148,9 +167,13 @@ def test_compute_beta_sweep_trend_ci_is_deterministic() -> None:
     n_prompts = 8
     rng = np.random.default_rng(1)
     raw = {beta: rng.uniform(size=(n_prompts, 256)) for beta in betas}
-    delta_prefix_measured = {beta: _prefix_mass(raw[beta].mean(axis=0)) - _prefix_mass(raw[1.0].mean(axis=0)) for beta in betas}
+    delta_prefix_measured = {
+        beta: _prefix_mass(raw[beta].mean(axis=0)) - _prefix_mass(raw[1.0].mean(axis=0))
+        for beta in betas
+    }
     delta_recency_measured = {
-        beta: _recency_mass(raw[beta].mean(axis=0)) - _recency_mass(raw[1.0].mean(axis=0)) for beta in betas
+        beta: _recency_mass(raw[beta].mean(axis=0)) - _recency_mass(raw[1.0].mean(axis=0))
+        for beta in betas
     }
     delta_prefix_predicted = {0.6: -0.06, 0.8: -0.03, 1.0: 0.0, 1.2: 0.02, 1.4: 0.05}
     delta_recency_predicted = {beta: -delta_prefix_predicted[beta] for beta in betas}
@@ -162,7 +185,11 @@ def test_compute_beta_sweep_trend_ci_is_deterministic() -> None:
         "bootstrap_samples": 50,
         "seed": 7,
     }
-    stats_a = _compute_beta_sweep_trend(raw, delta_prefix_predicted, delta_recency_predicted, **kwargs)
-    stats_b = _compute_beta_sweep_trend(raw, delta_prefix_predicted, delta_recency_predicted, **kwargs)
+    stats_a = _compute_beta_sweep_trend(
+        raw, delta_prefix_predicted, delta_recency_predicted, **kwargs
+    )
+    stats_b = _compute_beta_sweep_trend(
+        raw, delta_prefix_predicted, delta_recency_predicted, **kwargs
+    )
 
     assert stats_a == stats_b

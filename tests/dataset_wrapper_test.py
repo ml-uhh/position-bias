@@ -1,10 +1,8 @@
 """Characterization tests for DatasetWrapper and dataset config schemas."""
 
-from __future__ import annotations
-
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import datasets
 import pydantic
@@ -48,7 +46,7 @@ def test_dataset_wrapper_filters_char_and_token_lengths_on_map_and_iterable_data
     tokenizer = _StubTokenizer()
 
     for source in (ds, ds.to_iterable_dataset()):
-        items = list(DatasetWrapper(source, tokenizer, seq_length=6))  # type: ignore[arg-type]
+        items = list(DatasetWrapper(source, tokenizer, seq_length=6))
         assert len(items) == 1
         assert items[0]["input_ids"].shape == (6,)
         assert items[0]["attention_mask"].shape == (6,)
@@ -63,7 +61,7 @@ def test_dataset_wrapper_closes_underlying_iterator_on_early_stop() -> None:
             self._rows = iter(rows)
             self.closed = False
 
-        def __iter__(self) -> _ClosableIter:
+        def __iter__(self) -> "_ClosableIter":
             return self
 
         def __next__(self) -> dict[str, str]:
@@ -78,7 +76,7 @@ def test_dataset_wrapper_closes_underlying_iterator_on_early_stop() -> None:
             self._rows = rows
             self.last_iterator: _ClosableIter | None = None
 
-        def filter(self, fn: Callable[[dict[str, str]], bool]) -> _ClosableDataset:
+        def filter(self, fn: Callable[[dict[str, str]], bool]) -> "_ClosableDataset":
             return _ClosableDataset([row for row in self._rows if fn(row)])
 
         def __iter__(self) -> Iterator[dict[str, str]]:
@@ -88,7 +86,7 @@ def test_dataset_wrapper_closes_underlying_iterator_on_early_stop() -> None:
     holder: list[_ClosableIter] = []
 
     class _TrackedDataset(_ClosableDataset):
-        def filter(self, fn: Callable[[dict[str, str]], bool]) -> _TrackedDataset:
+        def filter(self, fn: Callable[[dict[str, str]], bool]) -> "_TrackedDataset":
             return _TrackedDataset([row for row in self._rows if fn(row)])
 
         def __iter__(self) -> Iterator[dict[str, str]]:
@@ -102,12 +100,14 @@ def test_dataset_wrapper_closes_underlying_iterator_on_early_stop() -> None:
             {"text": "f g h i j"},
         ],
     )
-    gen = iter(DatasetWrapper(source, _StubTokenizer(), seq_length=4))  # type: ignore[arg-type]
+    gen = iter(DatasetWrapper(source, _StubTokenizer(), seq_length=4))
     first = next(gen)
     assert first["input_ids"].shape == (4,)
     assert len(holder) == 1
     assert holder[0].closed is False
-    gen.close()  # type: ignore[attr-defined]
+    close_fn = getattr(gen, "close", None)
+    assert callable(close_fn)
+    close_fn()
     assert holder[0].closed is True
 
 
@@ -133,4 +133,7 @@ def test_dataset_configs_discriminated_union_roundtrip(tmp_path: Path) -> None:
         assert loaded.dataset_config == ds_cfg
 
     with pytest.raises(pydantic.ValidationError):
-        FineWebEduConfig(dataset_name="fineweb-edu", unexpected_field=1)  # type: ignore[call-arg]
+        FineWebEduConfig(
+            dataset_name="fineweb-edu",
+            **cast("dict[str, Any]", {"unexpected_field": 1}),
+        )

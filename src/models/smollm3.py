@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, override
 import einops
 import structlog
 import torch
+from torch import nn
 from transformers import Cache
 from transformers.modeling_flash_attention_utils import FlashAttentionKwargs
 from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS
@@ -33,6 +34,11 @@ logger = structlog.get_logger()
 
 class SmolLM3AttentionWrapper(SmolLM3Attention):  # type: ignore[misc]
     """Wrapper around SmolLM3Attention to store statistics."""
+
+    o_proj: nn.Linear
+    capture_source_projection_state: bool
+    last_source_attention_probs: torch.Tensor | None
+    last_source_value_states: torch.Tensor | None
 
     def __init__(
         self,

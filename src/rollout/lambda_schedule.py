@@ -49,9 +49,7 @@ class CustomLambdaScheduleConfig(BaseLambdaScheduleConfig):
 
 
 LambdaScheduleConfig = Annotated[
-    ConstantLambdaScheduleConfig
-    | PowerDecayLambdaScheduleConfig
-    | CustomLambdaScheduleConfig,
+    ConstantLambdaScheduleConfig | PowerDecayLambdaScheduleConfig | CustomLambdaScheduleConfig,
     pydantic.Field(discriminator="schedule_type"),
 ]
 

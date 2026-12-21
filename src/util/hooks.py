@@ -1,7 +1,7 @@
 """Hooks to capture intermediate computations in Falcon modules."""
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 from jaxtyping import Float
 import structlog
@@ -45,9 +45,7 @@ def create_attention_hook(
         output: Any,  # noqa: ANN401
     ) -> None:
         """Capture the attention output."""
-        storage[f"attention_output_{batch_idx}_{layer_idx}"] = (
-            get_attention(output).detach().cpu()
-        )
+        storage[f"attention_output_{batch_idx}_{layer_idx}"] = get_attention(output).detach().cpu()
 
     return hook
 
@@ -207,7 +205,7 @@ def register_hooks(
     return handle_attention, handle_residual
 
 
-def register_metric_hooks(  # noqa: C901, PLR0912
+def register_metric_hooks(
     model: torch.nn.Module,
     batch_idx: int,
     metrics: dict[int, dict[str, float | int]],
@@ -234,10 +232,10 @@ def register_metric_hooks(  # noqa: C901, PLR0912
     hook_handles: list[torch.utils.hooks.RemovableHandle] = []
     if isinstance(model, BloomForCausalLM):
         for layer in model.transformer.h:
-            assert not (
-                layer.self_attention.pretraining_tp > 1
-                and layer.self_attention.slow_but_exact
-            ), (
+            self_attn = cast("Any", layer.self_attention)
+            tp = int(self_attn.pretraining_tp)
+            slow_but_exact = bool(self_attn.slow_but_exact)
+            assert not (tp > 1 and slow_but_exact), (
                 "Dense layer not used in this configuration. Can not use hook to get attention output for BLOOM model."
             )
 

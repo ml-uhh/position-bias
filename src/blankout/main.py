@@ -1,7 +1,5 @@
 """Matched-prompt blank-out and probability-gradient validation for ALiBi and RoPE models."""
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 import csv
 import hashlib
@@ -9,13 +7,13 @@ from itertools import islice
 import json
 from pathlib import Path
 import time
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 import numpy as np
 from numpy.typing import NDArray
 import structlog
 import torch
-from transformers import enable_full_determinism
+from transformers import PreTrainedModel, enable_full_determinism
 import typer
 
 from src.blankout.blankout import blankout_profile
@@ -36,12 +34,10 @@ def probability_gradient(
     target: int,
 ) -> torch.Tensor:
     """Compute per-position input embedding L2 gradient norms for a fixed target token."""
-    device = model.get_input_embeddings().weight.device  # type: ignore[attr-defined]
-    embeddings = (
-        model.get_input_embeddings()(input_ids.to(device))  # type: ignore[attr-defined]
-        .detach()
-        .requires_grad_(requires_grad=True)
-    )
+    embed = cast("PreTrainedModel", model).get_input_embeddings()
+    assert isinstance(embed, torch.nn.Embedding)
+    device = embed.weight.device
+    embeddings = embed(input_ids.to(device)).detach().requires_grad_(requires_grad=True)
     logits = (
         model(
             inputs_embeds=embeddings,
@@ -129,6 +125,7 @@ def save_results(
     ]
     np.savez_compressed(
         output / "blankout_profiles.npz",
+        allow_pickle=True,
         blankout_raw=braw,
         probability_gradient_raw=graw,
         input_ids=np.stack(ids),
@@ -143,21 +140,29 @@ def save_results(
     (output / "manifest.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
 
-def main(
+def main(  # noqa: C901, PLR0912, PLR0915
     eval_config: Annotated[Path, typer.Option("--eval-config", help="Path to an EvalConfig YAML.")],
-    output_dir: Annotated[Path, typer.Option("--output-dir", help="Directory for blank-out outputs.")],
+    output_dir: Annotated[
+        Path, typer.Option("--output-dir", help="Directory for blank-out outputs.")
+    ],
     rollout_profiles: Annotated[
         Path | None,
         typer.Option("--rollout-profiles", help="Optional rollout NPZ bundle for W1 comparison."),
     ] = None,
-    num_samples: Annotated[int, typer.Option("--num-samples", help="Number of prompts to evaluate.")] = 100,
+    num_samples: Annotated[
+        int, typer.Option("--num-samples", help="Number of prompts to evaluate.")
+    ] = 100,
     position_batch_size: Annotated[
         int,
-        typer.Option("--position-batch-size", help="Number of blanked positions per forward batch."),
+        typer.Option(
+            "--position-batch-size", help="Number of blanked positions per forward batch."
+        ),
     ] = 8,
     checkpoint_every: Annotated[
         int,
-        typer.Option("--checkpoint-every", help="Save resumable results every N prompts (0 disables)."),
+        typer.Option(
+            "--checkpoint-every", help="Save resumable results every N prompts (0 disables)."
+        ),
     ] = 25,
     no_resume: Annotated[
         bool,
@@ -167,7 +172,9 @@ def main(
 ) -> None:
     """Run matched-prompt token blank-out and probability-gradient validation."""
     if num_samples < 1 or position_batch_size < 1 or checkpoint_every < 0:
-        raise ValueError("Sample and batch counts must be positive and checkpoint_every nonnegative")
+        raise ValueError(
+            "Sample and batch counts must be positive and checkpoint_every nonnegative"
+        )
     result_path = output_dir / "blankout_profiles.npz"
     manifest_path = output_dir / "manifest.json"
     output_has_files = output_dir.exists() and any(output_dir.iterdir())
