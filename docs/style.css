@@ -35,6 +35,9 @@ nav{gap:32px;font-size:17px;font-weight:600}
 .opening{display:grid;grid-template-columns:1.02fr 1fr;gap:6%;padding-block:clamp(44px,5vw,76px);align-items:center}
 .intro{min-width:0}
 .authors{font-size:17px;color:var(--soft);line-height:1.35;margin-top:20px}
+.authors a{text-decoration-color:var(--line)}
+.authors a:hover{text-decoration-color:currentColor}
+.affiliation{font-size:15px;color:var(--soft);line-height:1.35;margin-top:4px}
 .lead{font-size:clamp(21px,1.65vw,24px);line-height:1.34;font-weight:510;margin-top:30px}
 .intro .lead+p{max-width:52ch;margin-top:14px;color:var(--soft)}
 .cta{justify-content:center;gap:14px;padding:12px 21px;min-height:48px;color:white;background:var(--green);font-weight:630;line-height:1.1;border-radius:6px;text-decoration:none;transition:background .16s}
@@ -167,7 +170,7 @@ footer a:hover{color:#a7eed1}
   .brand{gap:6px;font-size:17px}.brand svg{width:32px}
   .mast{padding-block:7px}.mast nav{gap:20px;font-size:16px}
   .mast nav a span{display:none}.mast nav a{text-transform:capitalize}
-  .authors{font-size:16px}.authors br{display:block}
+  .authors{font-size:16px}.authors br{display:block}.affiliation{font-size:14px}
   .lead{font-size:20px}.intro .lead+p{font-size:17px}
   .plate{aspect-ratio:1.1}figcaption{font-size:14px}
   .transport{display:grid;grid-template-columns:124px 1fr auto;gap:0 6px;padding:5px 0 0}
