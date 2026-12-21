@@ -4,8 +4,33 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f9f9f5">
-  <meta name="description" content="See how causal attention, residual connections and positional encoding shape which tokens influence a Transformer’s next prediction. An interactive explanation with real measurements.">
+  <meta name="description" content="See how causal attention, residual connections and positional encoding shape which tokens influence a Transformer's next prediction. An interactive explanation with real measurements.">
   <title>A Structural Theory of Position Bias in Transformers</title>
+  <link rel="canonical" href="https://ml-uhh.github.io/position-bias/">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://ml-uhh.github.io/position-bias/">
+  <meta property="og:title" content="A Structural Theory of Position Bias in Transformers">
+  <meta property="og:description" content="See how causal attention, residual connections and positional encoding shape which tokens influence a Transformer's next prediction. An interactive explanation with real measurements.">
+  <meta property="og:image" content="https://ml-uhh.github.io/position-bias/rollout-final.png">
+  <meta property="og:image:width" content="1320">
+  <meta property="og:image:height" content="484">
+  <meta property="og:image:alt" content="Comparison of attention-only, fixed-residual, and adaptive-residual rollout predictions against measured token influence on Falcon-RW-7B">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="A Structural Theory of Position Bias in Transformers">
+  <meta name="twitter:description" content="See how causal attention, residual connections and positional encoding shape which tokens influence a Transformer's next prediction. An interactive explanation with real measurements.">
+  <meta name="twitter:image" content="https://ml-uhh.github.io/position-bias/rollout-final.png">
+  <meta name="twitter:image:alt" content="Comparison of attention-only, fixed-residual, and adaptive-residual rollout predictions against measured token influence on Falcon-RW-7B">
+  <meta name="citation_title" content="A Structural Theory of Position Bias in Transformers">
+  <meta name="citation_author" content="Herasimchyk, Hanna">
+  <meta name="citation_author" content="Labryga, Robin">
+  <meta name="citation_author" content="Prusina, Tomislav">
+  <meta name="citation_author" content="Laue, Sören">
+  <meta name="citation_publication_date" content="2027">
+  <meta name="citation_conference_title" content="International Conference on Learning Representations (ICLR)">
+  <meta name="citation_arxiv_id" content="2602.16837">
+  <meta name="citation_pdf_url" content="https://arxiv.org/pdf/2602.16837">
+  <meta name="citation_abstract_html_url" content="https://arxiv.org/abs/2602.16837">
   <link rel="stylesheet" href="style.css">
   <script defer src="data.js"></script>
   <script defer src="app.js"></script>
@@ -20,8 +45,14 @@
   </svg>
   <header class="mast wrap">
     <a class="brand" href="#top" aria-label="ICLR 2027, back to top">
-      <svg viewBox="0 0 50 32" width="46" height="32" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true">
-        <path d="M1 2 Q24 18 49 2M1 5 Q24 28 49 5M1 8 Q24 38 49 8M1 11 Q24 48 49 11"/>
+      <svg viewBox="0 0 36 24" width="34" height="22" fill="currentColor" aria-hidden="true">
+        <rect x="1.3" y="1.5" width="3.4" height="21" rx="1.2"/>
+        <rect x="6.3" y="9.5" width="3.4" height="13" rx="1.2" opacity=".72"/>
+        <rect x="11.3" y="15" width="3.4" height="7.5" rx="1.2" opacity=".46"/>
+        <rect x="16.3" y="17" width="3.4" height="5.5" rx="1.2" opacity=".34"/>
+        <rect x="21.3" y="15" width="3.4" height="7.5" rx="1.2" opacity=".46"/>
+        <rect x="26.3" y="9.5" width="3.4" height="13" rx="1.2" opacity=".72"/>
+        <rect x="31.3" y="1.5" width="3.4" height="21" rx="1.2"/>
       </svg>ICLR 2027
     </a>
     <nav aria-label="Research">

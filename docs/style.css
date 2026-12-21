@@ -179,7 +179,7 @@ footer a:focus-visible,footer nav button:focus-visible{outline-color:#a7eed1}
   .panel-head{flex-direction:row-reverse;align-items:baseline;justify-content:flex-end;gap:8px;flex-wrap:wrap;row-gap:0}
 }
 @media(max-width:560px){
-  .brand{gap:6px;font-size:17px}.brand svg{width:32px}
+  .brand{gap:8px;font-size:17px}.brand svg{width:28px;height:auto}
   .mast{padding-block:7px}.mast nav{gap:20px;font-size:16px}
   .mast nav a span{display:none}.mast nav a{text-transform:capitalize}
   .authors{font-size:16px}.authors br{display:block}.affiliation{font-size:14px}
