@@ -84,10 +84,6 @@ def test_full_intervention_pipeline_and_alibi_rope_report_parity(
     monkeypatch.setattr(shapley_baseline, "load_causal_model", lambda _cfg: (model, object()))
     monkeypatch.setattr(beta_gradient, "load_causal_model", lambda _cfg: (model, object()))
 
-    # beta_report hardcodes PREFIX_RECENCY_M=26 and baseline length 256; adjust for seq_len=8.
-    monkeypatch.setattr(beta_report, "PREFIX_RECENCY_M", 2)
-    monkeypatch.setattr(beta_report, "_compute_baseline_w1", lambda _cfg, _n, _g: {"stub": 0.0})
-
     alibi_root = tmp_path / "alibi_intervention"
     manifest_pt = alibi_root / "prompt_manifest.pt"
     branch_stats_pt = alibi_root / "baseline_branch_stats.pt"
@@ -246,8 +242,8 @@ def test_mpt_intervention_dispatch_and_mocked_loaders(
             ids = torch.arange(1, len(tokens) + 1, dtype=torch.long).unsqueeze(0)
             return {"input_ids": ids, "attention_mask": torch.ones_like(ids)}
 
-    monkeypatch.setattr(intervention.AutoTokenizer, "from_pretrained", lambda *_a, **_k: _StubTokenizer())
-    monkeypatch.setattr(intervention.AutoModelForCausalLM, "from_pretrained", lambda *_a, **_k: mpt)
+    monkeypatch.setattr("src.models.architecture.AutoTokenizer.from_pretrained", lambda *_a, **_k: _StubTokenizer())
+    monkeypatch.setattr("src.models.architecture.AutoModelForCausalLM.from_pretrained", lambda *_a, **_k: mpt)
     cfg = EvalConfig(
         batch_size=1,
         num_batches=1,
@@ -259,7 +255,7 @@ def test_mpt_intervention_dispatch_and_mocked_loaders(
     assert loaded_tok.pad_token == "<eos>"
 
     offline_ds = datasets.Dataset.from_dict({"text": ["a b c d e", "f g h i j"]}).to_iterable_dataset()
-    monkeypatch.setattr(make_manifest.datasets, "load_dataset", lambda *_a, **_k: offline_ds)
+    monkeypatch.setattr("src.dataset_wrapper.datasets.load_dataset", lambda *_a, **_k: offline_ds)
     loaded_prompts = make_manifest.load_prompts(cfg, loaded_tok, num_prompts=2)
     assert len(loaded_prompts) == 2
     assert loaded_prompts[0]["input_ids"].shape == (4,)
@@ -299,8 +295,6 @@ def test_beta_report_multi_beta_sweep_mode(
     rollout_path = tmp_path / "rollout.yaml"
     save_config(rollout_path, rollout_cfg)
 
-    monkeypatch.setattr(beta_report, "PREFIX_RECENCY_M", 2)
-    monkeypatch.setattr(beta_report, "_compute_baseline_w1", lambda _cfg, _n, _g: {"stub": 0.0})
     beta_report.main(
         root=root,
         baseline_rollout_config=rollout_path,

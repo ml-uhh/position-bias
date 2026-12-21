@@ -18,15 +18,13 @@ Run, e.g.::
 
 from pathlib import Path
 from typing import Annotated
-import itertools
 
-import datasets
 import structlog
 import torch
 from torch import nn
 import typer
 
-from src.dataset_wrapper import DatasetWrapper
+from src.dataset_wrapper import load_prompts as _shared_load_prompts
 from src.intervention.intervention import load_causal_model
 from src.util.configs import EvalConfig
 from src.util.pydantic import load_config
@@ -38,16 +36,7 @@ DEFAULT_OUTPUT = Path("results/intervention/prompt_manifest.pt")
 
 def load_prompts(eval_config: EvalConfig, tokenizer, num_prompts: int) -> list[dict[str, torch.Tensor]]:
     """Load the first length-filtered prompts from the configured streaming dataset."""
-    dataset_config = eval_config.dataset_config
-    dataset = datasets.load_dataset(
-        dataset_config.repo_id,
-        name=dataset_config.sample,
-        revision=dataset_config.revision,
-        split=dataset_config.split,
-        streaming=dataset_config.streaming,
-    )
-    wrapped = DatasetWrapper(dataset, tokenizer, seq_length=eval_config.sequence_length)
-    return list(itertools.islice(iter(wrapped), num_prompts))
+    return _shared_load_prompts(eval_config, tokenizer, num_prompts)
 
 
 def main(

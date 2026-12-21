@@ -9,15 +9,12 @@ plots generated during evaluation.
 from pathlib import Path
 from typing import Any
 
-import datasets
 import structlog
 import torch
 from torch import nn
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 from transformers import (
-    AutoModelForCausalLM,
-    AutoTokenizer,
     PreTrainedModel,
     PreTrainedTokenizer,
     enable_full_determinism,
@@ -25,16 +22,25 @@ from transformers import (
 import typer
 import wandb
 
-from src.dataset_wrapper import DatasetWrapper
+from src.dataset_wrapper import close_dataloader_iterator, setup_dataloader
+from src.models.architecture import architecture_layers, load_causal_lm
 from src.models.wrap import (
     save_attribution_stats,
     save_wrapper_stats,
-    wrap_attention_layers,
 )
-from src.util.causal_mask import disable_causal_mask
 from src.util.configs import EvalConfig
 from src.util.hooks import register_metric_hooks, unregister_hooks
 from src.util.pydantic import load_config
+
+__all__ = [
+    "close_dataloader_iterator",
+    "evaluate_model",
+    "load_model",
+    "main",
+    "setup_dataset",
+    "setup_save_path",
+    "setup_wandb",
+]
 
 logger = structlog.get_logger()
 
@@ -105,102 +111,16 @@ def setup_save_path(eval_config: EvalConfig) -> Path:
 
 
 def load_model(eval_config: EvalConfig) -> tuple[PreTrainedModel, PreTrainedTokenizer]:
-    """
-    Load model and tokenizer and prepare the model for evaluation.
-
-    Args:
-        eval_config: Evaluation configuration describing the model and runtime options.
-
-    Returns:
-        Loaded model and tokenizer.
-
-    """
-    model_config = eval_config.hf_model_config
-
-    logger.info("Loading model and tokenizer", model_id=model_config.model_id)
-    tokenizer = AutoTokenizer.from_pretrained(
-        model_config.model_id,
-        padding_side="left",
-        cache_dir=model_config.cache_dir,
-        device_map=model_config.device_map or "auto",
-        max_memory=model_config.max_memory,
-    )
-    tokenizer.pad_token = tokenizer.eos_token
-    model = AutoModelForCausalLM.from_pretrained(
-        model_config.model_id,
-        cache_dir=model_config.cache_dir,
-        device_map=model_config.device_map or "auto",
-        max_memory=model_config.max_memory,
-        dtype=torch.bfloat16,
-        attn_implementation="eager" if eval_config.disable_causal_mask else None,
-    ).eval()
-    model.requires_grad_(requires_grad=False)
-
-    model.config.use_cache = False
-
-    if eval_config.disable_causal_mask:
-        disable_causal_mask(model)
-        logger.info("Causal masking disabled (fully bidirectional attention).")
-
-    if eval_config.enable_qk_stats:
-        wrap_attention_layers(model, eval_config.sequence_length)
-
-    model.eval()
-
-    return model, tokenizer
+    """Load model and tokenizer and prepare the model for evaluation."""
+    return load_causal_lm(eval_config)
 
 
 def setup_dataset(
     eval_config: EvalConfig,
     tokenizer: PreTrainedTokenizer,
 ) -> DataLoader:
-    """
-    Create a wrapped dataset and DataLoader for evaluation.
-
-    Args:
-        eval_config: Evaluation configuration with dataset parameters.
-        tokenizer: Tokenizer to use for tokenization and wrapping.
-
-    Returns:
-        DataLoader: DataLoader providing tokenized batches for evaluation.
-
-    """
-    dataset_config = eval_config.dataset_config
-
-    dataset = datasets.load_dataset(
-        dataset_config.repo_id,
-        name=dataset_config.sample,
-        revision=dataset_config.revision,
-        split=dataset_config.split,
-        streaming=dataset_config.streaming,
-    )
-
-    logger.info("Creating DataLoader")
-    wrapped_dataset = DatasetWrapper(
-        dataset,  # pyright: ignore[reportArgumentType]
-        tokenizer,
-        seq_length=eval_config.sequence_length,
-    )
-    dataloader = DataLoader(
-        wrapped_dataset,  # pyright: ignore[reportArgumentType]
-        batch_size=eval_config.batch_size,
-        num_workers=eval_config.num_workers,
-    )
-
-    return dataloader
-
-
-def close_dataloader_iterator(iterator: object) -> None:
-    """Close an interrupted DataLoader iterator and its streaming source."""
-    fetcher = getattr(iterator, "_dataset_fetcher", None)
-    dataset_iterator = getattr(fetcher, "dataset_iter", None)
-    close = getattr(dataset_iterator, "close", None)
-    if callable(close):
-        close()
-
-    shutdown_workers = getattr(iterator, "_shutdown_workers", None)
-    if callable(shutdown_workers):
-        shutdown_workers()
+    """Create a wrapped dataset and DataLoader for evaluation."""
+    return setup_dataloader(eval_config, tokenizer)
 
 
 def log_attention_stats(
@@ -265,13 +185,10 @@ def log_attention_stats(
 
 def _get_decoder_layers(model: PreTrainedModel) -> list[nn.Module]:
     """Return the list of decoder/transformer blocks for supported architectures."""
-    if hasattr(model, "model") and hasattr(model.model, "layers"):
-        return list(model.model.layers)
-    if hasattr(model, "transformer") and hasattr(model.transformer, "h"):
-        return list(model.transformer.h)  # pyright: ignore[reportAttributeAccessIssue,reportArgumentType,reportGeneralTypeIssues]
-    if hasattr(model, "transformer") and hasattr(model.transformer, "blocks"):
-        return list(model.transformer.blocks)  # pyright: ignore[reportAttributeAccessIssue,reportArgumentType,reportGeneralTypeIssues]
-    return []
+    try:
+        return architecture_layers(model)[0]
+    except (TypeError, NotImplementedError):
+        return []
 
 
 def evaluate_model(  # noqa: C901, PLR0915

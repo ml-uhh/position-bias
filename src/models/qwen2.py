@@ -58,16 +58,14 @@ class Qwen2AttentionWrapper(Qwen2Attention):  # type: ignore[misc]
             (self.config.num_attention_heads, sequence_length, sequence_length),
         )
         self.qk_count = 0
-        self.attention_probs_sum = torch.zeros(
+        self.attention_probs = torch.zeros(
+            (self.config.num_attention_heads, sequence_length, sequence_length),
+        )
+        self.attention_probs_sq = torch.zeros(
             (self.config.num_attention_heads, sequence_length, sequence_length),
         )
         self.attention_probs_count = 0
         self.last_attention_probs: torch.Tensor | None = None
-        self.capture_value_contributions = False
-        self.last_value_output_contributions: torch.Tensor | None = None
-        self.capture_value_norm_kernels = False
-        self.last_value_norm_attention: torch.Tensor | None = None
-        self.last_value_o_norm_attention: torch.Tensor | None = None
         initialize_source_contribution_state(self)
 
     def clear_source_projection_state(self) -> None:
@@ -186,66 +184,13 @@ class Qwen2AttentionWrapper(Qwen2Attention):  # type: ignore[misc]
         # form a complete rollout for each sample before averaging over the
         # corpus. This is deliberately not accumulated across batches.
         self.last_attention_probs = attention_probs.mean(dim=1)
-        if self.capture_value_contributions:
-            # Decompose the last query's projected attention output into one
-            # vector per source token. Summing these vectors reproduces the
-            # last-query attention output after the O projection (Qwen's
-            # projection has no bias). Their norms provide a V/O-aware local
-            # transport proxy without retaining an autograd graph.
-            value_states_full = repeat_kv(value_states, self.num_key_value_groups)
-            last_query_probs = attention_probs[:, :, -1, :].to(
-                device=value_states_full.device,
-                dtype=value_states_full.dtype,
-            )
-            source_head_outputs = value_states_full * last_query_probs.unsqueeze(-1)
-            source_outputs = source_head_outputs.transpose(1, 2).reshape(
-                value_states_full.shape[0],
-                value_states_full.shape[2],
-                -1,
-            )
-            projected_sources = F.linear(
-                source_outputs,
-                self.o_proj.weight,
-                bias=None,
-            )
-            self.last_value_output_contributions = (
-                projected_sources.detach().cpu().float()
-            )
-        if self.capture_value_norm_kernels:
-            value_states_full = repeat_kv(value_states, self.num_key_value_groups)
-            value_norms = torch.linalg.vector_norm(
-                value_states_full.detach().cpu().float(),
-                dim=-1,
-            )
-            value_weighted = attention_probs * value_norms.unsqueeze(-2)
-            value_kernel = value_weighted.mean(dim=1)
-            self.last_value_norm_attention = value_kernel / value_kernel.sum(
-                dim=-1,
-                keepdim=True,
-            ).clamp_min(1e-30)
-
-            output_weight = self.o_proj.weight.detach().float()
-            output_weight = output_weight.view(
-                output_weight.shape[0],
-                self.config.num_attention_heads,
-                self.head_dim,
-            )
-            head_output_norms = torch.linalg.vector_norm(
-                output_weight,
-                dim=(0, 2),
-            ).cpu()
-            value_o_weighted = value_weighted * head_output_norms[None, :, None, None]
-            value_o_kernel = value_o_weighted.mean(dim=1)
-            self.last_value_o_norm_attention = value_o_kernel / value_o_kernel.sum(
-                dim=-1,
-                keepdim=True,
-            ).clamp_min(1e-30)
         attention_probs_mean = einops.reduce(
             attention_probs,
             "b h q k -> h q k",
             "mean",
         )
-        self.attention_probs_sum += attention_probs_mean
+        self.attention_probs += attention_probs_mean
+        self.attention_probs_sq += attention_probs_mean**2
         self.attention_probs_count += 1
 
         attention_interface: Callable = eager_attention_forward  # type: ignore[type-arg]

@@ -46,112 +46,25 @@ from typing import Self
 import structlog
 import torch
 from torch import nn
-from transformers import (
-    AutoModelForCausalLM,
-    AutoTokenizer,
-    PreTrainedModel,
-    PreTrainedTokenizer,
-)
-from transformers.models.bloom.modeling_bloom import BloomForCausalLM
-from transformers.models.falcon.modeling_falcon import FalconForCausalLM
-from transformers.models.mpt.modeling_mpt import MptForCausalLM
+from transformers import PreTrainedModel, PreTrainedTokenizer
 
+from src.models.architecture import (
+    architecture_layers as _shared_architecture_layers,
+    load_causal_lm,
+)
 from src.util.configs import EvalConfig
 
 logger = structlog.get_logger()
 
 
 def load_causal_model(eval_config: EvalConfig) -> tuple[PreTrainedModel, PreTrainedTokenizer]:
-    """
-    Load a causal LM for the Q3 beta intervention, for any architecture ``BetaScale`` can hook.
-
-    Slimmed-down copy of the standard causal-model loading path (no
-    attribution/QK-wrapper branches), generalized beyond that function's MPT-only restriction to
-    every architecture ``_attention_modules`` supports.
-
-    Args:
-        eval_config: Evaluation config providing ``hf_model_config``.
-
-    Returns:
-        The loaded, eval-mode model and its tokenizer.
-
-    """
-    model_config = eval_config.hf_model_config
-    tokenizer = AutoTokenizer.from_pretrained(
-        model_config.model_id,
-        padding_side="left",
-        cache_dir=model_config.cache_dir,
-        device_map=model_config.device_map or "auto",
-        max_memory=model_config.max_memory,
-    )
-    tokenizer.pad_token = tokenizer.eos_token
-    model = AutoModelForCausalLM.from_pretrained(
-        model_config.model_id,
-        cache_dir=model_config.cache_dir,
-        device_map=model_config.device_map or "auto",
-        max_memory=model_config.max_memory,
-        dtype=torch.bfloat16,
-    ).eval()
-    model.requires_grad_(requires_grad=False)
-    model.config.use_cache = False
-
-    # Fail fast on an unsupported architecture rather than silently registering no hooks.
-    _attention_modules(model)
-
-    return model, tokenizer
+    """Load a causal LM for the Q3 beta intervention, validating architecture support."""
+    return load_causal_lm(eval_config, validate_architecture=True)
 
 
 def _architecture_layers(model: PreTrainedModel) -> tuple[list[nn.Module], list[nn.Module]]:
-    """
-    Return (decoder blocks, attention submodules) for every architecture this module supports.
-
-    Single source of truth for architecture dispatch -- ``_attention_modules`` and
-    ``_decoder_blocks`` are both thin wrappers over this, so the two lists can never drift out of
-    sync (same length, same layer order, built from the same underlying block list).
-    """
-    # Every branch below is duck-typed on purpose (real transformers modules and the toy modules in
-    # tests/intervention_test.py alike); pyright only sees nn.Module's ambiguous
-    # __getattr__ fallback type here, hence the blanket ignores.
-    match model:
-        case MptForCausalLM():
-            blocks = list(model.transformer.blocks)  # pyright: ignore[reportAttributeAccessIssue]
-            return blocks, [block.attn for block in blocks]  # pyright: ignore[reportReturnType]
-        case FalconForCausalLM():
-            if model.config.new_decoder_architecture or model.config.parallel_attn:
-                raise NotImplementedError(
-                    "This module only supports Falcon's non-parallel, non-new-decoder-architecture "
-                    "variant (e.g. falcon-rw-7b), where the residual add happens outside "
-                    "self_attention; got new_decoder_architecture="
-                    f"{model.config.new_decoder_architecture}, parallel_attn={model.config.parallel_attn}.",
-                )
-            blocks = list(model.transformer.h)  # pyright: ignore[reportAttributeAccessIssue]
-            return blocks, [layer.self_attention for layer in blocks]  # pyright: ignore[reportReturnType]
-        case BloomForCausalLM():
-            if model.config.pretraining_tp > 1 and model.config.slow_but_exact:
-                raise NotImplementedError(
-                    "BetaScale only supports Bloom's default dense-projection path; "
-                    "pretraining_tp>1 with slow_but_exact bypasses self_attention.dense with a "
-                    "manual tensor-parallel sum, so the attention branch could not be scaled there.",
-                )
-            blocks = list(model.transformer.h)  # pyright: ignore[reportAttributeAccessIssue]
-            return blocks, [block.self_attention.dense for block in blocks]  # pyright: ignore[reportReturnType, reportAttributeAccessIssue]
-        case _ if hasattr(model, "model") and hasattr(model.model, "layers"):
-            blocks = list(model.model.layers)  # pyright: ignore[reportAttributeAccessIssue, reportArgumentType]
-            if not blocks or not all(hasattr(block, "self_attn") for block in blocks):
-                raise TypeError(
-                    f"{type(model)} exposes model.layers but not one self_attn module per layer",
-                )
-            return blocks, [block.self_attn for block in blocks]  # pyright: ignore[reportGeneralTypeIssues]
-        case _ if hasattr(model, "transformer") and hasattr(model.transformer, "blocks"):
-            # Duck-typed fallback for the toy models in tests/intervention_test.py --
-            # any object with an MPT-shaped ``.transformer.blocks[i].attn`` works, real model or not.
-            blocks = list(model.transformer.blocks)  # pyright: ignore[reportAttributeAccessIssue, reportArgumentType]
-            return blocks, [block.attn for block in blocks]  # pyright: ignore[reportGeneralTypeIssues]
-        case _:
-            raise TypeError(
-                f"This module does not support {type(model)}; see this module's docstring for why "
-                "Bloom and Falcon's parallel/new-decoder variants are excluded.",
-            )
+    """Return (decoder blocks, attention submodules) for every supported architecture."""
+    return _shared_architecture_layers(model)
 
 
 def _attention_modules(model: PreTrainedModel) -> list[nn.Module]:

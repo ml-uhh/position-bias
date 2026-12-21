@@ -124,294 +124,66 @@ def wrap_attention_layers(model: nn.Module, sequence_length: int) -> None:  # no
             )
 
 
-def _compute_layer_stats(
-    qk_sum: torch.Tensor,
-    qk_sum_sq: torch.Tensor,
-    qk_count: int,
-    attention_probs: torch.Tensor,
-    attention_probs_sq: torch.Tensor,
-    attention_probs_count: int,
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    qk_mean = qk_sum / qk_count
-    qk_var = qk_sum_sq / qk_count - qk_mean**2
-
-    prob_mean = attention_probs / attention_probs_count
-    prob_var = attention_probs_sq / attention_probs_count - prob_mean**2
-
-    return qk_mean, qk_var, prob_mean, prob_var
+def _wrapped_attention_layers(model: nn.Module) -> list[nn.Module] | None:
+    """Return wrapped attention submodules for supported architectures."""
+    match model:
+        case BloomForCausalLM():
+            return [layer.self_attention for layer in model.transformer.h]
+        case FalconForCausalLM():
+            return [layer.self_attention for layer in model.transformer.h]
+        case MptForCausalLM():
+            return [layer.attn for layer in model.transformer.blocks]
+        case Qwen2ForCausalLM() | Qwen3ForCausalLM() | SmolLM3ForCausalLM():
+            return [layer.self_attn for layer in model.model.layers]
+        case _:
+            return None
 
 
-def _save_wrapper_stats_to_file(
-    save_path: Path,
-    *,
-    global_qk_mean: torch.Tensor,
-    global_qk_var: torch.Tensor,
-    global_prob_mean: torch.Tensor,
-    global_prob_var: torch.Tensor,
-) -> None:
-    torch.save(
-        global_qk_mean,
-        save_path / "qk_mean.pt",
-    )
-    torch.save(
-        global_qk_var,
-        save_path / "qk_var.pt",
-    )
-    torch.save(
-        global_prob_mean,
-        save_path / "attention_probs_mean.pt",
-    )
-    torch.save(
-        global_prob_var,
-        save_path / "attention_probs_var.pt",
-    )
-
-
-def save_wrapper_stats(  # noqa: C901, PLR0912, PLR0915
+def save_wrapper_stats(
     model: nn.Module,
     save_path: Path,
     sequence_length: int,
 ) -> None:
-    """
-    Save wrapper statistics aggregated across layers to disk.
+    """Save per-layer wrapper statistics (QK and optional attention probabilities)."""
+    attention_layers = _wrapped_attention_layers(model)
+    if attention_layers is None:
+        logger.warning(
+            f"Model type {type(model)} not supported for saving wrapper statistics.",
+        )
+        return
 
-    Extracts per-layer qk mean and variance from wrapped attention layers and saves them as tensors under the provided path.
+    shape = (
+        len(attention_layers),
+        model.config.num_attention_heads,  # pyright: ignore[reportAttributeAccessIssue]
+        sequence_length,
+        sequence_length,
+    )
+    global_qk_mean = torch.zeros(shape)
+    global_qk_var = torch.zeros(shape)
+    global_prob_mean = torch.zeros(shape)
+    global_prob_var = torch.zeros(shape)
+    has_probs = False
 
-    Args:
-        model: The model containing wrapped attention layers.
-        save_path: Directory where statistics will be saved.
-        sequence_length: Sequence length used to shape the output tensors.
+    for layer_idx, attn in enumerate(attention_layers):
+        logger.info(f"Saving stats for layer {layer_idx}")
+        qk_mean = attn.qk_sum / attn.qk_count  # type: ignore[operator]
+        qk_var = attn.qk_sum_sq / attn.qk_count - qk_mean**2  # type: ignore[operator]
+        global_qk_mean[layer_idx] = qk_mean
+        global_qk_var[layer_idx] = qk_var
 
-    """
-    match model:
-        case BloomForCausalLM():
-            shape = (
-                len(model.transformer.h),
-                model.config.num_attention_heads,
-                sequence_length,
-                sequence_length,
-            )
-            global_qk_mean = torch.zeros(shape)
-            global_qk_var = torch.zeros(shape)
-            global_prob_mean = torch.zeros(shape)
-            global_prob_var = torch.zeros(shape)
+        prob_count = getattr(attn, "attention_probs_count", 0)
+        if prob_count > 0:
+            has_probs = True
+            prob_mean = attn.attention_probs / prob_count  # type: ignore[operator]
+            prob_var = attn.attention_probs_sq / prob_count - prob_mean**2  # type: ignore[operator]
+            global_prob_mean[layer_idx] = prob_mean
+            global_prob_var[layer_idx] = prob_var
 
-            for layer_idx, layer in enumerate(model.transformer.h):
-                assert isinstance(layer, BloomBlock)
-                assert isinstance(layer.self_attention, BloomAttentionWrapper)
-
-                logger.info(f"Saving stats for layer {layer_idx}")
-                (
-                    global_qk_mean[layer_idx],
-                    global_qk_var[layer_idx],
-                    global_prob_mean[layer_idx],
-                    global_prob_var[layer_idx],
-                ) = _compute_layer_stats(
-                    qk_sum=layer.self_attention.qk_sum,
-                    qk_sum_sq=layer.self_attention.qk_sum_sq,
-                    qk_count=layer.self_attention.qk_count,
-                    attention_probs=layer.self_attention.attention_probs,
-                    attention_probs_sq=layer.self_attention.attention_probs_sq,
-                    attention_probs_count=layer.self_attention.attention_probs_count,
-                )
-
-            _save_wrapper_stats_to_file(
-                save_path=save_path,
-                global_qk_mean=global_qk_mean,
-                global_qk_var=global_qk_var,
-                global_prob_mean=global_prob_mean,
-                global_prob_var=global_prob_var,
-            )
-        case FalconForCausalLM():
-            shape = (
-                len(model.transformer.h),
-                model.config.num_attention_heads,
-                sequence_length,
-                sequence_length,
-            )
-            global_qk_mean = torch.zeros(shape)
-            global_qk_var = torch.zeros(shape)
-            global_prob_mean = torch.zeros(shape)
-            global_prob_var = torch.zeros(shape)
-
-            for layer_idx, layer in enumerate(model.transformer.h):
-                assert isinstance(layer, FalconDecoderLayer)
-                assert isinstance(layer.self_attention, FalconAttentionWrapper)
-
-                logger.info(f"Saving stats for layer {layer_idx}")
-                (
-                    global_qk_mean[layer_idx],
-                    global_qk_var[layer_idx],
-                    global_prob_mean[layer_idx],
-                    global_prob_var[layer_idx],
-                ) = _compute_layer_stats(
-                    qk_sum=layer.self_attention.qk_sum,
-                    qk_sum_sq=layer.self_attention.qk_sum_sq,
-                    qk_count=layer.self_attention.qk_count,
-                    attention_probs=layer.self_attention.attention_probs,
-                    attention_probs_sq=layer.self_attention.attention_probs_sq,
-                    attention_probs_count=layer.self_attention.attention_probs_count,
-                )
-
-            _save_wrapper_stats_to_file(
-                save_path=save_path,
-                global_qk_mean=global_qk_mean,
-                global_qk_var=global_qk_var,
-                global_prob_mean=global_prob_mean,
-                global_prob_var=global_prob_var,
-            )
-        case MptForCausalLM():
-            shape = (
-                len(model.transformer.blocks),
-                model.config.num_attention_heads,
-                sequence_length,
-                sequence_length,
-            )
-            global_qk_mean = torch.zeros(shape)
-            global_qk_var = torch.zeros(shape)
-            global_prob_mean = torch.zeros(shape)
-            global_prob_var = torch.zeros(shape)
-
-            for layer_idx, layer in enumerate(model.transformer.blocks):
-                assert isinstance(layer, MptBlock)
-                assert isinstance(layer.attn, MptAttentionWrapper)
-
-                logger.info(f"Saving stats for layer {layer_idx}")
-                (
-                    global_qk_mean[layer_idx],
-                    global_qk_var[layer_idx],
-                    global_prob_mean[layer_idx],
-                    global_prob_var[layer_idx],
-                ) = _compute_layer_stats(
-                    qk_sum=layer.attn.qk_sum,
-                    qk_sum_sq=layer.attn.qk_sum_sq,
-                    qk_count=layer.attn.qk_count,
-                    attention_probs=layer.attn.attention_probs,
-                    attention_probs_sq=layer.attn.attention_probs_sq,
-                    attention_probs_count=layer.attn.attention_probs_count,
-                )
-
-            _save_wrapper_stats_to_file(
-                save_path=save_path,
-                global_qk_mean=global_qk_mean,
-                global_qk_var=global_qk_var,
-                global_prob_mean=global_prob_mean,
-                global_prob_var=global_prob_var,
-            )
-        case Qwen2ForCausalLM():
-            global_qk_mean = torch.zeros(
-                len(model.model.layers),
-                model.config.num_attention_heads,
-                sequence_length,
-                sequence_length,
-            )
-            global_qk_var = torch.zeros(
-                len(model.model.layers),
-                model.config.num_attention_heads,
-                sequence_length,
-                sequence_length,
-            )
-            global_prob_mean = torch.zeros(
-                len(model.model.layers),
-                model.config.num_attention_heads,
-                sequence_length,
-                sequence_length,
-            )
-            for layer_idx, layer in enumerate(model.model.layers):
-                assert isinstance(layer, Qwen2DecoderLayer)
-                assert isinstance(layer.self_attn, Qwen2AttentionWrapper)
-
-                logger.info(f"Saving stats for layer {layer_idx}")
-                qk_mean = layer.self_attn.qk_sum / layer.self_attn.qk_count
-                qk_var = (
-                    layer.self_attn.qk_sum_sq / layer.self_attn.qk_count - qk_mean**2
-                )
-                global_qk_mean[layer_idx] = qk_mean
-                global_qk_var[layer_idx] = qk_var
-                global_prob_mean[layer_idx] = (
-                    layer.self_attn.attention_probs_sum
-                    / layer.self_attn.attention_probs_count
-                )
-            torch.save(
-                global_qk_mean,  # pyright: ignore[reportAttributeAccessIssue]
-                save_path / "qk_mean.pt",
-            )
-            torch.save(
-                global_qk_var,
-                save_path / "qk_var.pt",
-            )
-            torch.save(
-                global_prob_mean,
-                save_path / "attention_probs_mean.pt",
-            )
-        case Qwen3ForCausalLM():
-            global_qk_mean = torch.zeros(
-                len(model.model.layers),
-                model.config.num_attention_heads,
-                sequence_length,
-                sequence_length,
-            )
-            global_qk_var = torch.zeros(
-                len(model.model.layers),
-                model.config.num_attention_heads,
-                sequence_length,
-                sequence_length,
-            )
-            for layer_idx, layer in enumerate(model.model.layers):
-                assert isinstance(layer, Qwen3DecoderLayer)
-                assert isinstance(layer.self_attn, Qwen3AttentionWrapper)
-
-                logger.info(f"Saving stats for layer {layer_idx}")
-                qk_mean = layer.self_attn.qk_sum / layer.self_attn.qk_count
-                qk_var = (
-                    layer.self_attn.qk_sum_sq / layer.self_attn.qk_count - qk_mean**2
-                )
-                global_qk_mean[layer_idx] = qk_mean
-                global_qk_var[layer_idx] = qk_var
-            torch.save(
-                global_qk_mean,  # pyright: ignore[reportAttributeAccessIssue]
-                save_path / "qk_mean.pt",
-            )
-            torch.save(
-                global_qk_var,
-                save_path / "qk_var.pt",
-            )
-        case SmolLM3ForCausalLM():
-            global_qk_mean = torch.zeros(
-                len(model.model.layers),
-                model.config.num_attention_heads,
-                sequence_length,
-                sequence_length,
-            )
-            global_qk_var = torch.zeros(
-                len(model.model.layers),
-                model.config.num_attention_heads,
-                sequence_length,
-                sequence_length,
-            )
-            for layer_idx, layer in enumerate(model.model.layers):
-                assert isinstance(layer, SmolLM3DecoderLayer)
-                assert isinstance(layer.self_attn, SmolLM3AttentionWrapper)
-
-                logger.info(f"Saving stats for layer {layer_idx}")
-                qk_mean = layer.self_attn.qk_sum / layer.self_attn.qk_count
-                qk_var = (
-                    layer.self_attn.qk_sum_sq / layer.self_attn.qk_count - qk_mean**2
-                )
-                global_qk_mean[layer_idx] = qk_mean
-                global_qk_var[layer_idx] = qk_var
-            torch.save(
-                global_qk_mean,  # pyright: ignore[reportAttributeAccessIssue]
-                save_path / "qk_mean.pt",
-            )
-            torch.save(
-                global_qk_var,
-                save_path / "qk_var.pt",
-            )
-        case _:
-            logger.warning(
-                f"Model type {type(model)} not supported for saving wrapper statistics.",
-            )
+    torch.save(global_qk_mean, save_path / "qk_mean.pt")
+    torch.save(global_qk_var, save_path / "qk_var.pt")
+    if has_probs:
+        torch.save(global_prob_mean, save_path / "attention_probs_mean.pt")
+        torch.save(global_prob_var, save_path / "attention_probs_var.pt")
 
 
 def save_attribution_stats(

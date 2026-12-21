@@ -23,6 +23,7 @@ import numpy as np
 from numpy.typing import NDArray
 import pydantic
 import structlog
+import torch
 from tqdm import tqdm
 import typer
 
@@ -158,6 +159,54 @@ def rollout(
         scores_product = layer_scores @ scores_product
 
     return scores_product
+
+
+def rollout_last_row(
+    attention: torch.Tensor,
+    lambdas: torch.Tensor,
+) -> torch.Tensor:
+    """Return the last row of the factorized residual-aware rollout in float64."""
+    num_layers, sequence_length, _ = attention.shape
+    profile = torch.zeros(
+        sequence_length,
+        device=attention.device,
+        dtype=torch.float64,
+    )
+    profile[-1] = 1.0
+    for layer_idx in range(num_layers - 1, -1, -1):
+        attended = profile @ attention[layer_idx].double()
+        strength = lambdas[layer_idx].double()
+        profile = (1.0 - strength) * profile + strength * attended
+    return profile / profile.sum().clamp_min(1e-300)
+
+
+def rollout_last_rows(
+    attention: torch.Tensor,
+    lambdas: torch.Tensor,
+) -> torch.Tensor:
+    """Return last-row rollout profiles for batched schedules and 3D/4D kernels."""
+    batch_size, num_layers = lambdas.shape
+    sequence_length = attention.shape[-1]
+    profiles = torch.zeros(
+        batch_size,
+        sequence_length,
+        device=attention.device,
+        dtype=torch.float64,
+    )
+    profiles[:, -1] = 1.0
+    for layer_idx in range(num_layers - 1, -1, -1):
+        if attention.ndim == 3:
+            attended = profiles @ attention[layer_idx].double()
+        elif attention.ndim == 4:
+            attended = torch.bmm(
+                profiles.unsqueeze(1),
+                attention[:, layer_idx].double(),
+            ).squeeze(1)
+        else:
+            raise ValueError(f"Expected 3D or 4D attention tensor, got shape {tuple(attention.shape)}")
+        strength = lambdas[:, layer_idx].double().unsqueeze(-1)
+        profiles = (1.0 - strength) * profiles + strength * attended
+    return profiles / profiles.sum(dim=-1, keepdim=True).clamp_min(1e-300)
 
 
 @dataclass

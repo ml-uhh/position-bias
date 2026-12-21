@@ -7,13 +7,7 @@ from jaxtyping import Float
 import structlog
 import torch
 from torch import nn
-from transformers.models.bloom.modeling_bloom import BloomBlock, BloomForCausalLM
-from transformers.models.falcon.modeling_falcon import (
-    FalconDecoderLayer,
-    FalconForCausalLM,
-)
-from transformers.models.mpt.modeling_mpt import MptBlock, MptForCausalLM
-from transformers.models.qwen2.modeling_qwen2 import Qwen2DecoderLayer, Qwen2ForCausalLM
+from transformers.models.bloom.modeling_bloom import BloomForCausalLM
 import wandb
 
 from src.metrics.metrics import (
@@ -21,6 +15,7 @@ from src.metrics.metrics import (
     effective_attention_strength,
     effective_residual_strength,
 )
+from src.models.architecture import architecture_layers
 
 logger = structlog.get_logger()
 
@@ -237,88 +232,32 @@ def register_metric_hooks(  # noqa: C901, PLR0912
     ] = {}
 
     hook_handles: list[torch.utils.hooks.RemovableHandle] = []
-
-    match model:
-        case FalconForCausalLM():
-            for layer_idx, layer in enumerate(model.transformer.h):
-                assert isinstance(layer, FalconDecoderLayer)
-
-                hook_handles.extend(
-                    register_hooks(
-                        layer,
-                        layer.self_attention,
-                        batch_idx=batch_idx,
-                        layer_idx=layer_idx,
-                        get_attention=lambda output: output[0],
-                        get_residual=lambda input_data: input_data[0],
-                        hook_storage=hook_storage,
-                        metrics=metrics,
-                        norm_type=norm_type,
-                    ),
-                )
-        case BloomForCausalLM():
-            for layer_idx, layer in enumerate(model.transformer.h):
-                assert isinstance(layer, BloomBlock)
-
-                # Make sure that the path that involves dense is used:
-                assert not (
-                    layer.self_attention.pretraining_tp > 1
-                    and layer.self_attention.slow_but_exact
-                ), (
-                    "Dense layer not used in this configuration. Can not use hook to get attention output for BLOOM model."
-                )
-
-                hook_handles.extend(
-                    register_hooks(
-                        layer,
-                        layer.self_attention.dense,
-                        batch_idx=batch_idx,
-                        layer_idx=layer_idx,
-                        get_attention=lambda output: output,
-                        get_residual=lambda input_data: input_data[0],
-                        hook_storage=hook_storage,
-                        metrics=metrics,
-                        norm_type=norm_type,
-                    ),
-                )
-        case Qwen2ForCausalLM():
-            for layer_idx, layer in enumerate(model.model.layers):
-                assert isinstance(layer, Qwen2DecoderLayer)
-
-                hook_handles.extend(
-                    register_hooks(
-                        layer,
-                        layer.self_attn,
-                        batch_idx=batch_idx,
-                        layer_idx=layer_idx,
-                        get_attention=lambda output: output[0],
-                        get_residual=lambda input_data: input_data[0],
-                        hook_storage=hook_storage,
-                        metrics=metrics,
-                        norm_type=norm_type,
-                    ),
-                )
-        case MptForCausalLM():
-            for layer_idx, layer in enumerate(model.transformer.blocks):
-                assert isinstance(layer, MptBlock)
-
-                hook_handles.extend(
-                    register_hooks(
-                        layer,
-                        layer.attn,
-                        batch_idx=batch_idx,
-                        layer_idx=layer_idx,
-                        get_attention=lambda output: output[0],
-                        get_residual=lambda input_data: input_data[0],
-                        hook_storage=hook_storage,
-                        metrics=metrics,
-                        norm_type=norm_type,
-                    ),
-                )
-        case _:
-            raise TypeError(
-                f"Model type {type(model)} not supported for hook registration.",
+    if isinstance(model, BloomForCausalLM):
+        for layer in model.transformer.h:
+            assert not (
+                layer.self_attention.pretraining_tp > 1
+                and layer.self_attention.slow_but_exact
+            ), (
+                "Dense layer not used in this configuration. Can not use hook to get attention output for BLOOM model."
             )
+
+    blocks, attention_modules = architecture_layers(model)
+    for layer_idx, (layer, attention) in enumerate(
+        zip(blocks, attention_modules, strict=True),
+    ):
+        hook_handles.extend(
+            register_hooks(
+                layer,
+                attention,
+                batch_idx=batch_idx,
+                layer_idx=layer_idx,
+                get_attention=lambda output: output[0] if isinstance(output, tuple) else output,
+                get_residual=lambda input_data: input_data[0],
+                hook_storage=hook_storage,
+                metrics=metrics,
+                norm_type=norm_type,
+            ),
+        )
 
     return hook_handles
 

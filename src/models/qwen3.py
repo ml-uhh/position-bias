@@ -58,6 +58,13 @@ class Qwen3AttentionWrapper(Qwen3Attention):  # type: ignore[misc]
             (self.config.num_attention_heads, sequence_length, sequence_length),
         )
         self.qk_count = 0
+        self.attention_probs = torch.zeros(
+            (self.config.num_attention_heads, sequence_length, sequence_length),
+        )
+        self.attention_probs_sq = torch.zeros(
+            (self.config.num_attention_heads, sequence_length, sequence_length),
+        )
+        self.attention_probs_count = 0
         self.last_attention_probs: torch.Tensor | None = None
         initialize_source_contribution_state(self)
 
@@ -140,6 +147,16 @@ class Qwen3AttentionWrapper(Qwen3Attention):  # type: ignore[misc]
             sliding_window=self.sliding_window,  # diff with Llama
             **kwargs,
         )
+
+        if attn_weights is not None:
+            prob_mean = einops.reduce(
+                attn_weights.detach().cpu().float(),
+                "b h q k -> h q k",
+                "mean",
+            )
+            self.attention_probs += prob_mean
+            self.attention_probs_sq += prob_mean**2
+            self.attention_probs_count += 1
 
         if self.capture_source_projection_state:
             if attn_weights is None:

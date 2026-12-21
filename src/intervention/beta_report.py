@@ -18,6 +18,7 @@ Run, e.g.::
 from collections.abc import Callable
 import csv
 import json
+import math
 from pathlib import Path
 from typing import NamedTuple
 
@@ -121,12 +122,16 @@ def _normalize(profile: np.ndarray) -> np.ndarray:
     return profile / profile.sum()
 
 
+def _tail_width(length: int) -> int:
+    return math.ceil(0.1 * length)
+
+
 def _prefix_mass(profile: np.ndarray) -> float:
-    return float(np.sum(profile[:PREFIX_RECENCY_M]))
+    return float(np.sum(profile[: _tail_width(profile.shape[0])]))
 
 
 def _recency_mass(profile: np.ndarray) -> float:
-    return float(np.sum(profile[-PREFIX_RECENCY_M:]))
+    return float(np.sum(profile[-_tail_width(profile.shape[0]) :]))
 
 
 def _paired_bootstrap_ci(
@@ -435,9 +440,10 @@ def _compute_baseline_w1(
     num_layers: int,
     grad_profile_beta_one: np.ndarray,
 ) -> dict[str, float]:
-    identity_profile = identity_baseline(256)[-1]
-    first_token_profile = first_token_baseline(256)[-1]
-    uniform_profile = uniform_causal_baseline(256)[-1]
+    seq_len = int(grad_profile_beta_one.shape[0])
+    identity_profile = identity_baseline(seq_len)[-1]
+    first_token_profile = first_token_baseline(seq_len)[-1]
+    uniform_profile = uniform_causal_baseline(seq_len)[-1]
     attention_only_profile = _build_final_row(
         base_config,
         [1.0] * num_layers,

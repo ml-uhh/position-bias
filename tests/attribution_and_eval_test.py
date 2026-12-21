@@ -346,9 +346,9 @@ def test_load_model_setup_dataset_and_main_entry_point_mocked(
         return _tiny_qwen2()
 
     offline_ds = datasets.Dataset.from_dict({"text": ["a b c d e f g", "h i j k l m n"]}).to_iterable_dataset()
-    monkeypatch.setattr(eval_main.AutoTokenizer, "from_pretrained", fake_tok_from_pretrained)
-    monkeypatch.setattr(eval_main.AutoModelForCausalLM, "from_pretrained", fake_model_from_pretrained)
-    monkeypatch.setattr(eval_main.datasets, "load_dataset", lambda *_args, **_kwargs: offline_ds)
+    monkeypatch.setattr("src.models.architecture.AutoTokenizer.from_pretrained", fake_tok_from_pretrained)
+    monkeypatch.setattr("src.models.architecture.AutoModelForCausalLM.from_pretrained", fake_model_from_pretrained)
+    monkeypatch.setattr("src.dataset_wrapper.datasets.load_dataset", lambda *_args, **_kwargs: offline_ds)
     monkeypatch.setattr(eval_main.wandb, "init", lambda **_kwargs: wandb_events.append("init"))
     monkeypatch.setattr(eval_main.wandb, "log", lambda *_args, **_kwargs: wandb_events.append("log"))
     monkeypatch.setattr(eval_main.wandb, "finish", lambda: wandb_events.append("finish"))
