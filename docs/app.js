@@ -70,8 +70,14 @@ function ceiling(value, bounds = fineBounds) {
 
 function comparison(root, n) {
   const id = root.id + '-token';
-  root.innerHTML = '<div class="plot-tools"><div class="legend"><span>Prediction</span>' +
-    '<span class="reference">Measured</span><span class="observed">Measured overlay</span></div>' +
+  root.innerHTML = '<div class="plot-tools"><div class="legend">' +
+    '<span><svg class="swatch" viewBox="0 0 22 14" width="22" height="14" aria-hidden="true">' +
+    '<path d="M1 2.5h20" stroke="var(--blue)" stroke-width="2.4" stroke-linecap="round"/>' +
+    '<path d="M1 7h20" stroke="var(--ochre)" stroke-width="2.4" stroke-linecap="round"/>' +
+    '<path d="M1 11.5h20" stroke="var(--green)" stroke-width="2.4" stroke-linecap="round"/></svg>Prediction</span>' +
+    '<span><svg class="swatch" viewBox="0 0 22 14" width="22" height="14" aria-hidden="true">' +
+    '<path d="M1 4.5h20" stroke="#182726" stroke-width="2.4" stroke-linecap="round"/>' +
+    '<path d="M1 9.5h20" stroke="#182726" stroke-width="1.8" stroke-dasharray="4.5 3.25"/></svg>Measured</span></div>' +
     '<div class="scale" role="group" aria-label="Vertical scale">' +
     '<button type="button" data-scale="separate" aria-pressed="true">Per panel</button>' +
     '<button type="button" data-scale="linear" aria-pressed="false">Linear</button>' +
@@ -196,7 +202,6 @@ function comparison(root, n) {
     if (!profiles) return;
     // Keep the shared linear axis fixed across Falcon playback, including the initial point mass.
     const sharedLinearLimit = scaleMode === 'linear' ? (root.id === 'falcon' ? 1 : ceiling(Math.max(...Object.values(profiles).flat()))) : null;
-    root.querySelector('.observed').style.visibility = distances ? 'visible' : 'hidden';
     root.querySelector('.reading span').textContent = 'Influence by input position · ' + scaleLabels[scaleMode];
     panels.forEach(panel => panel.draw(scaleMode, sharedLinearLimit));
     showPosition();
