@@ -79,14 +79,10 @@ standard Hugging Face cache (or `HF_HOME` if exported). Set `HF_TOKEN` or run
 Every experiment uses static, Pydantic-validated YAML configs under `config/`
 (organized symmetrically by model family, dataset, and sequence length):
 
-- `config/empirical/example.yaml`: 10-batch smoke config for `src.main` with
-  attention stats, QK stats, and hidden-state attribution enabled.
 - `config/empirical/{alibi,rope}/{fineweb-edu,dclm-baseline,wikipedia}/256/<model>.yaml`:
   30 `EvalConfig` files for the 256-token experiments (`1000` prompts).
 - `config/empirical/{alibi,rope}/wikipedia/2048/<model>.yaml`:
   10 `EvalConfig` files for the 2048-token Wikipedia context experiment.
-- `config/rollout/example.yaml`: standalone theoretical rollout example for
-  `src.rollout.main`.
 - `config/rollout/alibi/{256,2048}/<model>.yaml`: 10 ALiBi `ModelConfig` files
   containing each model's exact slopes and baseline custom schedules.
 - `config/rollout/rope/{256,2048}/<model>.yaml`: 10 matching
@@ -123,9 +119,8 @@ steps whose output files already exist:
 Run individual experiments directly via `uv run -m src.<module>`:
 
 ```bash
-# Standalone measurement / theoretical rollout examples
-uv run -m src.main config/empirical/example.yaml
-uv run -m src.rollout.main config/rollout/example.yaml
+# Standalone theoretical rollout
+uv run -m src.rollout.main config/rollout/alibi/256/falcon-rw-7b.yaml
 
 # Output-probability attribution for one model and dataset
 uv run -m src.attribution.main \
@@ -235,7 +230,7 @@ uv run ty check src/ tests/
 
 The test suite checks source-contribution kernels, rollout normalization,
 blank-out evaluation, norm-Shapley calibration, attention-branch intervention
-semantics, all 62 committed YAML configs, and shell runner syntax without
+semantics, all 60 committed YAML configs, and shell runner syntax without
 downloading model weights.
 
 ## Contributing

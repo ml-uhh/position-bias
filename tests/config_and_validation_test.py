@@ -39,22 +39,15 @@ def _assert_causal_row_stochastic(matrix: np.ndarray) -> None:
 
 
 def test_all_committed_configs_load_and_validate() -> None:  # noqa: PLR0915
-    """Validate all 62 committed YAML configs and assert legacy manifests are removed."""
+    """Validate all 60 committed YAML configs and assert legacy manifests are removed."""
     assert not Path("config/paper.json").exists()
     assert not Path("config/alibi_rollout").exists()
 
     validated: set[Path] = set()
     paper_models = DEFAULT_PAPER_RENDER_CONFIG.models
 
-    # 1. Empirical example + 40 per-(model, dataset, sequence_length) configs
-    emp_example = Path("config/empirical/example.yaml")
-    emp_example_cfg = load_config(emp_example, EvalConfig)
-    assert emp_example_cfg.enable_attention_stats is True
-    assert emp_example_cfg.enable_attribution is True
-    assert emp_example_cfg.enable_qk_stats is True
-    validated.add(emp_example)
-
-    emp_paths = sorted(p for p in Path("config/empirical").rglob("*.yaml") if p != emp_example)
+    # 1. 40 per-(model, dataset, sequence_length) empirical configs
+    emp_paths = sorted(Path("config/empirical").rglob("*.yaml"))
     assert len(emp_paths) == 40
     rope_model_ids: dict[str, str] = {}
     for path in emp_paths:
@@ -76,15 +69,7 @@ def test_all_committed_configs_load_and_validate() -> None:  # noqa: PLR0915
             rope_model_ids[model_name] = cfg.hf_model_config.model_id
         validated.add(path)
 
-    # 2. Rollout example + 10 ALiBi rollout configs
-    rollout_example = Path("config/rollout/example.yaml")
-    rollout_example_cfg = load_config(rollout_example, ModelConfig)
-    example_results = compute_model_results(
-        rollout_example_cfg.model_copy(update={"num_layers": 2})
-    )
-    _assert_causal_row_stochastic(example_results.scores_product)
-    validated.add(rollout_example)
-
+    # 2. 10 ALiBi rollout configs
     alibi_paths = sorted(Path("config/rollout/alibi").rglob("*.yaml"))
     assert len(alibi_paths) == 10
     for path in alibi_paths:
@@ -151,7 +136,7 @@ def test_all_committed_configs_load_and_validate() -> None:  # noqa: PLR0915
     # Zero unvalidated files anywhere under config/
     all_config_files = {p for p in Path("config").rglob("*") if p.is_file()}
     assert validated == all_config_files
-    assert len(validated) == 62
+    assert len(validated) == 60
 
 
 def test_shell_runner_scripts_syntax_and_referenced_configs() -> None:

@@ -4,9 +4,6 @@ set -euo pipefail
 # Measure corpus-mean final-output probability attribution profiles across all
 # 10 models (5 ALiBi + 5 RoPE) using the per-(model, dataset, sequence_length)
 # YAML configs under config/empirical/.
-#
-# For the standalone hidden-state/QK/attention-stats runner, invoke:
-#   uv run -m src.main config/empirical/example.yaml
 
 run_attribution() {
   local config="$1"
