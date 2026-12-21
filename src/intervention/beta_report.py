@@ -10,7 +10,7 @@ Run, e.g.::
 
     uv run -m src.intervention.beta_report \
         --root results/intervention \
-        --baseline-rollout-config config/rollout/alibi/mpt-7b-256.yaml \
+        --baseline-rollout-config config/rollout/alibi/256/mpt-7b.yaml \
         --bootstrap-samples 1000 --seed 42
 
 """
@@ -37,7 +37,7 @@ from src.util.pydantic import load_config
 logger = structlog.get_logger()
 
 DEFAULT_ROOT = Path("results/intervention")
-DEFAULT_BASELINE_ROLLOUT_CONFIG = Path("config/rollout/alibi/mpt-7b-256.yaml")
+DEFAULT_BASELINE_ROLLOUT_CONFIG = Path("config/rollout/alibi/256/mpt-7b.yaml")
 DEFAULT_BOOTSTRAP_SAMPLES = 1000
 DEFAULT_BETAS = (0.8, 1.0, 1.2)
 PREFIX_RECENCY_M = 26  # ceil(0.1 * 256)

@@ -1,0 +1,7 @@
+sequence_length: 256
+num_layers: 36
+model_id: HuggingFaceTB/SmolLM3-3B-Base
+variant_set: paper
+query_chunk_size: 16
+checkpoint_every: 25
+save_dir: ./results/rollout/rope/256/smollm3-3b-base/

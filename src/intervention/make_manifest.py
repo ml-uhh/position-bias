@@ -10,7 +10,7 @@ Run, e.g.::
 
     CUDA_VISIBLE_DEVICES=0 uv run --env-file .env \
         -m src.intervention.make_manifest \
-        --config config/empirical/alibi/fineweb-edu/mpt-7b-256.yaml \
+        --config config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml \
         --num-prompts 128 --seed 42 \
         --output results/intervention/prompt_manifest.pt
 

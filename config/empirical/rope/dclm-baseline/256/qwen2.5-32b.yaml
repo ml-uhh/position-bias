@@ -1,0 +1,29 @@
+num_batches: 1000
+batch_size: 1
+num_workers: 0
+sequence_length: 256
+save_path: ./results
+hf_model_config:
+  model_id: Qwen/Qwen2.5-32B
+  cache_dir: null
+  device_map: auto
+dataset_config:
+  dataset_name: dclm-baseline
+  repo_id: mlfoundations/dclm-baseline-1.0
+  sample: null
+  revision: null
+  split: train
+  streaming: true
+wandb_config:
+  project: position-bias
+  dir: ./wandb/dclm-baseline/256/qwen2.5-32b
+  name: qwen2.5-32b-dclm-baseline-256
+  tags:
+  - qwen2.5-32b
+  - rope
+  - dclm-baseline
+  group: rope
+  job_type: evaluating
+enable_attention_stats: false
+enable_attribution: false
+enable_qk_stats: false

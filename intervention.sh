@@ -62,11 +62,11 @@ run_rope_intervention() {
 }
 
 # ALiBi models
-run_alibi_intervention config/empirical/alibi/fineweb-edu/bloom-7b1-256.yaml config/rollout/alibi/bloom-7b1-256.yaml results/intervention/bloom-7b1
-run_alibi_intervention config/empirical/alibi/fineweb-edu/mpt-7b-256.yaml config/rollout/alibi/mpt-7b-256.yaml results/intervention/mpt-7b
-run_alibi_intervention config/empirical/alibi/fineweb-edu/falcon-rw-7b-256.yaml config/rollout/alibi/falcon-rw-7b-256.yaml results/intervention/falcon-rw-7b
+run_alibi_intervention config/empirical/alibi/fineweb-edu/256/bloom-7b1.yaml config/rollout/alibi/256/bloom-7b1.yaml results/intervention/bloom-7b1
+run_alibi_intervention config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml config/rollout/alibi/256/mpt-7b.yaml results/intervention/mpt-7b
+run_alibi_intervention config/empirical/alibi/fineweb-edu/256/falcon-rw-7b.yaml config/rollout/alibi/256/falcon-rw-7b.yaml results/intervention/falcon-rw-7b
 
 # RoPE models
-run_rope_intervention config/empirical/rope/fineweb-edu/qwen2.5-7b-256.yaml results/fineweb-edu/256/qwen2.5-7b/rollout/forward_source_profiles.npz results/intervention/qwen2.5-7b
-run_rope_intervention config/empirical/rope/fineweb-edu/qwen3-8b-base-256.yaml results/fineweb-edu/256/qwen3-8b-base/rollout/forward_source_profiles.npz results/intervention/qwen3-8b-base
-run_rope_intervention config/empirical/rope/fineweb-edu/smollm3-3b-base-256.yaml results/fineweb-edu/256/smollm3-3b-base/rollout/forward_source_profiles.npz results/intervention/smollm3-3b-base
+run_rope_intervention config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml results/fineweb-edu/256/qwen2.5-7b/rollout/forward_source_profiles.npz results/intervention/qwen2.5-7b
+run_rope_intervention config/empirical/rope/fineweb-edu/256/qwen3-8b-base.yaml results/fineweb-edu/256/qwen3-8b-base/rollout/forward_source_profiles.npz results/intervention/qwen3-8b-base
+run_rope_intervention config/empirical/rope/fineweb-edu/256/smollm3-3b-base.yaml results/fineweb-edu/256/smollm3-3b-base/rollout/forward_source_profiles.npz results/intervention/smollm3-3b-base

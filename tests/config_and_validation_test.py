@@ -62,9 +62,10 @@ def test_all_committed_configs_load_and_validate() -> None:
     rope_model_ids: dict[str, str] = {}
     for path in emp_paths:
         cfg = load_config(path, EvalConfig)
-        family, dataset = path.parts[2], path.parts[3]
-        stem = path.stem
-        model_name, length_str = stem.rsplit("-", 1)
+        family, dataset, length_str = path.parts[2], path.parts[3], path.parts[4]
+        assert length_str in ("256", "2048")
+        model_name = path.stem
+        assert not model_name.endswith(("-256", "-2048"))
         expected_len = int(length_str)
         assert model_name in paper_models
         assert paper_models[model_name].family == family
@@ -85,11 +86,14 @@ def test_all_committed_configs_load_and_validate() -> None:
     _assert_causal_row_stochastic(example_results.scores_product)
     validated.add(rollout_example)
 
-    alibi_paths = sorted(Path("config/rollout/alibi").glob("*.yaml"))
+    alibi_paths = sorted(Path("config/rollout/alibi").rglob("*.yaml"))
     assert len(alibi_paths) == 10
     for path in alibi_paths:
         cfg = load_config(path, ModelConfig)
-        model_name, length_str = path.stem.rsplit("-", 1)
+        length_str = path.parts[3]
+        assert length_str in ("256", "2048")
+        model_name = path.stem
+        assert not model_name.endswith(("-256", "-2048"))
         expected_len = int(length_str)
         assert paper_models[model_name].family == "alibi"
         assert cfg.sequence_length == expected_len
@@ -130,11 +134,14 @@ def test_all_committed_configs_load_and_validate() -> None:
         validated.add(path)
 
     # 3. 10 RoPE rollout configs
-    rope_paths = sorted(Path("config/rollout/rope").glob("*.yaml"))
+    rope_paths = sorted(Path("config/rollout/rope").rglob("*.yaml"))
     assert len(rope_paths) == 10
     for path in rope_paths:
         cfg = load_config(path, RopeRolloutConfig)
-        model_name, length_str = path.stem.rsplit("-", 1)
+        length_str = path.parts[3]
+        assert length_str in ("256", "2048")
+        model_name = path.stem
+        assert not model_name.endswith(("-256", "-2048"))
         expected_len = int(length_str)
         assert paper_models[model_name].family == "rope"
         assert cfg.sequence_length == expected_len

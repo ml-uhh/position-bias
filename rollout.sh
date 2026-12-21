@@ -112,121 +112,121 @@ run_blankout() {
 # 1. Main 256-token rollouts and approximation ladders
 # ---------------------------------------------------------------------------
 # ALiBi (writes both rollout metrics and approximation_metrics.csv)
-run_alibi_rollout config/empirical/alibi/fineweb-edu/falcon-rw-7b-256.yaml config/rollout/alibi/falcon-rw-7b-256.yaml results/fineweb-edu/256/falcon-rw-7b/attribution/output_prob_input_grad_l2_mean.npy results/fineweb-edu/256/falcon-rw-7b/rollout
-run_alibi_rollout config/empirical/alibi/fineweb-edu/mpt-7b-256.yaml config/rollout/alibi/mpt-7b-256.yaml results/fineweb-edu/256/mpt-7b/attribution/output_prob_input_grad_l2_mean.npy results/fineweb-edu/256/mpt-7b/rollout
-run_alibi_rollout config/empirical/alibi/fineweb-edu/mpt-30b-256.yaml config/rollout/alibi/mpt-30b-256.yaml results/fineweb-edu/256/mpt-30b/attribution/output_prob_input_grad_l2_mean.npy results/fineweb-edu/256/mpt-30b/rollout
-run_alibi_rollout config/empirical/alibi/fineweb-edu/bloom-7b1-256.yaml config/rollout/alibi/bloom-7b1-256.yaml results/fineweb-edu/256/bloom-7b1/attribution/output_prob_input_grad_l2_mean.npy results/fineweb-edu/256/bloom-7b1/rollout
-run_alibi_rollout config/empirical/alibi/fineweb-edu/bloom-176b-256.yaml config/rollout/alibi/bloom-176b-256.yaml results/fineweb-edu/256/bloom-176b/attribution/output_prob_input_grad_l2_mean.npy results/fineweb-edu/256/bloom-176b/rollout
+run_alibi_rollout config/empirical/alibi/fineweb-edu/256/falcon-rw-7b.yaml config/rollout/alibi/256/falcon-rw-7b.yaml results/fineweb-edu/256/falcon-rw-7b/attribution/output_prob_input_grad_l2_mean.npy results/fineweb-edu/256/falcon-rw-7b/rollout
+run_alibi_rollout config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml config/rollout/alibi/256/mpt-7b.yaml results/fineweb-edu/256/mpt-7b/attribution/output_prob_input_grad_l2_mean.npy results/fineweb-edu/256/mpt-7b/rollout
+run_alibi_rollout config/empirical/alibi/fineweb-edu/256/mpt-30b.yaml config/rollout/alibi/256/mpt-30b.yaml results/fineweb-edu/256/mpt-30b/attribution/output_prob_input_grad_l2_mean.npy results/fineweb-edu/256/mpt-30b/rollout
+run_alibi_rollout config/empirical/alibi/fineweb-edu/256/bloom-7b1.yaml config/rollout/alibi/256/bloom-7b1.yaml results/fineweb-edu/256/bloom-7b1/attribution/output_prob_input_grad_l2_mean.npy results/fineweb-edu/256/bloom-7b1/rollout
+run_alibi_rollout config/empirical/alibi/fineweb-edu/256/bloom-176b.yaml config/rollout/alibi/256/bloom-176b.yaml results/fineweb-edu/256/bloom-176b/attribution/output_prob_input_grad_l2_mean.npy results/fineweb-edu/256/bloom-176b/rollout
 
-run_alibi_rollout config/empirical/alibi/dclm-baseline/falcon-rw-7b-256.yaml config/rollout/alibi/falcon-rw-7b-256.yaml results/dclm-baseline/256/falcon-rw-7b/attribution/output_prob_input_grad_l2_mean.npy results/dclm-baseline/256/falcon-rw-7b/rollout
-run_alibi_rollout config/empirical/alibi/dclm-baseline/mpt-7b-256.yaml config/rollout/alibi/mpt-7b-256.yaml results/dclm-baseline/256/mpt-7b/attribution/output_prob_input_grad_l2_mean.npy results/dclm-baseline/256/mpt-7b/rollout
-run_alibi_rollout config/empirical/alibi/dclm-baseline/mpt-30b-256.yaml config/rollout/alibi/mpt-30b-256.yaml results/dclm-baseline/256/mpt-30b/attribution/output_prob_input_grad_l2_mean.npy results/dclm-baseline/256/mpt-30b/rollout
-run_alibi_rollout config/empirical/alibi/dclm-baseline/bloom-7b1-256.yaml config/rollout/alibi/bloom-7b1-256.yaml results/dclm-baseline/256/bloom-7b1/attribution/output_prob_input_grad_l2_mean.npy results/dclm-baseline/256/bloom-7b1/rollout
-run_alibi_rollout config/empirical/alibi/dclm-baseline/bloom-176b-256.yaml config/rollout/alibi/bloom-176b-256.yaml results/dclm-baseline/256/bloom-176b/attribution/output_prob_input_grad_l2_mean.npy results/dclm-baseline/256/bloom-176b/rollout
+run_alibi_rollout config/empirical/alibi/dclm-baseline/256/falcon-rw-7b.yaml config/rollout/alibi/256/falcon-rw-7b.yaml results/dclm-baseline/256/falcon-rw-7b/attribution/output_prob_input_grad_l2_mean.npy results/dclm-baseline/256/falcon-rw-7b/rollout
+run_alibi_rollout config/empirical/alibi/dclm-baseline/256/mpt-7b.yaml config/rollout/alibi/256/mpt-7b.yaml results/dclm-baseline/256/mpt-7b/attribution/output_prob_input_grad_l2_mean.npy results/dclm-baseline/256/mpt-7b/rollout
+run_alibi_rollout config/empirical/alibi/dclm-baseline/256/mpt-30b.yaml config/rollout/alibi/256/mpt-30b.yaml results/dclm-baseline/256/mpt-30b/attribution/output_prob_input_grad_l2_mean.npy results/dclm-baseline/256/mpt-30b/rollout
+run_alibi_rollout config/empirical/alibi/dclm-baseline/256/bloom-7b1.yaml config/rollout/alibi/256/bloom-7b1.yaml results/dclm-baseline/256/bloom-7b1/attribution/output_prob_input_grad_l2_mean.npy results/dclm-baseline/256/bloom-7b1/rollout
+run_alibi_rollout config/empirical/alibi/dclm-baseline/256/bloom-176b.yaml config/rollout/alibi/256/bloom-176b.yaml results/dclm-baseline/256/bloom-176b/attribution/output_prob_input_grad_l2_mean.npy results/dclm-baseline/256/bloom-176b/rollout
 
-run_alibi_rollout config/empirical/alibi/wikipedia/falcon-rw-7b-256.yaml config/rollout/alibi/falcon-rw-7b-256.yaml results/wikipedia/256/falcon-rw-7b/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/256/falcon-rw-7b/rollout
-run_alibi_rollout config/empirical/alibi/wikipedia/mpt-7b-256.yaml config/rollout/alibi/mpt-7b-256.yaml results/wikipedia/256/mpt-7b/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/256/mpt-7b/rollout
-run_alibi_rollout config/empirical/alibi/wikipedia/mpt-30b-256.yaml config/rollout/alibi/mpt-30b-256.yaml results/wikipedia/256/mpt-30b/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/256/mpt-30b/rollout
-run_alibi_rollout config/empirical/alibi/wikipedia/bloom-7b1-256.yaml config/rollout/alibi/bloom-7b1-256.yaml results/wikipedia/256/bloom-7b1/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/256/bloom-7b1/rollout
-run_alibi_rollout config/empirical/alibi/wikipedia/bloom-176b-256.yaml config/rollout/alibi/bloom-176b-256.yaml results/wikipedia/256/bloom-176b/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/256/bloom-176b/rollout
+run_alibi_rollout config/empirical/alibi/wikipedia/256/falcon-rw-7b.yaml config/rollout/alibi/256/falcon-rw-7b.yaml results/wikipedia/256/falcon-rw-7b/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/256/falcon-rw-7b/rollout
+run_alibi_rollout config/empirical/alibi/wikipedia/256/mpt-7b.yaml config/rollout/alibi/256/mpt-7b.yaml results/wikipedia/256/mpt-7b/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/256/mpt-7b/rollout
+run_alibi_rollout config/empirical/alibi/wikipedia/256/mpt-30b.yaml config/rollout/alibi/256/mpt-30b.yaml results/wikipedia/256/mpt-30b/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/256/mpt-30b/rollout
+run_alibi_rollout config/empirical/alibi/wikipedia/256/bloom-7b1.yaml config/rollout/alibi/256/bloom-7b1.yaml results/wikipedia/256/bloom-7b1/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/256/bloom-7b1/rollout
+run_alibi_rollout config/empirical/alibi/wikipedia/256/bloom-176b.yaml config/rollout/alibi/256/bloom-176b.yaml results/wikipedia/256/bloom-176b/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/256/bloom-176b/rollout
 
 # RoPE (paper variant set + approximation ladder)
-run_rope_rollout config/empirical/rope/fineweb-edu/qwen2.5-7b-256.yaml config/rollout/rope/qwen2.5-7b-256.yaml results/fineweb-edu/256/qwen2.5-7b/attribution/output_prob_input_grad_l2_mean.npy results/fineweb-edu/256/qwen2.5-7b/rollout
-run_rope_rollout config/empirical/rope/fineweb-edu/qwen2.5-32b-256.yaml config/rollout/rope/qwen2.5-32b-256.yaml results/fineweb-edu/256/qwen2.5-32b/attribution/output_prob_input_grad_l2_mean.npy results/fineweb-edu/256/qwen2.5-32b/rollout
-run_rope_rollout config/empirical/rope/fineweb-edu/qwen2.5-72b-256.yaml config/rollout/rope/qwen2.5-72b-256.yaml results/fineweb-edu/256/qwen2.5-72b/attribution/output_prob_input_grad_l2_mean.npy results/fineweb-edu/256/qwen2.5-72b/rollout
-run_rope_rollout config/empirical/rope/fineweb-edu/qwen3-8b-base-256.yaml config/rollout/rope/qwen3-8b-base-256.yaml results/fineweb-edu/256/qwen3-8b-base/attribution/output_prob_input_grad_l2_mean.npy results/fineweb-edu/256/qwen3-8b-base/rollout
-run_rope_rollout config/empirical/rope/fineweb-edu/smollm3-3b-base-256.yaml config/rollout/rope/smollm3-3b-base-256.yaml results/fineweb-edu/256/smollm3-3b-base/attribution/output_prob_input_grad_l2_mean.npy results/fineweb-edu/256/smollm3-3b-base/rollout
+run_rope_rollout config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml config/rollout/rope/256/qwen2.5-7b.yaml results/fineweb-edu/256/qwen2.5-7b/attribution/output_prob_input_grad_l2_mean.npy results/fineweb-edu/256/qwen2.5-7b/rollout
+run_rope_rollout config/empirical/rope/fineweb-edu/256/qwen2.5-32b.yaml config/rollout/rope/256/qwen2.5-32b.yaml results/fineweb-edu/256/qwen2.5-32b/attribution/output_prob_input_grad_l2_mean.npy results/fineweb-edu/256/qwen2.5-32b/rollout
+run_rope_rollout config/empirical/rope/fineweb-edu/256/qwen2.5-72b.yaml config/rollout/rope/256/qwen2.5-72b.yaml results/fineweb-edu/256/qwen2.5-72b/attribution/output_prob_input_grad_l2_mean.npy results/fineweb-edu/256/qwen2.5-72b/rollout
+run_rope_rollout config/empirical/rope/fineweb-edu/256/qwen3-8b-base.yaml config/rollout/rope/256/qwen3-8b-base.yaml results/fineweb-edu/256/qwen3-8b-base/attribution/output_prob_input_grad_l2_mean.npy results/fineweb-edu/256/qwen3-8b-base/rollout
+run_rope_rollout config/empirical/rope/fineweb-edu/256/smollm3-3b-base.yaml config/rollout/rope/256/smollm3-3b-base.yaml results/fineweb-edu/256/smollm3-3b-base/attribution/output_prob_input_grad_l2_mean.npy results/fineweb-edu/256/smollm3-3b-base/rollout
 
-run_rope_rollout config/empirical/rope/dclm-baseline/qwen2.5-7b-256.yaml config/rollout/rope/qwen2.5-7b-256.yaml results/dclm-baseline/256/qwen2.5-7b/attribution/output_prob_input_grad_l2_mean.npy results/dclm-baseline/256/qwen2.5-7b/rollout
-run_rope_rollout config/empirical/rope/dclm-baseline/qwen2.5-32b-256.yaml config/rollout/rope/qwen2.5-32b-256.yaml results/dclm-baseline/256/qwen2.5-32b/attribution/output_prob_input_grad_l2_mean.npy results/dclm-baseline/256/qwen2.5-32b/rollout
-run_rope_rollout config/empirical/rope/dclm-baseline/qwen2.5-72b-256.yaml config/rollout/rope/qwen2.5-72b-256.yaml results/dclm-baseline/256/qwen2.5-72b/attribution/output_prob_input_grad_l2_mean.npy results/dclm-baseline/256/qwen2.5-72b/rollout
-run_rope_rollout config/empirical/rope/dclm-baseline/qwen3-8b-base-256.yaml config/rollout/rope/qwen3-8b-base-256.yaml results/dclm-baseline/256/qwen3-8b-base/attribution/output_prob_input_grad_l2_mean.npy results/dclm-baseline/256/qwen3-8b-base/rollout
-run_rope_rollout config/empirical/rope/dclm-baseline/smollm3-3b-base-256.yaml config/rollout/rope/smollm3-3b-base-256.yaml results/dclm-baseline/256/smollm3-3b-base/attribution/output_prob_input_grad_l2_mean.npy results/dclm-baseline/256/smollm3-3b-base/rollout
+run_rope_rollout config/empirical/rope/dclm-baseline/256/qwen2.5-7b.yaml config/rollout/rope/256/qwen2.5-7b.yaml results/dclm-baseline/256/qwen2.5-7b/attribution/output_prob_input_grad_l2_mean.npy results/dclm-baseline/256/qwen2.5-7b/rollout
+run_rope_rollout config/empirical/rope/dclm-baseline/256/qwen2.5-32b.yaml config/rollout/rope/256/qwen2.5-32b.yaml results/dclm-baseline/256/qwen2.5-32b/attribution/output_prob_input_grad_l2_mean.npy results/dclm-baseline/256/qwen2.5-32b/rollout
+run_rope_rollout config/empirical/rope/dclm-baseline/256/qwen2.5-72b.yaml config/rollout/rope/256/qwen2.5-72b.yaml results/dclm-baseline/256/qwen2.5-72b/attribution/output_prob_input_grad_l2_mean.npy results/dclm-baseline/256/qwen2.5-72b/rollout
+run_rope_rollout config/empirical/rope/dclm-baseline/256/qwen3-8b-base.yaml config/rollout/rope/256/qwen3-8b-base.yaml results/dclm-baseline/256/qwen3-8b-base/attribution/output_prob_input_grad_l2_mean.npy results/dclm-baseline/256/qwen3-8b-base/rollout
+run_rope_rollout config/empirical/rope/dclm-baseline/256/smollm3-3b-base.yaml config/rollout/rope/256/smollm3-3b-base.yaml results/dclm-baseline/256/smollm3-3b-base/attribution/output_prob_input_grad_l2_mean.npy results/dclm-baseline/256/smollm3-3b-base/rollout
 
-run_rope_rollout config/empirical/rope/wikipedia/qwen2.5-7b-256.yaml config/rollout/rope/qwen2.5-7b-256.yaml results/wikipedia/256/qwen2.5-7b/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/256/qwen2.5-7b/rollout
-run_rope_rollout config/empirical/rope/wikipedia/qwen2.5-32b-256.yaml config/rollout/rope/qwen2.5-32b-256.yaml results/wikipedia/256/qwen2.5-32b/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/256/qwen2.5-32b/rollout
-run_rope_rollout config/empirical/rope/wikipedia/qwen2.5-72b-256.yaml config/rollout/rope/qwen2.5-72b-256.yaml results/wikipedia/256/qwen2.5-72b/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/256/qwen2.5-72b/rollout
-run_rope_rollout config/empirical/rope/wikipedia/qwen3-8b-base-256.yaml config/rollout/rope/qwen3-8b-base-256.yaml results/wikipedia/256/qwen3-8b-base/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/256/qwen3-8b-base/rollout
-run_rope_rollout config/empirical/rope/wikipedia/smollm3-3b-base-256.yaml config/rollout/rope/smollm3-3b-base-256.yaml results/wikipedia/256/smollm3-3b-base/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/256/smollm3-3b-base/rollout
+run_rope_rollout config/empirical/rope/wikipedia/256/qwen2.5-7b.yaml config/rollout/rope/256/qwen2.5-7b.yaml results/wikipedia/256/qwen2.5-7b/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/256/qwen2.5-7b/rollout
+run_rope_rollout config/empirical/rope/wikipedia/256/qwen2.5-32b.yaml config/rollout/rope/256/qwen2.5-32b.yaml results/wikipedia/256/qwen2.5-32b/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/256/qwen2.5-32b/rollout
+run_rope_rollout config/empirical/rope/wikipedia/256/qwen2.5-72b.yaml config/rollout/rope/256/qwen2.5-72b.yaml results/wikipedia/256/qwen2.5-72b/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/256/qwen2.5-72b/rollout
+run_rope_rollout config/empirical/rope/wikipedia/256/qwen3-8b-base.yaml config/rollout/rope/256/qwen3-8b-base.yaml results/wikipedia/256/qwen3-8b-base/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/256/qwen3-8b-base/rollout
+run_rope_rollout config/empirical/rope/wikipedia/256/smollm3-3b-base.yaml config/rollout/rope/256/smollm3-3b-base.yaml results/wikipedia/256/smollm3-3b-base/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/256/smollm3-3b-base/rollout
 
 # ---------------------------------------------------------------------------
 # 2. Long-context 2048-token Wikipedia rollouts
 # ---------------------------------------------------------------------------
-run_alibi_rollout config/empirical/alibi/wikipedia/falcon-rw-7b-2048.yaml config/rollout/alibi/falcon-rw-7b-2048.yaml results/wikipedia/2048/falcon-rw-7b/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/2048/falcon-rw-7b/rollout
-run_alibi_rollout config/empirical/alibi/wikipedia/mpt-7b-2048.yaml config/rollout/alibi/mpt-7b-2048.yaml results/wikipedia/2048/mpt-7b/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/2048/mpt-7b/rollout
-run_alibi_rollout config/empirical/alibi/wikipedia/mpt-30b-2048.yaml config/rollout/alibi/mpt-30b-2048.yaml results/wikipedia/2048/mpt-30b/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/2048/mpt-30b/rollout
-run_alibi_rollout config/empirical/alibi/wikipedia/bloom-7b1-2048.yaml config/rollout/alibi/bloom-7b1-2048.yaml results/wikipedia/2048/bloom-7b1/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/2048/bloom-7b1/rollout
-run_alibi_rollout config/empirical/alibi/wikipedia/bloom-176b-2048.yaml config/rollout/alibi/bloom-176b-2048.yaml results/wikipedia/2048/bloom-176b/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/2048/bloom-176b/rollout
+run_alibi_rollout config/empirical/alibi/wikipedia/2048/falcon-rw-7b.yaml config/rollout/alibi/2048/falcon-rw-7b.yaml results/wikipedia/2048/falcon-rw-7b/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/2048/falcon-rw-7b/rollout
+run_alibi_rollout config/empirical/alibi/wikipedia/2048/mpt-7b.yaml config/rollout/alibi/2048/mpt-7b.yaml results/wikipedia/2048/mpt-7b/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/2048/mpt-7b/rollout
+run_alibi_rollout config/empirical/alibi/wikipedia/2048/mpt-30b.yaml config/rollout/alibi/2048/mpt-30b.yaml results/wikipedia/2048/mpt-30b/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/2048/mpt-30b/rollout
+run_alibi_rollout config/empirical/alibi/wikipedia/2048/bloom-7b1.yaml config/rollout/alibi/2048/bloom-7b1.yaml results/wikipedia/2048/bloom-7b1/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/2048/bloom-7b1/rollout
+run_alibi_rollout config/empirical/alibi/wikipedia/2048/bloom-176b.yaml config/rollout/alibi/2048/bloom-176b.yaml results/wikipedia/2048/bloom-176b/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/2048/bloom-176b/rollout
 
-run_rope_rollout config/empirical/rope/wikipedia/qwen2.5-7b-2048.yaml config/rollout/rope/qwen2.5-7b-2048.yaml results/wikipedia/2048/qwen2.5-7b/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/2048/qwen2.5-7b/rollout
-run_rope_rollout config/empirical/rope/wikipedia/qwen2.5-32b-2048.yaml config/rollout/rope/qwen2.5-32b-2048.yaml results/wikipedia/2048/qwen2.5-32b/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/2048/qwen2.5-32b/rollout
-run_rope_rollout config/empirical/rope/wikipedia/qwen2.5-72b-2048.yaml config/rollout/rope/qwen2.5-72b-2048.yaml results/wikipedia/2048/qwen2.5-72b/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/2048/qwen2.5-72b/rollout
-run_rope_rollout config/empirical/rope/wikipedia/qwen3-8b-base-2048.yaml config/rollout/rope/qwen3-8b-base-2048.yaml results/wikipedia/2048/qwen3-8b-base/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/2048/qwen3-8b-base/rollout
-run_rope_rollout config/empirical/rope/wikipedia/smollm3-3b-base-2048.yaml config/rollout/rope/smollm3-3b-base-2048.yaml results/wikipedia/2048/smollm3-3b-base/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/2048/smollm3-3b-base/rollout
+run_rope_rollout config/empirical/rope/wikipedia/2048/qwen2.5-7b.yaml config/rollout/rope/2048/qwen2.5-7b.yaml results/wikipedia/2048/qwen2.5-7b/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/2048/qwen2.5-7b/rollout
+run_rope_rollout config/empirical/rope/wikipedia/2048/qwen2.5-32b.yaml config/rollout/rope/2048/qwen2.5-32b.yaml results/wikipedia/2048/qwen2.5-32b/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/2048/qwen2.5-32b/rollout
+run_rope_rollout config/empirical/rope/wikipedia/2048/qwen2.5-72b.yaml config/rollout/rope/2048/qwen2.5-72b.yaml results/wikipedia/2048/qwen2.5-72b/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/2048/qwen2.5-72b/rollout
+run_rope_rollout config/empirical/rope/wikipedia/2048/qwen3-8b-base.yaml config/rollout/rope/2048/qwen3-8b-base.yaml results/wikipedia/2048/qwen3-8b-base/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/2048/qwen3-8b-base/rollout
+run_rope_rollout config/empirical/rope/wikipedia/2048/smollm3-3b-base.yaml config/rollout/rope/2048/smollm3-3b-base.yaml results/wikipedia/2048/smollm3-3b-base/attribution/output_prob_input_grad_l2_mean.npy results/wikipedia/2048/smollm3-3b-base/rollout
 
 # ---------------------------------------------------------------------------
 # 3. RoPE mixing-schedule diagnostic ablation (FineWeb-Edu, n=256)
 #    (ALiBi reuses rollout/metrics.csv from section 1.)
 # ---------------------------------------------------------------------------
-run_rope_diagnostic config/empirical/rope/fineweb-edu/qwen2.5-7b-256.yaml config/rollout/rope/qwen2.5-7b-256.yaml results/fineweb-edu/256/qwen2.5-7b/attribution/output_prob_input_grad_l2_mean.npy results/fineweb-edu/256/qwen2.5-7b/rollout_diagnostic
-run_rope_diagnostic config/empirical/rope/fineweb-edu/qwen2.5-32b-256.yaml config/rollout/rope/qwen2.5-32b-256.yaml results/fineweb-edu/256/qwen2.5-32b/attribution/output_prob_input_grad_l2_mean.npy results/fineweb-edu/256/qwen2.5-32b/rollout_diagnostic
-run_rope_diagnostic config/empirical/rope/fineweb-edu/qwen2.5-72b-256.yaml config/rollout/rope/qwen2.5-72b-256.yaml results/fineweb-edu/256/qwen2.5-72b/attribution/output_prob_input_grad_l2_mean.npy results/fineweb-edu/256/qwen2.5-72b/rollout_diagnostic
-run_rope_diagnostic config/empirical/rope/fineweb-edu/qwen3-8b-base-256.yaml config/rollout/rope/qwen3-8b-base-256.yaml results/fineweb-edu/256/qwen3-8b-base/attribution/output_prob_input_grad_l2_mean.npy results/fineweb-edu/256/qwen3-8b-base/rollout_diagnostic
-run_rope_diagnostic config/empirical/rope/fineweb-edu/smollm3-3b-base-256.yaml config/rollout/rope/smollm3-3b-base-256.yaml results/fineweb-edu/256/smollm3-3b-base/attribution/output_prob_input_grad_l2_mean.npy results/fineweb-edu/256/smollm3-3b-base/rollout_diagnostic
+run_rope_diagnostic config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml config/rollout/rope/256/qwen2.5-7b.yaml results/fineweb-edu/256/qwen2.5-7b/attribution/output_prob_input_grad_l2_mean.npy results/fineweb-edu/256/qwen2.5-7b/rollout_diagnostic
+run_rope_diagnostic config/empirical/rope/fineweb-edu/256/qwen2.5-32b.yaml config/rollout/rope/256/qwen2.5-32b.yaml results/fineweb-edu/256/qwen2.5-32b/attribution/output_prob_input_grad_l2_mean.npy results/fineweb-edu/256/qwen2.5-32b/rollout_diagnostic
+run_rope_diagnostic config/empirical/rope/fineweb-edu/256/qwen2.5-72b.yaml config/rollout/rope/256/qwen2.5-72b.yaml results/fineweb-edu/256/qwen2.5-72b/attribution/output_prob_input_grad_l2_mean.npy results/fineweb-edu/256/qwen2.5-72b/rollout_diagnostic
+run_rope_diagnostic config/empirical/rope/fineweb-edu/256/qwen3-8b-base.yaml config/rollout/rope/256/qwen3-8b-base.yaml results/fineweb-edu/256/qwen3-8b-base/attribution/output_prob_input_grad_l2_mean.npy results/fineweb-edu/256/qwen3-8b-base/rollout_diagnostic
+run_rope_diagnostic config/empirical/rope/fineweb-edu/256/smollm3-3b-base.yaml config/rollout/rope/256/smollm3-3b-base.yaml results/fineweb-edu/256/smollm3-3b-base/attribution/output_prob_input_grad_l2_mean.npy results/fineweb-edu/256/smollm3-3b-base/rollout_diagnostic
 
 # ---------------------------------------------------------------------------
 # 4. Stochastic monotonicity verification (n=256, all 3 datasets)
 # ---------------------------------------------------------------------------
-run_alibi_monotonicity config/rollout/alibi/falcon-rw-7b-256.yaml results/fineweb-edu/256/falcon-rw-7b/monotonicity.csv
-run_alibi_monotonicity config/rollout/alibi/mpt-7b-256.yaml results/fineweb-edu/256/mpt-7b/monotonicity.csv
-run_alibi_monotonicity config/rollout/alibi/mpt-30b-256.yaml results/fineweb-edu/256/mpt-30b/monotonicity.csv
-run_alibi_monotonicity config/rollout/alibi/bloom-7b1-256.yaml results/fineweb-edu/256/bloom-7b1/monotonicity.csv
-run_alibi_monotonicity config/rollout/alibi/bloom-176b-256.yaml results/fineweb-edu/256/bloom-176b/monotonicity.csv
+run_alibi_monotonicity config/rollout/alibi/256/falcon-rw-7b.yaml results/fineweb-edu/256/falcon-rw-7b/monotonicity.csv
+run_alibi_monotonicity config/rollout/alibi/256/mpt-7b.yaml results/fineweb-edu/256/mpt-7b/monotonicity.csv
+run_alibi_monotonicity config/rollout/alibi/256/mpt-30b.yaml results/fineweb-edu/256/mpt-30b/monotonicity.csv
+run_alibi_monotonicity config/rollout/alibi/256/bloom-7b1.yaml results/fineweb-edu/256/bloom-7b1/monotonicity.csv
+run_alibi_monotonicity config/rollout/alibi/256/bloom-176b.yaml results/fineweb-edu/256/bloom-176b/monotonicity.csv
 
-run_alibi_monotonicity config/rollout/alibi/falcon-rw-7b-256.yaml results/dclm-baseline/256/falcon-rw-7b/monotonicity.csv
-run_alibi_monotonicity config/rollout/alibi/mpt-7b-256.yaml results/dclm-baseline/256/mpt-7b/monotonicity.csv
-run_alibi_monotonicity config/rollout/alibi/mpt-30b-256.yaml results/dclm-baseline/256/mpt-30b/monotonicity.csv
-run_alibi_monotonicity config/rollout/alibi/bloom-7b1-256.yaml results/dclm-baseline/256/bloom-7b1/monotonicity.csv
-run_alibi_monotonicity config/rollout/alibi/bloom-176b-256.yaml results/dclm-baseline/256/bloom-176b/monotonicity.csv
+run_alibi_monotonicity config/rollout/alibi/256/falcon-rw-7b.yaml results/dclm-baseline/256/falcon-rw-7b/monotonicity.csv
+run_alibi_monotonicity config/rollout/alibi/256/mpt-7b.yaml results/dclm-baseline/256/mpt-7b/monotonicity.csv
+run_alibi_monotonicity config/rollout/alibi/256/mpt-30b.yaml results/dclm-baseline/256/mpt-30b/monotonicity.csv
+run_alibi_monotonicity config/rollout/alibi/256/bloom-7b1.yaml results/dclm-baseline/256/bloom-7b1/monotonicity.csv
+run_alibi_monotonicity config/rollout/alibi/256/bloom-176b.yaml results/dclm-baseline/256/bloom-176b/monotonicity.csv
 
-run_alibi_monotonicity config/rollout/alibi/falcon-rw-7b-256.yaml results/wikipedia/256/falcon-rw-7b/monotonicity.csv
-run_alibi_monotonicity config/rollout/alibi/mpt-7b-256.yaml results/wikipedia/256/mpt-7b/monotonicity.csv
-run_alibi_monotonicity config/rollout/alibi/mpt-30b-256.yaml results/wikipedia/256/mpt-30b/monotonicity.csv
-run_alibi_monotonicity config/rollout/alibi/bloom-7b1-256.yaml results/wikipedia/256/bloom-7b1/monotonicity.csv
-run_alibi_monotonicity config/rollout/alibi/bloom-176b-256.yaml results/wikipedia/256/bloom-176b/monotonicity.csv
+run_alibi_monotonicity config/rollout/alibi/256/falcon-rw-7b.yaml results/wikipedia/256/falcon-rw-7b/monotonicity.csv
+run_alibi_monotonicity config/rollout/alibi/256/mpt-7b.yaml results/wikipedia/256/mpt-7b/monotonicity.csv
+run_alibi_monotonicity config/rollout/alibi/256/mpt-30b.yaml results/wikipedia/256/mpt-30b/monotonicity.csv
+run_alibi_monotonicity config/rollout/alibi/256/bloom-7b1.yaml results/wikipedia/256/bloom-7b1/monotonicity.csv
+run_alibi_monotonicity config/rollout/alibi/256/bloom-176b.yaml results/wikipedia/256/bloom-176b/monotonicity.csv
 
-run_rope_monotonicity config/empirical/rope/fineweb-edu/qwen2.5-7b-256.yaml config/rollout/rope/qwen2.5-7b-256.yaml results/fineweb-edu/256/qwen2.5-7b/monotonicity/samples-1000
-run_rope_monotonicity config/empirical/rope/fineweb-edu/qwen2.5-32b-256.yaml config/rollout/rope/qwen2.5-32b-256.yaml results/fineweb-edu/256/qwen2.5-32b/monotonicity/samples-1000
-run_rope_monotonicity config/empirical/rope/fineweb-edu/qwen2.5-72b-256.yaml config/rollout/rope/qwen2.5-72b-256.yaml results/fineweb-edu/256/qwen2.5-72b/monotonicity/samples-1000
-run_rope_monotonicity config/empirical/rope/fineweb-edu/qwen3-8b-base-256.yaml config/rollout/rope/qwen3-8b-base-256.yaml results/fineweb-edu/256/qwen3-8b-base/monotonicity/samples-1000
-run_rope_monotonicity config/empirical/rope/fineweb-edu/smollm3-3b-base-256.yaml config/rollout/rope/smollm3-3b-base-256.yaml results/fineweb-edu/256/smollm3-3b-base/monotonicity/samples-1000
+run_rope_monotonicity config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml config/rollout/rope/256/qwen2.5-7b.yaml results/fineweb-edu/256/qwen2.5-7b/monotonicity/samples-1000
+run_rope_monotonicity config/empirical/rope/fineweb-edu/256/qwen2.5-32b.yaml config/rollout/rope/256/qwen2.5-32b.yaml results/fineweb-edu/256/qwen2.5-32b/monotonicity/samples-1000
+run_rope_monotonicity config/empirical/rope/fineweb-edu/256/qwen2.5-72b.yaml config/rollout/rope/256/qwen2.5-72b.yaml results/fineweb-edu/256/qwen2.5-72b/monotonicity/samples-1000
+run_rope_monotonicity config/empirical/rope/fineweb-edu/256/qwen3-8b-base.yaml config/rollout/rope/256/qwen3-8b-base.yaml results/fineweb-edu/256/qwen3-8b-base/monotonicity/samples-1000
+run_rope_monotonicity config/empirical/rope/fineweb-edu/256/smollm3-3b-base.yaml config/rollout/rope/256/smollm3-3b-base.yaml results/fineweb-edu/256/smollm3-3b-base/monotonicity/samples-1000
 
-run_rope_monotonicity config/empirical/rope/dclm-baseline/qwen2.5-7b-256.yaml config/rollout/rope/qwen2.5-7b-256.yaml results/dclm-baseline/256/qwen2.5-7b/monotonicity/samples-1000
-run_rope_monotonicity config/empirical/rope/dclm-baseline/qwen2.5-32b-256.yaml config/rollout/rope/qwen2.5-32b-256.yaml results/dclm-baseline/256/qwen2.5-32b/monotonicity/samples-1000
-run_rope_monotonicity config/empirical/rope/dclm-baseline/qwen2.5-72b-256.yaml config/rollout/rope/qwen2.5-72b-256.yaml results/dclm-baseline/256/qwen2.5-72b/monotonicity/samples-1000
-run_rope_monotonicity config/empirical/rope/dclm-baseline/qwen3-8b-base-256.yaml config/rollout/rope/qwen3-8b-base-256.yaml results/dclm-baseline/256/qwen3-8b-base/monotonicity/samples-1000
-run_rope_monotonicity config/empirical/rope/dclm-baseline/smollm3-3b-base-256.yaml config/rollout/rope/smollm3-3b-base-256.yaml results/dclm-baseline/256/smollm3-3b-base/monotonicity/samples-1000
+run_rope_monotonicity config/empirical/rope/dclm-baseline/256/qwen2.5-7b.yaml config/rollout/rope/256/qwen2.5-7b.yaml results/dclm-baseline/256/qwen2.5-7b/monotonicity/samples-1000
+run_rope_monotonicity config/empirical/rope/dclm-baseline/256/qwen2.5-32b.yaml config/rollout/rope/256/qwen2.5-32b.yaml results/dclm-baseline/256/qwen2.5-32b/monotonicity/samples-1000
+run_rope_monotonicity config/empirical/rope/dclm-baseline/256/qwen2.5-72b.yaml config/rollout/rope/256/qwen2.5-72b.yaml results/dclm-baseline/256/qwen2.5-72b/monotonicity/samples-1000
+run_rope_monotonicity config/empirical/rope/dclm-baseline/256/qwen3-8b-base.yaml config/rollout/rope/256/qwen3-8b-base.yaml results/dclm-baseline/256/qwen3-8b-base/monotonicity/samples-1000
+run_rope_monotonicity config/empirical/rope/dclm-baseline/256/smollm3-3b-base.yaml config/rollout/rope/256/smollm3-3b-base.yaml results/dclm-baseline/256/smollm3-3b-base/monotonicity/samples-1000
 
-run_rope_monotonicity config/empirical/rope/wikipedia/qwen2.5-7b-256.yaml config/rollout/rope/qwen2.5-7b-256.yaml results/wikipedia/256/qwen2.5-7b/monotonicity/samples-1000
-run_rope_monotonicity config/empirical/rope/wikipedia/qwen2.5-32b-256.yaml config/rollout/rope/qwen2.5-32b-256.yaml results/wikipedia/256/qwen2.5-32b/monotonicity/samples-1000
-run_rope_monotonicity config/empirical/rope/wikipedia/qwen2.5-72b-256.yaml config/rollout/rope/qwen2.5-72b-256.yaml results/wikipedia/256/qwen2.5-72b/monotonicity/samples-1000
-run_rope_monotonicity config/empirical/rope/wikipedia/qwen3-8b-base-256.yaml config/rollout/rope/qwen3-8b-base-256.yaml results/wikipedia/256/qwen3-8b-base/monotonicity/samples-1000
-run_rope_monotonicity config/empirical/rope/wikipedia/smollm3-3b-base-256.yaml config/rollout/rope/smollm3-3b-base-256.yaml results/wikipedia/256/smollm3-3b-base/monotonicity/samples-1000
+run_rope_monotonicity config/empirical/rope/wikipedia/256/qwen2.5-7b.yaml config/rollout/rope/256/qwen2.5-7b.yaml results/wikipedia/256/qwen2.5-7b/monotonicity/samples-1000
+run_rope_monotonicity config/empirical/rope/wikipedia/256/qwen2.5-32b.yaml config/rollout/rope/256/qwen2.5-32b.yaml results/wikipedia/256/qwen2.5-32b/monotonicity/samples-1000
+run_rope_monotonicity config/empirical/rope/wikipedia/256/qwen2.5-72b.yaml config/rollout/rope/256/qwen2.5-72b.yaml results/wikipedia/256/qwen2.5-72b/monotonicity/samples-1000
+run_rope_monotonicity config/empirical/rope/wikipedia/256/qwen3-8b-base.yaml config/rollout/rope/256/qwen3-8b-base.yaml results/wikipedia/256/qwen3-8b-base/monotonicity/samples-1000
+run_rope_monotonicity config/empirical/rope/wikipedia/256/smollm3-3b-base.yaml config/rollout/rope/256/smollm3-3b-base.yaml results/wikipedia/256/smollm3-3b-base/monotonicity/samples-1000
 
 # ---------------------------------------------------------------------------
 # 5. Matched-prompt token blank-out validation (FineWeb-Edu, n=256, 100 prompts)
 # ---------------------------------------------------------------------------
-run_blankout config/empirical/alibi/fineweb-edu/falcon-rw-7b-256.yaml results/fineweb-edu/256/falcon-rw-7b/rollout/alibi_three_norm_results.npz results/fineweb-edu/256/falcon-rw-7b/blankout
-run_blankout config/empirical/alibi/fineweb-edu/mpt-7b-256.yaml results/fineweb-edu/256/mpt-7b/rollout/alibi_three_norm_results.npz results/fineweb-edu/256/mpt-7b/blankout
-run_blankout config/empirical/alibi/fineweb-edu/mpt-30b-256.yaml results/fineweb-edu/256/mpt-30b/rollout/alibi_three_norm_results.npz results/fineweb-edu/256/mpt-30b/blankout
-run_blankout config/empirical/alibi/fineweb-edu/bloom-7b1-256.yaml results/fineweb-edu/256/bloom-7b1/rollout/alibi_three_norm_results.npz results/fineweb-edu/256/bloom-7b1/blankout
-run_blankout config/empirical/alibi/fineweb-edu/bloom-176b-256.yaml results/fineweb-edu/256/bloom-176b/rollout/alibi_three_norm_results.npz results/fineweb-edu/256/bloom-176b/blankout
+run_blankout config/empirical/alibi/fineweb-edu/256/falcon-rw-7b.yaml results/fineweb-edu/256/falcon-rw-7b/rollout/alibi_three_norm_results.npz results/fineweb-edu/256/falcon-rw-7b/blankout
+run_blankout config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml results/fineweb-edu/256/mpt-7b/rollout/alibi_three_norm_results.npz results/fineweb-edu/256/mpt-7b/blankout
+run_blankout config/empirical/alibi/fineweb-edu/256/mpt-30b.yaml results/fineweb-edu/256/mpt-30b/rollout/alibi_three_norm_results.npz results/fineweb-edu/256/mpt-30b/blankout
+run_blankout config/empirical/alibi/fineweb-edu/256/bloom-7b1.yaml results/fineweb-edu/256/bloom-7b1/rollout/alibi_three_norm_results.npz results/fineweb-edu/256/bloom-7b1/blankout
+run_blankout config/empirical/alibi/fineweb-edu/256/bloom-176b.yaml results/fineweb-edu/256/bloom-176b/rollout/alibi_three_norm_results.npz results/fineweb-edu/256/bloom-176b/blankout
 
-run_blankout config/empirical/rope/fineweb-edu/qwen2.5-7b-256.yaml results/fineweb-edu/256/qwen2.5-7b/rollout/forward_source_profiles.npz results/fineweb-edu/256/qwen2.5-7b/blankout
-run_blankout config/empirical/rope/fineweb-edu/qwen2.5-32b-256.yaml results/fineweb-edu/256/qwen2.5-32b/rollout/forward_source_profiles.npz results/fineweb-edu/256/qwen2.5-32b/blankout
-run_blankout config/empirical/rope/fineweb-edu/qwen2.5-72b-256.yaml results/fineweb-edu/256/qwen2.5-72b/rollout/forward_source_profiles.npz results/fineweb-edu/256/qwen2.5-72b/blankout
-run_blankout config/empirical/rope/fineweb-edu/qwen3-8b-base-256.yaml results/fineweb-edu/256/qwen3-8b-base/rollout/forward_source_profiles.npz results/fineweb-edu/256/qwen3-8b-base/blankout
-run_blankout config/empirical/rope/fineweb-edu/smollm3-3b-base-256.yaml results/fineweb-edu/256/smollm3-3b-base/rollout/forward_source_profiles.npz results/fineweb-edu/256/smollm3-3b-base/blankout
+run_blankout config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml results/fineweb-edu/256/qwen2.5-7b/rollout/forward_source_profiles.npz results/fineweb-edu/256/qwen2.5-7b/blankout
+run_blankout config/empirical/rope/fineweb-edu/256/qwen2.5-32b.yaml results/fineweb-edu/256/qwen2.5-32b/rollout/forward_source_profiles.npz results/fineweb-edu/256/qwen2.5-32b/blankout
+run_blankout config/empirical/rope/fineweb-edu/256/qwen2.5-72b.yaml results/fineweb-edu/256/qwen2.5-72b/rollout/forward_source_profiles.npz results/fineweb-edu/256/qwen2.5-72b/blankout
+run_blankout config/empirical/rope/fineweb-edu/256/qwen3-8b-base.yaml results/fineweb-edu/256/qwen3-8b-base/rollout/forward_source_profiles.npz results/fineweb-edu/256/qwen3-8b-base/blankout
+run_blankout config/empirical/rope/fineweb-edu/256/smollm3-3b-base.yaml results/fineweb-edu/256/smollm3-3b-base/rollout/forward_source_profiles.npz results/fineweb-edu/256/smollm3-3b-base/blankout
 
 # ---------------------------------------------------------------------------
 # 6. Render paper tables and figures

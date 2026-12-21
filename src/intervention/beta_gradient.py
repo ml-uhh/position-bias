@@ -12,7 +12,7 @@ Run, e.g.::
 
     CUDA_VISIBLE_DEVICES=1 uv run --env-file .env \
         -m src.intervention.beta_gradient \
-        --config config/empirical/alibi/fineweb-edu/mpt-7b-256.yaml \
+        --config config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml \
         --manifest results/intervention/prompt_manifest.pt \
         --beta 0.8 --output-dir results/intervention/beta_0.8
 

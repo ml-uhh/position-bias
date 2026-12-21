@@ -237,7 +237,7 @@ def test_lambda_schedules_content_priors_and_rollout_cli(tmp_path: Path) -> None
 
 def test_real_alibi_config_produces_valid_rollout() -> None:
     """Load the committed Falcon-RW-7B ALiBi config and verify rollout invariants."""
-    config = load_config(Path("config/rollout/alibi/falcon-rw-7b-256.yaml"), ModelConfig)
+    config = load_config(Path("config/rollout/alibi/256/falcon-rw-7b.yaml"), ModelConfig)
     results = compute_model_results(config)
     assert len(results.attention_scores_list) == 36
     assert results.scores_product.shape == (256, 256)
