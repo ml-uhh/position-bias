@@ -4,38 +4,47 @@ const $ = selector => document.querySelector(selector);
 const svgNS = 'http://www.w3.org/2000/svg';
 
 function illustrate() {
-  const plate = $('.plate');
-  const replay = $('.replay');
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  for (let i = 0; i <= 42; i++) {
-    const t = i / 42;
-    const curve = ['M-15', 119 - t * 168, 'C', 185 + 110*t, -156 + 483*t,
-      325 + 60*t, 342 - 322*t, 615, 12 + 96*t].join(' ');
-    for (const angle of [0, 180]) {
-      const line = document.createElementNS(svgNS, 'path');
-      line.setAttribute('d', curve);
-      line.setAttribute('transform', 'rotate(' + angle + ' 300 280)');
-      line.setAttribute('opacity', .42 + .48*t);
-      $('#threads').append(line);
-    }
-  }
-  function show() {
-    plate.classList.add('fading');
-    replay.hidden = reduced.matches;
-  }
-  replay.onclick = () => {
-    plate.classList.remove('fading');
-    void plate.offsetWidth;
-    show();
+  if (!window.POSITION_BIAS_DATA || !window.POSITION_BIAS_DATA.frames) return;
+  const threads = $('#threads');
+  const frames = window.POSITION_BIAS_DATA.frames.adaptive;
+  const norm = Math.log1p(400);
+  const samples = 48;
+  const x0 = 28;
+  const x1 = 572;
+  const base = 496;
+  const hScale = 365;
+  const add = (tag, attrs) => {
+    const node = document.createElementNS(svgNS, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    threads.append(node);
   };
-  reduced.addEventListener('change', show);
-  const observer = new IntersectionObserver(([entry]) => {
-    if (entry.isIntersecting) {
-      observer.disconnect();
-      show();
+  const layers = [8, 14, 20, 26, 32, 36];
+  const opacities = ['.22', '.30', '.40', '.52', '.68', '.96'];
+  const widths = ['1.2', '1.3', '1.4', '1.55', '1.75', '2.6'];
+  layers.forEach((layer, idx) => {
+    const profile = frames[layer];
+    const last = profile.length - 1;
+    const pts = [];
+    for (let i = 0; i <= samples; i++) {
+      const value = Math.log1p(400 * profile[Math.round(i * last / samples)]) / norm;
+      const x = x0 + (i / samples) * (x1 - x0);
+      const y = base - Math.min(value, .65) * hScale;
+      pts.push(x.toFixed(1) + ',' + y.toFixed(1));
     }
-  }, {threshold: .4});
-  observer.observe(plate);
+    const d = 'M' + pts.join(' L');
+    if (layer === 36) {
+      add('path', {d: d + ' L' + x1 + ',' + base + ' L' + x0 + ',' + base + ' Z', fill: 'url(#area-fill)'});
+    }
+    add('path', {
+      d,
+      fill: 'none',
+      stroke: layer === 36 ? '#b8f5d2' : 'url(#tint)',
+      'stroke-opacity': opacities[idx],
+      'stroke-width': widths[idx],
+      'stroke-linejoin': 'round',
+      'stroke-linecap': 'round'
+    });
+  });
 }
 illustrate();
 

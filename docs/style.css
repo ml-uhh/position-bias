@@ -22,7 +22,7 @@ p+p{margin-top:1em}
 strong{font-weight:660}
 .symbols,.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .icon{display:inline-block;width:1em;height:1em;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex:none}
-.mast,nav,.brand,.mast nav a,.cta,figcaption,.replay,.figure-line,.transport,.plot-tools,.legend,.legend span,.figure-line label,.metric,.inspector,.inspect-values,.panel-head{display:flex;align-items:center}
+.mast,nav,.brand,.mast nav a,.cta,.figure-line,.transport,.plot-tools,.legend,.legend span,.figure-line label,.metric,.inspector,.inspect-values,.panel-head{display:flex;align-items:center}
 .mast{justify-content:space-between;border-bottom:1px solid var(--line);padding-block:15px}
 .mast a{text-decoration:none;min-height:44px}
 .brand{font-size:20px;letter-spacing:.015em;font-weight:700;gap:12px}
@@ -31,7 +31,7 @@ nav{gap:32px;font-size:17px;font-weight:600}
 .mast nav a{gap:0}
 .mast nav a span{white-space:pre}
 .mast nav a .icon{margin-left:7px;width:.88em}
-.mast nav a:hover,.brand:hover,.replay:hover{text-decoration:underline;text-underline-offset:5px}
+.mast nav a:hover,.brand:hover{text-decoration:underline;text-underline-offset:5px}
 .opening{display:grid;grid-template-columns:1.02fr 1fr;gap:6%;padding-block:clamp(44px,5vw,76px);align-items:center}
 .intro{min-width:0}
 .authors{font-size:17px;color:var(--soft);line-height:1.35;margin-top:20px}
@@ -46,13 +46,12 @@ nav{gap:32px;font-size:17px;font-weight:600}
 .illustration{min-width:0;container-type:inline-size}
 .plate{position:relative;display:grid;place-items:center;isolation:isolate;aspect-ratio:1.13;background:#093d36;color:#fffef3;overflow:hidden;border-radius:3px}
 .engraving{position:absolute;inset:0;width:100%;height:100%;z-index:-1}
-blockquote{text-align:center;font:420 5.85cqw/1.34 var(--serif);letter-spacing:-.018em}
+blockquote{text-align:center;font:420 5.85cqw/1.34 var(--serif);letter-spacing:-.018em;padding-bottom:12cqw}
 blockquote span{display:block}
 .middle{font-style:italic;color:#b8f5d2}
-.plate.fading .middle{animation:fade 5.8s both ease-in-out}
-@keyframes fade{0%,34%{opacity:1}72%,82%{opacity:.08}100%{opacity:.61}}
-figcaption{justify-content:space-between;gap:12px;font-size:15px;color:var(--soft);line-height:1.3;margin-top:5px}
-.replay{gap:7px;color:var(--green);font-size:16px}
+.plate .middle{animation:fade 7s ease-in-out infinite}
+@keyframes fade{0%,24%,100%{opacity:1}56%,72%{opacity:.14}}
+figcaption{font-size:15px;color:var(--soft);line-height:1.35;margin-top:8px}
 .spread,.section-head{display:grid;grid-template-columns: 39% 1fr;gap:6%}
 .spread{padding-block:clamp(50px,5.7vw,85px)}
 .mechanism{border-top:1px solid var(--line)}
@@ -204,5 +203,5 @@ footer a:focus-visible,footer nav button:focus-visible{outline-color:#a7eed1}
   .cite-body{padding:18px}.cite-dialog pre{font-size:12.5px;padding:12px}
 }
 @media(max-width:360px){.panel-head{flex-wrap:wrap;row-gap:0}.brand svg{display:none}.transport{grid-template-columns:108px 1fr auto}.transport .cta{width:108px;padding-inline:4px}h1{font-size:37px}.metric span{font-size:12px}}
-@media(prefers-reduced-motion:reduce){.plate.fading .middle{animation:none;opacity:.65}.plot-text.shifted{animation:none}*{transition:none!important}}
-@media print{.transport,.scale,.cta,.replay,.inspect,footer nav,.cite-dialog{display:none}.panel{break-inside:avoid}.panel.measured.waiting>:not(.tip){opacity:1}.opening{grid-template-columns:1fr}.plate{color:var(--ink);background:white;aspect-ratio:auto}.engraving{display:none}.plate .middle{color:var(--green);opacity:1!important;animation:none!important}}
+@media(prefers-reduced-motion:reduce){.plate .middle{animation:none;opacity:.72}.plot-text.shifted{animation:none}*{transition:none!important}}
+@media print{.transport,.scale,.cta,.inspect,footer nav,.cite-dialog{display:none}.panel{break-inside:avoid}.panel.measured.waiting>:not(.tip){opacity:1}.opening{grid-template-columns:1fr}.plate{color:var(--ink);background:white;aspect-ratio:auto}.engraving{display:none}.plate .middle{color:var(--green);opacity:1!important;animation:none!important}}

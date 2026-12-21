@@ -39,7 +39,6 @@
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
     <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
     <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v18m-8-8 8 8 8-8"/></symbol>
-    <symbol id="again" viewBox="0 0 24 24"><path d="M3 4v7h7M3.3 10a9 9 0 1 1 1.9 8"/></symbol>
     <symbol id="play-icon" viewBox="0 0 24 24"><path d="M5 2.8v18.4L21 12Z" stroke="none" fill="currentColor"/></symbol>
     <symbol id="pause-icon" viewBox="0 0 24 24"><path d="M8 4v16M16 4v16" stroke-width="4"/></symbol>
   </svg>
@@ -72,19 +71,18 @@
       </div>
       <figure class="illustration">
         <div class="plate">
-          <svg class="engraving" viewBox="0 0 600 560" preserveAspectRatio="none" aria-hidden="true">
+          <svg class="engraving" viewBox="0 0 600 530" preserveAspectRatio="none" aria-hidden="true">
             <defs>
-              <linearGradient id="tint"><stop stop-color="#b6f3d9"/><stop offset=".5" stop-color="#43baa0"/><stop offset="1" stop-color="#cbefb3"/></linearGradient>
+              <linearGradient id="tint" x1="0%" x2="100%" y1="0%" y2="0%"><stop offset="0%" stop-color="#b6f3d9"/><stop offset="50%" stop-color="#43baa0"/><stop offset="100%" stop-color="#cbefb3"/></linearGradient>
+              <linearGradient id="area-fill" x1="0%" x2="0%" y1="0%" y2="100%"><stop offset="0%" stop-color="#b8f5d2" stop-opacity=".26"/><stop offset="100%" stop-color="#43baa0" stop-opacity=".02"/></linearGradient>
             </defs>
-            <g stroke="url(#tint)" stroke-width="1.15" fill="none" id="threads"></g>
+            <g id="threads"></g>
           </svg>
           <blockquote><span>A language model should use</span>
             <span class="middle">all the relevant information</span>
             <span>wherever it appears in the context.</span></blockquote>
         </div>
-        <figcaption><span>Illustration of the Lost in the Middle effect</span>
-          <button type="button" class="replay" hidden><svg class="icon" aria-hidden="true"><use href="#again"/></svg>Replay<span class="sr"> illustration</span></button>
-        </figcaption>
+        <figcaption>Influence concentrates at the start and end of a prompt, while the middle is largely ignored.</figcaption>
       </figure>
     </div>
 
