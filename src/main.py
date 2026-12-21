@@ -8,7 +8,7 @@ plots generated during evaluation.
 
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import structlog
 import torch
@@ -24,6 +24,7 @@ import typer
 import wandb
 
 from src.dataset_wrapper import close_dataloader_iterator, setup_dataloader
+from src.metrics.metrics import NormType
 from src.models.architecture import architecture_layers, load_causal_lm
 from src.models.wrap import (
     save_attribution_stats,
@@ -111,9 +112,13 @@ def setup_save_path(eval_config: EvalConfig) -> Path:
     return save_path
 
 
-def load_model(eval_config: EvalConfig) -> tuple[PreTrainedModel, PreTrainedTokenizer]:
+def load_model(
+    eval_config: EvalConfig,
+    *,
+    wrap_attention: bool = False,
+) -> tuple[PreTrainedModel, PreTrainedTokenizer]:
     """Load model and tokenizer and prepare the model for evaluation."""
-    return load_causal_lm(eval_config)
+    return load_causal_lm(eval_config, wrap_attention=wrap_attention)
 
 
 def setup_dataset(
@@ -193,15 +198,26 @@ def evaluate_model(  # noqa: C901, PLR0912, PLR0915
     model: PreTrainedModel,
     dataloader: Iterable[dict[str, torch.Tensor]],
     save_path: Path,
+    *,
+    enable_attention_stats: bool = False,
+    attention_stats_norm: NormType = "frobenius",
+    enable_qk_stats: bool = False,
+    enable_attribution: bool = False,
+    enable_attribution_per_head: bool = False,
 ) -> None:
     """
     Run the evaluation loop and collect metrics.
 
     Args:
-        eval_config: Evaluation configuration and flags for which metrics to collect.
+        eval_config: Evaluation configuration (batching, sequence length, dataset/model).
         model: The pretrained model to evaluate.
         dataloader: DataLoader yielding evaluation batches.
         save_path: Directory to save resulting statistics and artifacts.
+        enable_attention_stats: Whether to log layerwise attention/residual strengths.
+        attention_stats_norm: Norm used for attention/residual strength statistics.
+        enable_qk_stats: Whether to save wrapped QK and attention-probability stats.
+        enable_attribution: Whether to compute hidden-state input-gradient attribution.
+        enable_attribution_per_head: Whether to also compute per-head attribution.
 
     """
     logger.info("Evaluating")
@@ -216,7 +232,7 @@ def evaluate_model(  # noqa: C901, PLR0912, PLR0915
     num_layers = 0
     num_heads = 0
     head_dim = 0
-    if eval_config.enable_attribution:
+    if enable_attribution:
         decoder_layers = _get_decoder_layers(model)
         num_layers = len(decoder_layers)
 
@@ -232,7 +248,7 @@ def evaluate_model(  # noqa: C901, PLR0912, PLR0915
             device=model.device,
         )
 
-        if eval_config.enable_attribution_per_head:
+        if enable_attribution_per_head:
             num_heads = model.config.num_attention_heads
             hidden_size = model.config.hidden_size
             head_dim = getattr(
@@ -273,7 +289,7 @@ def evaluate_model(  # noqa: C901, PLR0912, PLR0915
         hook_handles_attr = [
             layer.register_forward_hook(_capture_layer_output) for layer in decoder_layers
         ]
-        if eval_config.enable_attribution_per_head:
+        if enable_attribution_per_head:
             for layer in decoder_layers:
                 self_attn = layer.self_attn
                 assert isinstance(self_attn, nn.Module)
@@ -286,16 +302,16 @@ def evaluate_model(  # noqa: C901, PLR0912, PLR0915
             break
 
         hook_handles = []
-        if eval_config.enable_attention_stats:
+        if enable_attention_stats:
             hook_handles = register_metric_hooks(
                 model,
                 batch_idx,
                 metrics,
-                norm_type=eval_config.attention_stats_norm,
+                norm_type=attention_stats_norm,
             )
 
         model.eval()
-        if eval_config.enable_attribution:
+        if enable_attribution:
             assert attribution_sum is not None
             assert attribution_count is not None
 
@@ -320,7 +336,7 @@ def evaluate_model(  # noqa: C901, PLR0912, PLR0915
             assert len(layer_outputs) == num_layers, (
                 f"Captured {len(layer_outputs)} layer outputs, expected {num_layers}."
             )
-            if eval_config.enable_attribution_per_head:
+            if enable_attribution_per_head:
                 assert len(o_proj_inputs) == num_layers, (
                     f"Captured {len(o_proj_inputs)} o_proj inputs, expected {num_layers}."
                 )
@@ -329,7 +345,7 @@ def evaluate_model(  # noqa: C901, PLR0912, PLR0915
             for layer_idx, hidden in enumerate(layer_outputs):
                 scalar = hidden[:, -1, :].norm(dim=-1).sum()
                 is_last_layer = layer_idx == num_layers - 1
-                retain = not is_last_layer or eval_config.enable_attribution_per_head
+                retain = not is_last_layer or enable_attribution_per_head
                 grad = torch.autograd.grad(
                     scalar,
                     inputs_embeds,
@@ -337,7 +353,7 @@ def evaluate_model(  # noqa: C901, PLR0912, PLR0915
                 )[0]
                 per_layer_grads.append(grad.norm(dim=-1).detach())
 
-                if eval_config.enable_attribution_per_head:
+                if enable_attribution_per_head:
                     # (B, S, H*d_head) -> (B, S, H, d_head)
                     pre_proj = o_proj_inputs[layer_idx]
                     b, s, _ = pre_proj.shape
@@ -368,7 +384,7 @@ def evaluate_model(  # noqa: C901, PLR0912, PLR0915
             attribution_sum += batch_sum.to(dtype=attribution_sum.dtype)
             attribution_count += batch_count.to(dtype=attribution_count.dtype)
 
-            if eval_config.enable_attribution_per_head:
+            if enable_attribution_per_head:
                 assert per_head_attribution_sum is not None
                 # (num_layers, batch, num_heads, seq_len)
                 head_grad_norms = torch.stack(per_layer_head_grads)
@@ -403,11 +419,11 @@ def evaluate_model(  # noqa: C901, PLR0912, PLR0915
         if hook_handles:
             unregister_hooks(hook_handles)
 
-    if eval_config.enable_qk_stats:
+    if enable_qk_stats:
         logger.info("Saving wrapper statistics")
         save_wrapper_stats(model, save_path, eval_config.sequence_length)
 
-    if eval_config.enable_attribution:
+    if enable_attribution:
         for handle in hook_handles_attr:
             handle.remove()
         hook_handles_attr.clear()
@@ -418,7 +434,7 @@ def evaluate_model(  # noqa: C901, PLR0912, PLR0915
         logger.info("Saving attribution statistics")
         attribution_mean = (attribution_sum / attribution_count.unsqueeze(0)).cpu()
         per_head_attribution_mean: torch.Tensor | None = None
-        if eval_config.enable_attribution_per_head:
+        if enable_attribution_per_head:
             assert per_head_attribution_sum is not None
             per_head_attribution_mean = (
                 per_head_attribution_sum / attribution_count.view(1, 1, -1)
@@ -429,17 +445,60 @@ def evaluate_model(  # noqa: C901, PLR0912, PLR0915
             per_head_attribution=per_head_attribution_mean,
         )
 
-    if eval_config.enable_attention_stats:
+    if enable_attention_stats:
         log_attention_stats(eval_config, metrics)
 
 
-def main(config_path: Path, seed: int = 42) -> None:
+def main(
+    config_path: Path,
+    seed: Annotated[int, typer.Option("--seed", help="Random seed for determinism.")] = 42,
+    enable_attention_stats: Annotated[
+        bool,
+        typer.Option(
+            "--enable-attention-stats",
+            help="Register hooks and log layerwise attention/residual strengths.",
+        ),
+    ] = False,
+    attention_stats_norm: Annotated[
+        NormType,
+        typer.Option(
+            "--attention-stats-norm",
+            help="Norm used for attention/residual strength statistics.",
+        ),
+    ] = "frobenius",
+    enable_qk_stats: Annotated[
+        bool,
+        typer.Option(
+            "--enable-qk-stats",
+            help="Wrap attention layers and save QK / attention-probability stats.",
+        ),
+    ] = False,
+    enable_attribution: Annotated[
+        bool,
+        typer.Option(
+            "--enable-attribution",
+            help="Compute hidden-state input-gradient attribution.",
+        ),
+    ] = False,
+    enable_attribution_per_head: Annotated[
+        bool,
+        typer.Option(
+            "--enable-attribution-per-head",
+            help="Also compute per-head attribution (requires --enable-attribution).",
+        ),
+    ] = False,
+) -> None:
     """
     Main entry point to run the evaluation.
 
     Args:
         config_path: Path to the YAML configuration file describing evaluation settings.
         seed: Random seed for deterministic behavior (default: 42).
+        enable_attention_stats: Whether to log layerwise attention/residual strengths.
+        attention_stats_norm: Norm used for attention/residual strength statistics.
+        enable_qk_stats: Whether to save wrapped QK and attention-probability stats.
+        enable_attribution: Whether to compute hidden-state input-gradient attribution.
+        enable_attribution_per_head: Whether to also compute per-head attribution.
 
     """
     enable_full_determinism(seed, warn_only=True)
@@ -452,11 +511,21 @@ def main(config_path: Path, seed: int = 42) -> None:
 
     setup_wandb(eval_config)
 
-    model, tokenizer = load_model(eval_config)
+    model, tokenizer = load_model(eval_config, wrap_attention=enable_qk_stats)
 
     dataloader = setup_dataset(eval_config, tokenizer)
 
-    evaluate_model(eval_config, model, dataloader, save_path)
+    evaluate_model(
+        eval_config,
+        model,
+        dataloader,
+        save_path,
+        enable_attention_stats=enable_attention_stats,
+        attention_stats_norm=attention_stats_norm,
+        enable_qk_stats=enable_qk_stats,
+        enable_attribution=enable_attribution,
+        enable_attribution_per_head=enable_attribution_per_head,
+    )
 
     wandb.finish()
 

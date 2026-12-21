@@ -46,7 +46,7 @@ def output_probability_attribution(
     return attribution.detach(), predicted_probabilities.detach()
 
 
-def main(  # noqa: C901, PLR0912, PLR0915
+def main(  # noqa: C901, PLR0915
     config_path: Annotated[Path, typer.Argument(help="Path to an EvalConfig YAML file.")],
     output_dir: Annotated[Path, typer.Argument(help="Directory to write attribution outputs.")],
     seed: Annotated[int, typer.Option("--seed", help="Random seed for determinism.")] = 42,
@@ -64,11 +64,6 @@ def main(  # noqa: C901, PLR0912, PLR0915
         raise ValueError("checkpoint_every must be nonnegative")
     enable_full_determinism(seed, warn_only=True)
     config = load_config(path=config_path, config_type=EvalConfig)
-    if config.enable_qk_stats or config.enable_attribution or config.enable_attention_stats:
-        raise ValueError(
-            "The output-attribution run must disable QK, hidden-state attribution, "
-            "and attention-strength hooks.",
-        )
 
     output_dir.mkdir(parents=True, exist_ok=True)
     checkpoint_path = output_dir / "output_attribution_checkpoint.pt"

@@ -192,10 +192,6 @@ def main(  # noqa: C901, PLR0912, PLR0915
             for key, profile in paper_rollout_profiles(saved).items():
                 if profile.shape != (config.sequence_length,):
                     raise ValueError(f"Wrong sequence length in saved rollout: {key}")
-    if config.enable_attention_stats or config.enable_qk_stats or config.enable_attribution:
-        raise ValueError(
-            "Disable statistics and attribution hooks; gradients are measured explicitly",
-        )
     if config.disable_causal_mask:
         raise ValueError("This validation requires the unmodified causal model")
 

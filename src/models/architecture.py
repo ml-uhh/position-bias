@@ -126,7 +126,7 @@ def load_causal_lm(
         disable_causal_mask(model)
         logger.info("Causal masking disabled (fully bidirectional attention).")
 
-    if wrap_attention or eval_config.enable_qk_stats:
+    if wrap_attention:
         wrap_attention_layers(model, eval_config.sequence_length)
 
     if validate_architecture:

@@ -29,7 +29,3 @@ wandb_config:
     - dclm-baseline
   group: alibi
   job_type: evaluating
-
-enable_attention_stats: false
-enable_attribution: false
-enable_qk_stats: false

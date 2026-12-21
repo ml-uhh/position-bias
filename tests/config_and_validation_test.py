@@ -62,9 +62,6 @@ def test_all_committed_configs_load_and_validate() -> None:  # noqa: PLR0915
         assert cfg.dataset_config.dataset_name == dataset
         assert cfg.sequence_length == expected_len
         assert cfg.num_batches == 1000
-        assert cfg.enable_attention_stats is False
-        assert cfg.enable_attribution is False
-        assert cfg.enable_qk_stats is False
         if family == "rope":
             rope_model_ids[model_name] = cfg.hf_model_config.model_id
         validated.add(path)

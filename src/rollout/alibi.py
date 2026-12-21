@@ -212,8 +212,8 @@ def main(  # noqa: C901, PLR0912, PLR0915
                 ),
             },
         )
-    # Attention is loaded externally, so wrapping would only duplicate large buffers.
-    cfg = cfg.model_copy(update={"enable_qk_stats": False, "num_workers": 0})
+    # Force single-process iteration for streaming datasets.
+    cfg = cfg.model_copy(update={"num_workers": 0})
     model, tokenizer = load_causal_lm(cfg)
     dataloader = setup_dataloader(cfg, tokenizer)
     layers, attention_modules = architecture_layers(model)

@@ -5,7 +5,6 @@ from pathlib import Path
 import pydantic
 
 from src.dataset import DatasetConfig, FineWebEduConfig
-from src.metrics.metrics import NormType
 
 
 class HFModelConfig(pydantic.BaseModel):
@@ -44,11 +43,6 @@ class EvalConfig(pydantic.BaseModel):
     num_workers: pydantic.NonNegativeInt = 0
     sequence_length: pydantic.PositiveInt = 256
     save_path: Path = Path("./results")
-    enable_attention_stats: bool = False
-    attention_stats_norm: NormType = "frobenius"
-    enable_qk_stats: bool = False
-    enable_attribution: bool = False
-    enable_attribution_per_head: bool = False
     disable_causal_mask: bool = False
     hf_model_config: HFModelConfig
     dataset_config: DatasetConfig = pydantic.Field(

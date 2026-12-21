@@ -263,11 +263,16 @@ def test_evaluate_model_attention_stats_and_attribution(
             batch_size=1,
             num_batches=1,
             sequence_length=seq_len,
-            enable_attention_stats=True,
-            attention_stats_norm="frobenius",
             hf_model_config=HFModelConfig(model_id="tiny/model"),
         )
-        eval_main.evaluate_model(cfg, model, batch, tmp_path / "stats")
+        eval_main.evaluate_model(
+            cfg,
+            model,
+            batch,
+            tmp_path / "stats",
+            enable_attention_stats=True,
+            attention_stats_norm="frobenius",
+        )
         assert any("final/attn_mean" in entry for entry in logged)
         assert any("hook/layer_0/attn_strength_mean" in entry for entry in logged)
 
@@ -277,11 +282,16 @@ def test_evaluate_model_attention_stats_and_attribution(
         batch_size=1,
         num_batches=1,
         sequence_length=seq_len,
-        enable_attention_stats=True,
-        attention_stats_norm="spectral",
         hf_model_config=HFModelConfig(model_id="tiny/qwen2"),
     )
-    eval_main.evaluate_model(spectral_cfg, _tiny_qwen2(), batch, tmp_path / "spectral")
+    eval_main.evaluate_model(
+        spectral_cfg,
+        _tiny_qwen2(),
+        batch,
+        tmp_path / "spectral",
+        enable_attention_stats=True,
+        attention_stats_norm="spectral",
+    )
     assert any("final/res_mean" in entry for entry in logged)
 
     # Verify enable_attribution + enable_attribution_per_head
@@ -291,11 +301,16 @@ def test_evaluate_model_attention_stats_and_attribution(
         batch_size=1,
         num_batches=1,
         sequence_length=seq_len,
-        enable_attribution=True,
-        enable_attribution_per_head=True,
         hf_model_config=HFModelConfig(model_id="tiny/qwen2"),
     )
-    eval_main.evaluate_model(attr_cfg, _tiny_qwen2(), batch, attr_dir)
+    eval_main.evaluate_model(
+        attr_cfg,
+        _tiny_qwen2(),
+        batch,
+        attr_dir,
+        enable_attribution=True,
+        enable_attribution_per_head=True,
+    )
     layer_attr = torch.load(
         attr_dir / "input_grad_l2_mean.pt", map_location="cpu", weights_only=True
     )
@@ -464,10 +479,9 @@ def test_load_model_setup_dataset_and_main_entry_point_mocked(
         sequence_length=4,
         save_path=tmp_path,
         disable_causal_mask=True,
-        enable_qk_stats=True,
         hf_model_config=HFModelConfig(model_id="tiny/qwen2"),
     )
-    loaded_model, loaded_tok = eval_main.load_model(cfg_unmasked)
+    loaded_model, loaded_tok = eval_main.load_model(cfg_unmasked, wrap_attention=True)
     assert loaded_tok.pad_token == "<eos>"
     assert loaded_model.config.use_cache is False
     assert model_calls[-1]["dtype"] is torch.bfloat16
@@ -554,11 +568,16 @@ def test_evaluate_model_alibi_attribution_and_qk_stats(tmp_path: Path) -> None:
             batch_size=1,
             num_batches=1,
             sequence_length=seq_len,
-            enable_attribution=True,
-            enable_qk_stats=True,
             hf_model_config=HFModelConfig(model_id=f"tiny/{name}"),
         )
-        eval_main.evaluate_model(cfg, model, batch, out_dir)
+        eval_main.evaluate_model(
+            cfg,
+            model,
+            batch,
+            out_dir,
+            enable_attribution=True,
+            enable_qk_stats=True,
+        )
         attr = torch.load(out_dir / "input_grad_l2_mean.pt", map_location="cpu", weights_only=True)
         qk = torch.load(out_dir / "qk_mean.pt", map_location="cpu", weights_only=True)
         assert attr.shape == (2, seq_len)
