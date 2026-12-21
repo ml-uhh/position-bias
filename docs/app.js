@@ -149,7 +149,7 @@ function comparison(root, n) {
         (overlay ? '<path class="obs" d="' + path(overlay) + '"/>' : '') +
         '<g class="cursor" visibility="hidden"><path class="guide"/><circle class="point" r="4"/></g>';
       if (reference) return;
-      metric.textContent = distances ? distances[key].toFixed(2) : 'At end';
+      metric.textContent = distances ? distances[key].toFixed(2) : 'At final layer';
       metric.classList.toggle('pending', !distances);
     }
     function mark(i, hovering) {
@@ -191,12 +191,13 @@ function comparison(root, n) {
   });
   function showPosition() {
     if (!profiles) return;
-    const i = (inspect.open ? null : hover) ?? (Number(range.value)-1);
-    panels.forEach(panel => panel.mark(hover !== null || inspect.open ? i : null, hover !== null && !inspect.open));
+    const pinned = Number(range.value) - 1;
+    const active = hover !== null ? hover : (inspect.open ? pinned : null);
+    panels.forEach(panel => panel.mark(active, hover !== null));
     if (!inspect.open) return;
-    inspect.querySelector('label span').textContent = (i+1) + ' / ' + n;
-    rows.forEach((row,j) => { row.textContent = tokenShare(profiles[series[j][0]][i]); });
-    range.setAttribute('aria-valuetext', (i+1) + ' of ' + n + '. ' + rows.map(row => row.previousElementSibling.textContent + ' ' + row.textContent).join(', '));
+    inspect.querySelector('label span').textContent = (pinned + 1) + ' / ' + n;
+    rows.forEach((row, j) => { row.textContent = tokenShare(profiles[series[j][0]][pinned]); });
+    range.setAttribute('aria-valuetext', (pinned + 1) + ' of ' + n + '. ' + rows.map(row => row.previousElementSibling.textContent + ' ' + row.textContent).join(', '));
   }
   function draw() {
     if (!profiles) return;
