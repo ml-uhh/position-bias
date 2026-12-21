@@ -47,10 +47,14 @@ const methods = [
 const series = [...methods, ['measured', 'Measured influence', 'From input gradients', 'Pretrained model']];
 const pct = value => Number((100 * value).toFixed(3)) + '%';
 const tokenShare = value => value > 0 && value < .00001 ? '<0.001%' : pct(value);
-function quarter(profile) {
-  const percent = 100 * profile.slice(0, profile.length / 4).reduce((a,b) => a+b, 0);
-  if (percent >= 99.5 && percent < 100) return 'over 99%';
-  if (percent > 0 && percent < .5) return 'under 1%';
+function regionShare(profile, from, to) {
+  const start = Math.round(profile.length * from);
+  const end = Math.round(profile.length * to);
+  const percent = 100 * profile.slice(start, end).reduce((a, b) => a + b, 0);
+  if (percent >= 99.95) return '100%';
+  if (percent >= 99.5) return 'over 99%';
+  if (percent <= .05) return '0%';
+  if (percent < .5) return 'under 1%';
   return Math.round(percent) + '%';
 }
 
@@ -140,9 +144,7 @@ function comparison(root, n) {
       const grid = ticks.map(p =>
         '<path class="grid" d="M' + left + ' ' + Y(p) + 'H' + right + '"/>' +
         text(left-6,Y(p)+4,'end',pct(p),p > 0 && shifted ? 'shifted' : '')).join('');
-      svg.setAttribute('aria-label', name + (reference ? ' at the final layer' : '') +
-        '. First quarter of the prompt receives ' + quarter(profile) + ' of influence.' +
-        (overlay ? ' Measured share ' + quarter(overlay) + '.' : ''));
+      svg.setAttribute('aria-label', `${name}${reference ? ' at the final layer' : ''}. First quarter receives ${regionShare(profile, 0, .25)} of influence and last quarter receives ${regionShare(profile, .75, 1)}.${overlay ? ` Measured share ${regionShare(overlay, 0, .25)} in the first quarter and ${regionShare(overlay, .75, 1)} in the last.` : ''}`);
       svg.innerHTML = grid + text(left,h-5,'middle','First') + text((left+right)/2,h-5,'middle','Middle') +
         text(right,h-5,'middle','Last') + '<path class="' + (reference ? 'actual' : 'pred') +
         '" d="' + path(profile) + '"/>' +
@@ -242,10 +244,9 @@ function animateFalcon(data) {
     const current = Object.fromEntries(methods.map(([k]) => [k, data.frames[k][layer]]));
     current.measured = data.measured;
     update(current, final ? data.w1 : null);
-    note.textContent = layer === 0 ? 'Before any mixing, all influence starts at the last token.' :
-      'The first quarter of the prompt receives ' + quarter(current.attention) + ' of the influence with attention only, ' +
-      quarter(current.fixed) + ' with fixed mixing and ' + quarter(current.adaptive) + ' with adaptive mixing.' +
-      (final ? ' We measured ' + quarter(data.measured) + '.' : '');
+    note.textContent = layer === 0
+      ? 'Before any mixing, all influence starts at the last token.'
+      : `The first quarter of the prompt receives ${regionShare(current.attention, 0, .25)} of the influence with attention only, ${regionShare(current.fixed, 0, .25)} with fixed mixing and ${regionShare(current.adaptive, 0, .25)} with adaptive mixing. The last quarter retains ${regionShare(current.attention, .75, 1)}, ${regionShare(current.fixed, .75, 1)} and ${regionShare(current.adaptive, .75, 1)}.${final ? ` We measured ${regionShare(data.measured, 0, .25)} in the first quarter and ${regionShare(data.measured, .75, 1)} in the last.` : ''}`;
     play.querySelector('span').textContent = timer !== null ? 'Pause' : layer && !final ? 'Resume' : 'Play layers';
     play.querySelector('use').setAttribute('href', timer !== null ? '#pause-icon' : '#play-icon');
   }
