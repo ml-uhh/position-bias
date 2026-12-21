@@ -118,6 +118,7 @@ function comparison(root, n) {
     const svg = panel.querySelector('svg');
     const tip = panel.querySelector('.tip');
     const metric = panel.querySelector('.metric strong');
+    const refLabel = reference ? panel.querySelector('.metric span') : null;
     let left, right, X, Y, bottom, lastScale = null;
     function draw(mode, sharedMax) {
       const profile = profiles[key];
@@ -150,7 +151,11 @@ function comparison(root, n) {
         '" d="' + path(profile) + '"/>' +
         (overlay ? '<path class="obs" d="' + path(overlay) + '"/>' : '') +
         '<g class="cursor" visibility="hidden"><path class="guide"/><circle class="point" r="4"/></g>';
-      if (reference) return;
+      if (reference) {
+        panel.classList.toggle('waiting', !distances);
+        refLabel.textContent = distances ? 'Reference' : 'Target';
+        return;
+      }
       metric.textContent = distances ? distances[key].toFixed(2) : 'At final layer';
       metric.classList.toggle('pending', !distances);
     }
