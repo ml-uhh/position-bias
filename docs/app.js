@@ -9,10 +9,10 @@ function illustrate() {
   const frames = window.POSITION_BIAS_DATA.frames.adaptive;
   const norm = Math.log1p(400);
   const samples = 48;
-  const x0 = 28;
-  const x1 = 572;
-  const base = 496;
-  const hScale = 365;
+  const x0 = 22;
+  const x1 = 578;
+  const base = 384;
+  const hScale = 480;
   const add = (tag, attrs) => {
     const node = document.createElementNS(svgNS, tag);
     for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
