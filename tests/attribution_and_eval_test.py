@@ -20,9 +20,13 @@ from transformers import (
     Qwen2ForCausalLM,
 )
 from transformers.models.qwen2 import modeling_qwen2
+import datasets
+import typer
 
 import src.main as eval_main
+from scripts import measure_forward_source_rollout as rope_rollout
 from src import measure_output_attribution
+from src.models.wrap import wrap_attention_layers
 from src.util.causal_mask import disable_causal_mask
 from src.util.configs import EvalConfig, HFModelConfig
 from src.util.hooks import wandb as hooks_wandb
@@ -240,3 +244,197 @@ def test_disable_causal_mask_enables_future_to_past_influence(
     out_bidir = model(inputs_embeds=embeds_bidir, attention_mask=None, use_cache=False).logits[0, 0, :].sum()
     grad_bidir = torch.autograd.grad(out_bidir, embeds_bidir)[0]
     assert float(grad_bidir[0, 3].abs().max().item()) > 0.0
+
+
+def test_setup_save_path_variants_and_overwrite_confirmation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify save-path suffixes and overwrite confirmation handling."""
+    base_cfg = EvalConfig(
+        batch_size=1,
+        num_batches=1,
+        sequence_length=6,
+        save_path=tmp_path,
+        hf_model_config=HFModelConfig(model_id="org/model"),
+    )
+    normal = eval_main.setup_save_path(base_cfg)
+    assert normal == tmp_path / "org_model" / "6"
+    assert normal.exists()
+
+    named_cfg = base_cfg.model_copy(update={"disable_causal_mask": True, "run_name": "r1"})
+    named = eval_main.setup_save_path(named_cfg)
+    assert named == tmp_path / "org_model" / "6_unmasked_r1"
+    assert named.exists()
+
+    sentinel = normal / "keep.txt"
+    sentinel.write_text("data", encoding="utf-8")
+
+    monkeypatch.setattr(typer, "confirm", lambda _msg, default=False: False)
+    with pytest.raises(SystemExit):
+        eval_main.setup_save_path(base_cfg)
+    assert sentinel.exists()
+
+    monkeypatch.setattr(typer, "confirm", lambda _msg, default=False: True)
+    recreated = eval_main.setup_save_path(base_cfg)
+    assert recreated == normal
+    assert recreated.exists()
+    assert not sentinel.exists()
+
+
+def test_close_dataloader_iterator_invokes_cleanup_callbacks() -> None:
+    """Verify close_dataloader_iterator and _close_data_iterator call close and shutdown."""
+    for closer in (eval_main.close_dataloader_iterator, rope_rollout._close_data_iterator):
+        events: list[str] = []
+
+        class _Iter:
+            def close(self) -> None:
+                events.append("close")
+
+        class _Fetcher:
+            dataset_iter = _Iter()
+
+        class _LoaderIter:
+            _dataset_fetcher = _Fetcher()
+
+            def _shutdown_workers(self) -> None:
+                events.append("shutdown")
+
+        closer(_LoaderIter())
+        assert events == ["close", "shutdown"]
+        closer(object())
+
+    rope_rollout._close_data_iterator(None)
+
+
+def test_load_model_setup_dataset_and_main_entry_point_mocked(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify load_model options, setup_dataset, and full src.main.main lifecycle offline."""
+    for attr in ("create_causal_mask", "create_sliding_window_causal_mask"):
+        if hasattr(modeling_qwen2, attr):
+            monkeypatch.setattr(modeling_qwen2, attr, getattr(modeling_qwen2, attr))
+
+    class _StubTokenizer:
+        eos_token = "<eos>"
+        pad_token: str | None = None
+
+        def __call__(
+            self,
+            text: str,
+            *,
+            padding: bool = False,
+            truncation: bool = True,
+            max_length: int,
+            return_tensors: str = "pt",
+        ) -> dict[str, torch.Tensor]:
+            tokens = text.split()[:max_length] if truncation else text.split()
+            ids = torch.arange(1, len(tokens) + 1, dtype=torch.long).unsqueeze(0)
+            return {"input_ids": ids, "attention_mask": torch.ones_like(ids)}
+
+    tok_calls: list[dict[str, Any]] = []
+    model_calls: list[dict[str, Any]] = []
+    wandb_events: list[str] = []
+
+    def fake_tok_from_pretrained(model_id: str, **kwargs: Any) -> _StubTokenizer:
+        tok_calls.append({"model_id": model_id, **kwargs})
+        return _StubTokenizer()
+
+    def fake_model_from_pretrained(model_id: str, **kwargs: Any) -> Qwen2ForCausalLM:
+        model_calls.append({"model_id": model_id, **kwargs})
+        return _tiny_qwen2()
+
+    offline_ds = datasets.Dataset.from_dict({"text": ["a b c d e f g", "h i j k l m n"]}).to_iterable_dataset()
+    monkeypatch.setattr(eval_main.AutoTokenizer, "from_pretrained", fake_tok_from_pretrained)
+    monkeypatch.setattr(eval_main.AutoModelForCausalLM, "from_pretrained", fake_model_from_pretrained)
+    monkeypatch.setattr(eval_main.datasets, "load_dataset", lambda *_args, **_kwargs: offline_ds)
+    monkeypatch.setattr(eval_main.wandb, "init", lambda **_kwargs: wandb_events.append("init"))
+    monkeypatch.setattr(eval_main.wandb, "log", lambda *_args, **_kwargs: wandb_events.append("log"))
+    monkeypatch.setattr(eval_main.wandb, "finish", lambda: wandb_events.append("finish"))
+    monkeypatch.setattr(eval_main.wandb, "run", None)
+
+    cfg_unmasked = EvalConfig(
+        batch_size=1,
+        num_batches=1,
+        sequence_length=4,
+        save_path=tmp_path,
+        disable_causal_mask=True,
+        enable_qk_stats=True,
+        hf_model_config=HFModelConfig(model_id="tiny/qwen2"),
+    )
+    loaded_model, loaded_tok = eval_main.load_model(cfg_unmasked)
+    assert loaded_tok.pad_token == "<eos>"
+    assert loaded_model.config.use_cache is False
+    assert model_calls[-1]["dtype"] is torch.bfloat16
+    assert model_calls[-1]["attn_implementation"] == "eager"
+    assert hasattr(loaded_model.model.layers[0].self_attn, "qk_sum")  # type: ignore[union-attr]
+
+    # Full src.main.main lifecycle
+    cfg_main = EvalConfig(
+        batch_size=1,
+        num_batches=1,
+        sequence_length=4,
+        save_path=tmp_path / "main_out",
+        hf_model_config=HFModelConfig(model_id="tiny/qwen2"),
+    )
+    cfg_path = tmp_path / "eval_main.yaml"
+    save_config(cfg_path, cfg_main)
+    eval_main.main(cfg_path, seed=42)
+    assert model_calls[-1]["attn_implementation"] is None
+    assert wandb_events == ["init", "finish"]
+    assert (tmp_path / "main_out" / "tiny_qwen2" / "4").exists()
+
+
+def test_evaluate_model_alibi_attribution_and_qk_stats(tmp_path: Path) -> None:
+    """Exercise evaluate_model attribution and QK stat saving on Bloom, Falcon, and MPT."""
+    assert eval_main._get_decoder_layers(torch.nn.Linear(2, 2)) == []  # type: ignore[arg-type]
+
+    seq_len = 6
+    batch = [{"input_ids": torch.tensor([[1, 2, 3, 4, 5, 6]]), "attention_mask": torch.ones(1, seq_len, dtype=torch.long)}]
+    torch.manual_seed(17)
+    alibi_models = [
+        (
+            "bloom",
+            BloomForCausalLM(BloomConfig(vocab_size=32, hidden_size=16, n_layer=2, n_head=2, pretraining_tp=1, slow_but_exact=False)).eval(),
+        ),
+        (
+            "falcon",
+            FalconForCausalLM(
+                FalconConfig(
+                    vocab_size=32,
+                    hidden_size=16,
+                    num_hidden_layers=2,
+                    num_attention_heads=2,
+                    alibi=True,
+                    new_decoder_architecture=False,
+                    parallel_attn=False,
+                    multi_query=False,
+                    attn_implementation="eager",
+                ),
+            ).eval(),
+        ),
+        (
+            "mpt",
+            MptForCausalLM(MptConfig(vocab_size=32, d_model=16, n_heads=2, n_layers=2, expansion_ratio=2, max_seq_len=16)).eval(),
+        ),
+    ]
+    for name, model in alibi_models:
+        wrap_attention_layers(model, sequence_length=seq_len)
+        out_dir = tmp_path / name
+        out_dir.mkdir()
+        cfg = EvalConfig(
+            batch_size=1,
+            num_batches=1,
+            sequence_length=seq_len,
+            enable_attribution=True,
+            enable_qk_stats=True,
+            hf_model_config=HFModelConfig(model_id=f"tiny/{name}"),
+        )
+        eval_main.evaluate_model(cfg, model, batch, out_dir)  # type: ignore[arg-type]
+        attr = torch.load(out_dir / "input_grad_l2_mean.pt", map_location="cpu", weights_only=True)
+        qk = torch.load(out_dir / "qk_mean.pt", map_location="cpu", weights_only=True)
+        assert attr.shape == (2, seq_len)
+        assert qk.shape == (2, 2, seq_len, seq_len)
+        assert torch.isfinite(attr).all()
+        assert torch.isfinite(qk).all()

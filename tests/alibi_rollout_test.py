@@ -371,3 +371,111 @@ def test_alibi_three_norm_cli_end_to_end(
     approx_summary = json.loads((approx_dir / "approximation_summary.json").read_text(encoding="utf-8"))
     assert approx_summary["num_samples"] == 3
     assert approx_summary["metrics"]["input_vs_joint"] == pytest.approx(approx["input_vs_joint"], abs=1e-12)
+
+
+def test_compute_model_results_with_measured_probs_head_weights_and_temperature(
+    tmp_path: Path,
+) -> None:
+    """Verify compute_model_results with attention_probs_path, head_weights, and temperature."""
+    seq_len = 4
+    probs_dir = tmp_path / "probs"
+    (probs_dir / str(seq_len)).mkdir(parents=True)
+    head0 = np.tril(np.ones((seq_len, seq_len), dtype=np.float64))
+    head0 /= head0.sum(axis=-1, keepdims=True)
+    head1 = np.eye(seq_len, dtype=np.float64)
+    per_layer = np.stack([np.stack([head0, head1])] * 2).astype(np.float32)
+    torch.save(torch.from_numpy(per_layer), probs_dir / str(seq_len) / "attention_probs_mean.pt")
+
+    try:
+        measured_cfg = ModelConfig(
+            sequence_length=seq_len,
+            num_layers=2,
+            attention_config=AttentionConfig(
+                num_heads=2,
+                alibi_slopes=[[0.5, 0.25]],
+                head_weights=[[0.2, 0.8]],
+                softmax_temperature=0.5,
+            ),
+            content_config=ContentPriorConfig(attention_probs_path=probs_dir),
+            lambda_schedule_config=ConstantLambdaScheduleConfig(lambda_const=0.5),
+        )
+        results = compute_model_results(measured_cfg)
+        expected_layer = 0.2 * head0 + 0.8 * head1
+        assert np.allclose(results.attention_scores_list[0], expected_layer, atol=1e-6)
+        _assert_causal_row_stochastic(results.scores_product)
+    finally:
+        _load_attention_probabilities.cache_clear()
+
+    scalar_cfg = ModelConfig(
+        sequence_length=seq_len,
+        num_layers=2,
+        attention_config=AttentionConfig(
+            num_heads=2,
+            alibi_slopes=[[0.5, 0.25]],
+            head_weights=[[0.25, 0.75]],
+            softmax_temperature=0.5,
+        ),
+        content_config=ContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+        lambda_schedule_config=ConstantLambdaScheduleConfig(lambda_const=0.5),
+    )
+    scalar_results = compute_model_results(scalar_cfg)
+    _assert_causal_row_stochastic(scalar_results.scores_product)
+
+
+def test_alibi_three_norm_attention_kernel_pt_and_model_id_override(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify --attention-kernel (4D .pt averaging) and --model-id override paths."""
+    seq_len = 6
+    base = torch.tril(torch.ones(seq_len, seq_len))
+    base = base / base.sum(dim=-1, keepdim=True)
+    kernel_4d = base.unsqueeze(0).unsqueeze(0).repeat(3, 2, 1, 1)
+    kernel_path = tmp_path / "kernel.pt"
+    torch.save(kernel_4d, kernel_path)
+    loaded_3d = alibi_three_norm._load_attention(kernel_path, seq_len)
+    assert loaded_3d.shape == (3, seq_len, seq_len)
+
+    eval_cfg = EvalConfig(
+        batch_size=1,
+        num_batches=1,
+        sequence_length=seq_len,
+        hf_model_config=HFModelConfig(model_id="original/id"),
+    )
+    eval_path = tmp_path / "eval.yaml"
+    measured_path = tmp_path / "measured.npy"
+    save_config(eval_path, eval_cfg)
+    np.save(measured_path, np.ones(seq_len, dtype=np.float64))
+
+    seen_model_ids: list[str] = []
+    model = _tiny_bloom()
+
+    def fake_load_model(cfg: EvalConfig) -> tuple[BloomForCausalLM, object]:
+        seen_model_ids.append(cfg.hf_model_config.model_id)
+        return model, object()
+
+    batches = [{"input_ids": torch.tensor([[1, 2, 3, 4, 5, 6]]), "attention_mask": torch.ones(1, seq_len, dtype=torch.long)}]
+    monkeypatch.setattr(alibi_three_norm, "load_model", fake_load_model)
+    monkeypatch.setattr(alibi_three_norm, "setup_dataset", lambda _cfg, _tok: list(batches))
+
+    out_dir = tmp_path / "kernel_pt_out"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "measure_alibi_three_norm_lambda",
+            "--eval-config",
+            str(eval_path),
+            "--attention-kernel",
+            str(kernel_path),
+            "--measured-profile",
+            str(measured_path),
+            "--output-dir",
+            str(out_dir),
+            "--model-id",
+            "custom/override-id",
+        ],
+    )
+    alibi_three_norm.main()
+    assert seen_model_ids == ["custom/override-id"]
+    assert (out_dir / "alibi_three_norm_results.npz").exists()

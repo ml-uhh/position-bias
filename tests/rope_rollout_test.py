@@ -425,3 +425,108 @@ def test_forward_source_rollout_paper_resume_diagnostic_and_kernel_only(
     finally:
         signal.signal(signal.SIGINT, orig_sigint)
         signal.signal(signal.SIGTERM, orig_sigterm)
+
+
+def test_gqa_wrappers_and_source_removal_scores() -> None:
+    """Verify GQA (num_attention_heads=4, num_kv_heads=2) wrappers preserve logits and score shapes."""
+    seq_len = 6
+    input_ids = torch.tensor([[1, 2, 3, 4, 5, 6]])
+    attention_mask = torch.ones(1, seq_len, dtype=torch.long)
+
+    gqa_builders: list[Callable[[], torch.nn.Module]] = [
+        lambda: Qwen2ForCausalLM(
+            Qwen2Config(
+                vocab_size=32,
+                hidden_size=32,
+                intermediate_size=64,
+                num_hidden_layers=2,
+                num_attention_heads=4,
+                num_key_value_heads=2,
+                head_dim=8,
+                attn_implementation="eager",
+            ),
+        ),
+        lambda: Qwen3ForCausalLM(
+            Qwen3Config(
+                vocab_size=32,
+                hidden_size=32,
+                intermediate_size=64,
+                num_hidden_layers=2,
+                num_attention_heads=4,
+                num_key_value_heads=2,
+                head_dim=8,
+                attn_implementation="eager",
+            ),
+        ),
+        lambda: SmolLM3ForCausalLM(
+            SmolLM3Config(
+                vocab_size=32,
+                hidden_size=32,
+                intermediate_size=64,
+                num_hidden_layers=2,
+                num_attention_heads=4,
+                num_key_value_heads=2,
+                head_dim=8,
+                no_rope_layers=[0, 1],
+                pad_token_id=0,
+                attn_implementation="eager",
+            ),
+        ),
+    ]
+    for builder in gqa_builders:
+        torch.manual_seed(19)
+        model: Any = builder().eval()
+        with torch.inference_mode():
+            ref = model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False).logits
+        wrap_attention_layers(model, sequence_length=seq_len)
+        for layer in model.model.layers:
+            layer.self_attn.capture_source_projection_state = True
+        with torch.inference_mode():
+            got = model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False).logits
+            wrapper = model.model.layers[0].self_attn
+            (scores,) = wrapper.value_source_removal_scores(
+                [(None, torch.randn(1, seq_len, 32))],
+                query_chunk_size=2,
+            )
+            wrapper.clear_source_projection_state()
+        torch.testing.assert_close(got, ref, atol=1e-5, rtol=1e-5)
+        assert scores.shape == (1, seq_len, seq_len)
+        assert torch.isfinite(scores).all()
+
+
+def test_row_normalize_with_identity_and_load_eager_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify zero-row identity fallback and mocked _load_eager_model configuration."""
+    raw = torch.tensor([[[1.0, 3.0, 0.0], [0.0, 0.0, 0.0], [0.0, 2.0, 2.0]]])
+    normalized = rope_rollout._row_normalize_with_identity(raw)
+    torch.testing.assert_close(
+        normalized,
+        torch.tensor([[[0.25, 0.75, 0.0], [0.0, 1.0, 0.0], [0.0, 0.5, 0.5]]]),
+    )
+
+    class _StubTokenizer:
+        eos_token = "<eos>"
+        pad_token: str | None = None
+
+    captured: dict[str, Any] = {}
+    factory, _state = _make_qwen2_factory()
+
+    def fake_model(model_id: str, **kwargs: Any) -> Qwen2ForCausalLM:
+        captured.update({"model_id": model_id, **kwargs})
+        return Qwen2ForCausalLM(factory().config).eval()
+
+    monkeypatch.setattr(rope_rollout.AutoTokenizer, "from_pretrained", lambda *_a, **_k: _StubTokenizer())
+    monkeypatch.setattr(rope_rollout.AutoModelForCausalLM, "from_pretrained", fake_model)
+    cfg = EvalConfig(
+        batch_size=1,
+        num_batches=1,
+        sequence_length=6,
+        hf_model_config=HFModelConfig(model_id="tiny/qwen2"),
+    )
+    model, tok = rope_rollout._load_eager_model(cfg)
+    assert tok.pad_token == "<eos>"
+    assert captured["attn_implementation"] == "eager"
+    assert captured["dtype"] is torch.bfloat16
+    assert model.config.use_cache is False
+    assert hasattr(model.model.layers[0].self_attn, "capture_source_projection_state")  # type: ignore[union-attr]

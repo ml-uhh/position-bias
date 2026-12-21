@@ -60,6 +60,35 @@ def test_compute_approximation_ladder_exact_values(tmp_path: Path) -> None:
     assert float(saved["variant_b"]["combined"]) == pytest.approx(0.0, abs=1e-12)
 
 
+def test_compute_approximation_ladder_cli(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify the CLI entrypoint invokes compute() and writes approximation_ladder_metrics.csv."""
+    aggregations = (
+        "Product of corpus-mean kernels",
+        "Mean of per-sample rollouts",
+        "Separate means",
+    )
+    with (tmp_path / "forward_source_metrics.csv").open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=["aggregation", "variant", "wasserstein_normalized"])
+        writer.writeheader()
+        for agg in aggregations:
+            writer.writerow({"aggregation": agg, "variant": "v0", "wasserstein_normalized": "0.0"})
+    np.savez(
+        tmp_path / "forward_source_profiles.npz",
+        profile_0_0=np.array([0.0, 1.0, 0.0, 0.0]),
+        profile_1_0=np.array([1.0, 0.0, 0.0, 0.0]),
+        profile_2_0=np.array([0.0, 0.0, 1.0, 0.0]),
+    )
+    monkeypatch.setattr(sys, "argv", ["compute_approximation_ladder", str(tmp_path)])
+    compute_approximation_ladder.main()
+    with (tmp_path / "approximation_ladder_metrics.csv").open(encoding="utf-8", newline="") as stream:
+        rows = list(csv.DictReader(stream))
+    assert len(rows) == 1
+    assert float(rows[0]["combined"]) == pytest.approx(2.0 / 3.0, abs=1e-12)
+
+
 def test_analyze_kernel_monotonicity_monotone_and_violating(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
