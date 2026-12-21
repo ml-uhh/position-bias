@@ -197,6 +197,7 @@ function animateFalcon(data) {
   const update = comparison($('#falcon'), data.n);
   const play = $('#play');
   const slider = $('#depth');
+  const finalBtn = $('#final');
   const status = $('#announcement');
   const note = $('#frame-note');
   let timer = null;
@@ -205,6 +206,7 @@ function animateFalcon(data) {
     slider.value = layer;
     $('#depth-value').textContent = layer + ' / ' + data.depth;
     slider.setAttribute('aria-valuetext', layer + ' of ' + data.depth);
+    finalBtn.disabled = final;
     const current = Object.fromEntries(methods.map(([k]) => [k, data.frames[k][layer]]));
     current.measured = data.measured;
     update(current, final ? data.w1 : null);
@@ -238,7 +240,7 @@ function animateFalcon(data) {
     show(Number(slider.value));
   };
   slider.onchange = () => { status.textContent = note.textContent; };
-  $('#final').onclick = () => stop(data.depth);
+  finalBtn.onclick = () => stop(data.depth);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && timer !== null) stop(Number(slider.value));
   });

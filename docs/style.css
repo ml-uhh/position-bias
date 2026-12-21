@@ -66,6 +66,7 @@ select{background:var(--paper);border:1px solid #79948a;border-radius:5px;paddin
 .transport label{width:107px;white-space:nowrap;text-align:center;font-variant-numeric:tabular-nums;font-weight:600}
 input[type=range]{margin:0;flex:1;min-width:0;touch-action:pan-y}
 #final{color:var(--green);padding-inline:6px;text-decoration:underline;text-underline-offset:4px}
+#final:disabled,#final:disabled:hover{color:var(--soft);text-decoration:none;cursor:default;opacity:.65}
 .plot-tools{justify-content:space-between;gap:14px;margin:12px 0 20px;font-size:16px}
 .legend{gap:8px 24px;flex-wrap:wrap}
 .legend span{gap:8px}
