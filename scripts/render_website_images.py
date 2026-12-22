@@ -29,6 +29,7 @@ DPI = 200
 # Site palette tokens from docs/style.css.
 PAPER = "#f9f9f5"
 FIELD = "#eaf1eb"
+WHITE = "#ffffff"
 INK = "#112f2b"
 GREEN = "#006954"
 SOFT = "#445f5b"
@@ -423,9 +424,10 @@ def build_rollout_figure(
     *,
     log_scale: bool = False,
     show_progress: bool = False,
+    facecolor: str = FIELD,
 ):
     w, h = 1320.0, 520.0
-    fig = plt.figure(figsize=(w / DPI, h / DPI), dpi=DPI, facecolor=FIELD)
+    fig = plt.figure(figsize=(w / DPI, h / DPI), dpi=DPI, facecolor=facecolor)
 
     pad_x = 36.0
     is_final = layer == depth
@@ -490,9 +492,19 @@ def render_rollout_frame(
     *,
     log_scale: bool = False,
     show_progress: bool = False,
+    facecolor: str = FIELD,
 ) -> Image.Image:
     """Render one rollout layer frame directly to an RGB Pillow image."""
-    fig = build_rollout_figure(n, depth, layer, profiles, w1, log_scale=log_scale, show_progress=show_progress)
+    fig = build_rollout_figure(
+        n,
+        depth,
+        layer,
+        profiles,
+        w1,
+        log_scale=log_scale,
+        show_progress=show_progress,
+        facecolor=facecolor,
+    )
     fig.canvas.draw()
     rgba = np.asarray(fig.canvas.buffer_rgba())
     img = Image.fromarray(rgba[..., :3].copy(), mode="RGB")
@@ -522,13 +534,40 @@ def render_rollout_gif(
             "adaptive": frames["adaptive"][layer],
             "measured": measured,
         }
-        rgb_frames.append(render_rollout_frame(n, depth, layer, profiles, w1, log_scale=True, show_progress=True))
+        rgb_frames.append(
+            render_rollout_frame(
+                n,
+                depth,
+                layer,
+                profiles,
+                w1,
+                log_scale=True,
+                show_progress=True,
+                facecolor=WHITE,
+            )
+        )
 
     sample_indices = sorted({0, depth // 6, depth // 2, depth})
     # Build one shared global palette so static regions stay identical across frames.
     palette_sample = Image.fromarray(np.vstack([np.asarray(rgb_frames[i]) for i in sample_indices]), mode="RGB")
     palette = palette_sample.quantize(colors=128, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
-    quantized = [frame.quantize(palette=palette, dither=Image.Dither.NONE) for frame in rgb_frames]
+    pal_rgb = np.asarray(palette.getpalette()[: 128 * 3], dtype=np.uint8).reshape(-1, 3)
+    white_idx = int(np.argmin(np.sum((pal_rgb.astype(np.int32) - 255) ** 2, axis=1)))
+    if tuple(int(c) for c in pal_rgb[white_idx]) != (255, 255, 255):
+        raw_pal = list(palette.getpalette())
+        raw_pal[white_idx * 3 : white_idx * 3 + 3] = [255, 255, 255]
+        palette.putpalette(raw_pal)
+    quantized: list[Image.Image] = []
+    for frame in rgb_frames:
+        q = frame.quantize(palette=palette, dither=Image.Dither.NONE)
+        # Pillow's 5-bit palette lookup can snap pure white to a near-white neighbor.
+        is_white = np.all(np.asarray(frame) == 255, axis=-1)
+        if np.any(is_white):
+            idx_arr = np.asarray(q).copy()
+            idx_arr[is_white] = white_idx
+            q = Image.fromarray(idx_arr, mode="P")
+            q.putpalette(palette.getpalette())
+        quantized.append(q)
 
     durations = [800] + [180] * (depth - 1) + [3000]
     quantized[0].save(
