@@ -4,38 +4,47 @@ const $ = selector => document.querySelector(selector);
 const svgNS = 'http://www.w3.org/2000/svg';
 
 function illustrate() {
-  const plate = $('.plate');
-  const replay = $('.replay');
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  for (let i = 0; i <= 42; i++) {
-    const t = i / 42;
-    const curve = ['M-15', 119 - t * 168, 'C', 185 + 110*t, -156 + 483*t,
-      325 + 60*t, 342 - 322*t, 615, 12 + 96*t].join(' ');
-    for (const angle of [0, 180]) {
-      const line = document.createElementNS(svgNS, 'path');
-      line.setAttribute('d', curve);
-      line.setAttribute('transform', 'rotate(' + angle + ' 300 280)');
-      line.setAttribute('opacity', .42 + .48*t);
-      $('#threads').append(line);
-    }
-  }
-  function show() {
-    plate.classList.add('fading');
-    replay.hidden = reduced.matches;
-  }
-  replay.onclick = () => {
-    plate.classList.remove('fading');
-    void plate.offsetWidth;
-    show();
+  if (!window.POSITION_BIAS_DATA || !window.POSITION_BIAS_DATA.frames) return;
+  const threads = $('#threads');
+  const frames = window.POSITION_BIAS_DATA.frames.adaptive;
+  const norm = Math.log1p(400);
+  const samples = 48;
+  const x0 = 22;
+  const x1 = 578;
+  const base = 384;
+  const hScale = 480;
+  const add = (tag, attrs) => {
+    const node = document.createElementNS(svgNS, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    threads.append(node);
   };
-  reduced.addEventListener('change', show);
-  const observer = new IntersectionObserver(([entry]) => {
-    if (entry.isIntersecting) {
-      observer.disconnect();
-      show();
+  const layers = [8, 14, 20, 26, 32, 36];
+  const opacities = ['.22', '.30', '.40', '.52', '.68', '.96'];
+  const widths = ['1.2', '1.3', '1.4', '1.55', '1.75', '2.6'];
+  layers.forEach((layer, idx) => {
+    const profile = frames[layer];
+    const last = profile.length - 1;
+    const pts = [];
+    for (let i = 0; i <= samples; i++) {
+      const value = Math.log1p(400 * profile[Math.round(i * last / samples)]) / norm;
+      const x = x0 + (i / samples) * (x1 - x0);
+      const y = base - Math.min(value, .65) * hScale;
+      pts.push(x.toFixed(1) + ',' + y.toFixed(1));
     }
-  }, {threshold: .4});
-  observer.observe(plate);
+    const d = 'M' + pts.join(' L');
+    if (layer === 36) {
+      add('path', {d: d + ' L' + x1 + ',' + base + ' L' + x0 + ',' + base + ' Z', fill: 'url(#area-fill)'});
+    }
+    add('path', {
+      d,
+      fill: 'none',
+      stroke: layer === 36 ? '#b8f5d2' : 'url(#tint)',
+      'stroke-opacity': opacities[idx],
+      'stroke-width': widths[idx],
+      'stroke-linejoin': 'round',
+      'stroke-linecap': 'round'
+    });
+  });
 }
 illustrate();
 
@@ -47,30 +56,53 @@ const methods = [
 const series = [...methods, ['measured', 'Measured influence', 'From input gradients', 'Pretrained model']];
 const pct = value => Number((100 * value).toFixed(3)) + '%';
 const tokenShare = value => value > 0 && value < .00001 ? '<0.001%' : pct(value);
-function quarter(profile) {
-  const percent = 100 * profile.slice(0, profile.length / 4).reduce((a,b) => a+b, 0);
-  if (percent >= 99.5 && percent < 100) return 'over 99%';
-  if (percent > 0 && percent < .5) return 'under 1%';
+function regionShare(profile, from, to) {
+  const start = Math.round(profile.length * from);
+  const end = Math.round(profile.length * to);
+  const percent = 100 * profile.slice(start, end).reduce((a, b) => a + b, 0);
+  if (percent >= 99.95) return '100%';
+  if (percent >= 99.5) return 'over 99%';
+  if (percent <= .05) return '0%';
+  if (percent < .5) return 'under 1%';
   return Math.round(percent) + '%';
 }
 
-function ceiling(value) {
-  const bounds = [.5, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16, 20, 25, 30, 40, 50, 60, 80, 100];
+const fineBounds = [.5, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16, 20, 25, 30, 40, 50, 60, 80, 100];
+const playbackBounds = [4, 20, 100];
+const logK = 300;
+const logNorm = Math.log1p(logK);
+const logTicks = [0, .01, .1, 1];
+const scaleLabels = {
+  separate: 'Separate linear scales per panel',
+  linear: 'Shared linear scale (0–100%)',
+  log: 'Shared log scale (0–100%)'
+};
+function ceiling(value, bounds = fineBounds) {
   return (bounds.find(n => n >= value * 104) || 100) / 100;
 }
 
 function comparison(root, n) {
   const id = root.id + '-token';
-  root.innerHTML = '<div class="plot-tools"><div class="legend"><span>Prediction</span>' +
-    '<span class="reference">Measured</span><span class="observed">Measured overlay</span></div>' +
-    '<label class="scale"><input type="checkbox">Shared scale</label></div>' +
+  root.innerHTML = '<div class="plot-tools"><div class="legend">' +
+    '<span><svg class="swatch" viewBox="0 0 22 14" width="22" height="14" aria-hidden="true">' +
+    '<path d="M1 2.5h20" stroke="var(--blue)" stroke-width="2.4" stroke-linecap="round"/>' +
+    '<path d="M1 7h20" stroke="var(--ochre)" stroke-width="2.4" stroke-linecap="round"/>' +
+    '<path d="M1 11.5h20" stroke="var(--green)" stroke-width="2.4" stroke-linecap="round"/></svg>Prediction</span>' +
+    '<span><svg class="swatch" viewBox="0 0 22 14" width="22" height="14" aria-hidden="true">' +
+    '<path d="M1 4.5h20" stroke="#182726" stroke-width="2.4" stroke-linecap="round"/>' +
+    '<path d="M1 9.5h20" stroke="#182726" stroke-width="1.8" stroke-dasharray="4.5 3.25"/></svg>Measured</span></div>' +
+    '<div class="scale" role="group" aria-label="Vertical scale">' +
+    '<button type="button" data-scale="separate" aria-pressed="true">Per panel</button>' +
+    '<button type="button" data-scale="linear" aria-pressed="false">Linear</button>' +
+    '<button type="button" data-scale="log" aria-pressed="false">Log</button></div></div>' +
     '<div class="panels"></div><div class="reading"><span></span>' +
     '<span>Smaller distances mean closer agreement.</span></div>' +
     '<details class="inspect"><summary>Inspect a token</summary><div class="inspector">' +
     '<label for="' + id + '">Position <span></span></label>' +
     '<input type="range" min="1" max="' + n + '" value="' + n/2 + '" id="' + id + '">' +
     '</div><div class="inspect-values"></div></details>';
-  const scale = root.querySelector('.scale input');
+  const scaleButtons = [...root.querySelectorAll('.scale button')];
+  let scaleMode = 'separate';
   const inspect = root.querySelector('.inspect');
   const range = inspect.querySelector('input');
   const readout = inspect.querySelector('.inspect-values');
@@ -81,6 +113,7 @@ function comparison(root, n) {
     return row.querySelector('b');
   });
   let profiles, distances, hover = null;
+  const panelBounds = root.id === 'falcon' ? playbackBounds : fineBounds;
   const panels = series.map(([key, name, gloss, role]) => {
     const reference = key === 'measured';
     const panel = document.createElement('div');
@@ -94,35 +127,45 @@ function comparison(root, n) {
     const svg = panel.querySelector('svg');
     const tip = panel.querySelector('.tip');
     const metric = panel.querySelector('.metric strong');
-    let left, right, X, Y, bottom;
-    function draw(sharedMax) {
+    const refLabel = reference ? panel.querySelector('.metric span') : null;
+    let left, right, X, Y, bottom, lastScale = null;
+    function draw(mode, sharedMax) {
       const profile = profiles[key];
       const overlay = !reference && distances ? profiles.measured : null;
-      const limit = sharedMax || ceiling(Math.max(...profile, ...(overlay || [])));
+      const isLog = mode === 'log';
+      const limit = isLog ? 1 : (sharedMax || ceiling(Math.max(...profile, ...(overlay || [])), panelBounds));
       const w = svg.clientWidth;
       const h = svg.clientHeight;
       if (!w || !h) return;
+      const scaleKey = mode + ':' + limit;
+      const shifted = lastScale !== null && scaleKey !== lastScale;
+      lastScale = scaleKey;
       left = 44;
       right = w - 13;
       bottom = h - 25;
       X = i => left + i / (n - 1) * (right - left);
-      Y = p => bottom - (bottom - 12) * p / limit;
+      Y = isLog
+        ? p => bottom - (bottom - 12) * Math.log1p(logK * p) / logNorm
+        : p => bottom - (bottom - 12) * p / limit;
       const path = values => 'M' + values.map((p,i) => X(i).toFixed(2) + ',' + Y(p).toFixed(2)).join(' ');
-      const text = (x,y,anchor,label) => '<text class="plot-text" x="' + x + '" y="' + y +
-        '" text-anchor="' + anchor + '">' + label + '</text>';
-      const grid = [0,limit/2,limit].map(p =>
+      const text = (x,y,anchor,label,cls) => '<text class="plot-text' + (cls ? ' ' + cls : '') +
+        '" x="' + x + '" y="' + y + '" text-anchor="' + anchor + '">' + label + '</text>';
+      const ticks = isLog ? logTicks : [0, limit / 2, limit];
+      const grid = ticks.map(p =>
         '<path class="grid" d="M' + left + ' ' + Y(p) + 'H' + right + '"/>' +
-        text(left-6,Y(p)+4,'end',pct(p))).join('');
-      svg.setAttribute('aria-label', name + (reference ? ' at the final layer' : '') +
-        '. First quarter of the prompt receives ' + quarter(profile) + ' of influence.' +
-        (overlay ? ' Measured share ' + quarter(overlay) + '.' : ''));
+        text(left-6,Y(p)+4,'end',pct(p),p > 0 && shifted ? 'shifted' : '')).join('');
+      svg.setAttribute('aria-label', `${name}${reference ? ' at the final layer' : ''}. First quarter receives ${regionShare(profile, 0, .25)} of influence and last quarter receives ${regionShare(profile, .75, 1)}.${overlay ? ` Measured share ${regionShare(overlay, 0, .25)} in the first quarter and ${regionShare(overlay, .75, 1)} in the last.` : ''}`);
       svg.innerHTML = grid + text(left,h-5,'middle','First') + text((left+right)/2,h-5,'middle','Middle') +
         text(right,h-5,'middle','Last') + '<path class="' + (reference ? 'actual' : 'pred') +
         '" d="' + path(profile) + '"/>' +
         (overlay ? '<path class="obs" d="' + path(overlay) + '"/>' : '') +
         '<g class="cursor" visibility="hidden"><path class="guide"/><circle class="point" r="4"/></g>';
-      if (reference) return;
-      metric.textContent = distances ? distances[key].toFixed(2) : 'At end';
+      if (reference) {
+        panel.classList.toggle('waiting', !distances);
+        refLabel.textContent = distances ? 'Reference' : 'Target';
+        return;
+      }
+      metric.textContent = distances ? distances[key].toFixed(2) : 'At final layer';
       metric.classList.toggle('pending', !distances);
     }
     function mark(i, hovering) {
@@ -164,25 +207,30 @@ function comparison(root, n) {
   });
   function showPosition() {
     if (!profiles) return;
-    const i = (inspect.open ? null : hover) ?? (Number(range.value)-1);
-    panels.forEach(panel => panel.mark(hover !== null || inspect.open ? i : null, hover !== null && !inspect.open));
+    const pinned = Number(range.value) - 1;
+    const active = hover !== null ? hover : (inspect.open ? pinned : null);
+    panels.forEach(panel => panel.mark(active, hover !== null));
     if (!inspect.open) return;
-    inspect.querySelector('label span').textContent = (i+1) + ' / ' + n;
-    rows.forEach((row,j) => { row.textContent = tokenShare(profiles[series[j][0]][i]); });
-    range.setAttribute('aria-valuetext', (i+1) + ' of ' + n + '. ' + rows.map(row => row.previousElementSibling.textContent + ' ' + row.textContent).join(', '));
+    inspect.querySelector('label span').textContent = (pinned + 1) + ' / ' + n;
+    rows.forEach((row, j) => { row.textContent = tokenShare(profiles[series[j][0]][pinned]); });
+    range.setAttribute('aria-valuetext', (pinned + 1) + ' of ' + n + '. ' + rows.map(row => row.previousElementSibling.textContent + ' ' + row.textContent).join(', '));
   }
   function draw() {
     if (!profiles) return;
-    const shared = scale.checked;
-    // Keep the shared axis fixed across Falcon playback, including the initial point mass.
-    const limit = shared ? (root.id === 'falcon' ? 1 : ceiling(Math.max(...Object.values(profiles).flat()))) : null;
-    root.querySelector('.observed').style.visibility = distances ? 'visible' : 'hidden';
-    root.querySelector('.reading span').textContent = 'Influence by input position · ' +
-      (shared ? 'Shared vertical scale' : 'Separate vertical scales');
-    panels.forEach(panel => panel.draw(limit));
+    // Keep the shared linear axis fixed across Falcon playback, including the initial point mass.
+    const sharedLinearLimit = scaleMode === 'linear' ? (root.id === 'falcon' ? 1 : ceiling(Math.max(...Object.values(profiles).flat()))) : null;
+    root.querySelector('.reading span').textContent = 'Influence by input position · ' + scaleLabels[scaleMode];
+    panels.forEach(panel => panel.draw(scaleMode, sharedLinearLimit));
     showPosition();
   }
-  scale.onchange = draw;
+  scaleButtons.forEach(button => {
+    button.onclick = () => {
+      if (scaleMode === button.dataset.scale) return;
+      scaleMode = button.dataset.scale;
+      scaleButtons.forEach(b => b.setAttribute('aria-pressed', String(b === button)));
+      draw();
+    };
+  });
   range.oninput = () => { hover = null; showPosition(); };
   inspect.ontoggle = showPosition;
   new ResizeObserver(draw).observe(root.querySelector('.panels'));
@@ -197,6 +245,7 @@ function animateFalcon(data) {
   const update = comparison($('#falcon'), data.n);
   const play = $('#play');
   const slider = $('#depth');
+  const finalBtn = $('#final');
   const status = $('#announcement');
   const note = $('#frame-note');
   let timer = null;
@@ -205,13 +254,13 @@ function animateFalcon(data) {
     slider.value = layer;
     $('#depth-value').textContent = layer + ' / ' + data.depth;
     slider.setAttribute('aria-valuetext', layer + ' of ' + data.depth);
+    finalBtn.disabled = final;
     const current = Object.fromEntries(methods.map(([k]) => [k, data.frames[k][layer]]));
     current.measured = data.measured;
     update(current, final ? data.w1 : null);
-    note.textContent = layer === 0 ? 'Before any mixing, all influence starts at the last token.' :
-      'The first quarter of the prompt receives ' + quarter(current.attention) + ' of the influence with attention only, ' +
-      quarter(current.fixed) + ' with fixed mixing and ' + quarter(current.adaptive) + ' with adaptive mixing.' +
-      (final ? ' We measured ' + quarter(data.measured) + '.' : '');
+    note.textContent = layer === 0
+      ? 'Before any mixing, all influence starts at the last token.'
+      : `The first quarter of the prompt receives ${regionShare(current.attention, 0, .25)} of the influence with attention only, ${regionShare(current.fixed, 0, .25)} with fixed mixing and ${regionShare(current.adaptive, 0, .25)} with adaptive mixing. The last quarter retains ${regionShare(current.attention, .75, 1)}, ${regionShare(current.fixed, .75, 1)} and ${regionShare(current.adaptive, .75, 1)}.${final ? ` We measured ${regionShare(data.measured, 0, .25)} in the first quarter and ${regionShare(data.measured, .75, 1)} in the last.` : ''}`;
     play.querySelector('span').textContent = timer !== null ? 'Pause' : layer && !final ? 'Resume' : 'Play layers';
     play.querySelector('use').setAttribute('href', timer !== null ? '#pause-icon' : '#play-icon');
   }
@@ -238,21 +287,32 @@ function animateFalcon(data) {
     show(Number(slider.value));
   };
   slider.onchange = () => { status.textContent = note.textContent; };
-  $('#final').onclick = () => stop(data.depth);
+  finalBtn.onclick = () => stop(data.depth);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden && timer !== null) stop(Number(slider.value));
   });
   show(data.depth);
 }
 
-function compareRope(data) {
+function compareModels(data) {
   const update = comparison($('#rotary'), data.n);
   const select = $('#rope-model');
-  data.rope.forEach((model,i) => select.add(new Option(model.name, i)));
+  const meta = $('#model-meta');
+  const groups = new Map();
+  data.models.forEach((model, i) => {
+    if (!groups.has(model.group)) {
+      const optgroup = document.createElement('optgroup');
+      optgroup.label = model.group;
+      groups.set(model.group, optgroup);
+      select.append(optgroup);
+    }
+    groups.get(model.group).append(new Option(model.name, i));
+  });
   select.onchange = () => {
-    const model = data.rope[Number(select.value)];
+    const model = data.models[Number(select.value)];
     update(model.profiles, model.w1);
-    $('#model-status').textContent = model.name + '. Distances. ' +
+    meta.textContent = model.encoding + ' · FineWeb-Edu · ' + data.n + ' tokens';
+    $('#model-status').textContent = model.name + ' (' + model.encoding + '). Distances. ' +
       methods.map(([k,label]) => label + ' ' + model.w1[k].toFixed(2)).join(', ');
   };
   select.onchange();
@@ -273,5 +333,44 @@ function mount(id, init) {
 }
 if (window.POSITION_BIAS_DATA) {
   mount('animation', animateFalcon);
-  mount('rope', compareRope);
+  mount('rope', compareModels);
+}
+
+const citeDialog = $('#cite-dialog');
+const citeOpen = $('#cite-open');
+const citeClose = $('#cite-close');
+const copyBib = $('#copy-bib');
+if (citeDialog && citeOpen) {
+  let resetTimer = null;
+  citeOpen.onclick = () => citeDialog.showModal();
+  if (citeClose) citeClose.onclick = () => citeDialog.close();
+  citeDialog.onclick = (e) => { if (e.target === citeDialog) citeDialog.close(); };
+  citeDialog.addEventListener('close', () => {
+    clearTimeout(resetTimer);
+    if (copyBib) copyBib.textContent = 'Copy BibTeX';
+  });
+  if (copyBib) {
+    copyBib.onclick = async () => {
+      const bib = $('#bibtex');
+      const text = bib.textContent;
+      let ok = false;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        try {
+          await navigator.clipboard.writeText(text);
+          ok = true;
+        } catch {}
+      }
+      if (!ok) {
+        const range = document.createRange();
+        range.selectNodeContents(bib);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        try { ok = document.execCommand('copy'); } catch {}
+      }
+      clearTimeout(resetTimer);
+      copyBib.textContent = ok ? 'Copied' : 'Select & copy';
+      resetTimer = setTimeout(() => { copyBib.textContent = 'Copy BibTeX'; }, 1800);
+    };
+  }
 }
