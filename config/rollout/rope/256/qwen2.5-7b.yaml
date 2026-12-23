@@ -1,5 +1,3 @@
 sequence_length: 256
 num_layers: 28
 model_id: Qwen/Qwen2.5-7B
-
-variant_set: paper

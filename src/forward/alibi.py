@@ -123,7 +123,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
     output_dir = output_dir if output_dir is not None else cfg.save_path / "forward"
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    ckpt_path = output_dir / "alibi_forward_checkpoint.pt"
+    ckpt_path = output_dir / "forward_checkpoint.pt"
     signature = {
         "model_id": cfg.hf_model_config.model_id,
         "dataset": cfg.dataset_config.model_dump(mode="json"),
@@ -198,7 +198,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
                 )
             if any(value is None for value in residuals + attention_outputs):
                 raise RuntimeError("Not all layer activations were captured")
-            batch_values: list[list[torch.Tensor]] = [[], [], [], []]
+            batch_values: list[list[torch.Tensor]] = [[], []]
             for residual, attention_output in zip(residuals, attention_outputs, strict=True):
                 assert residual is not None
                 assert attention_output is not None
@@ -240,7 +240,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
         raise RuntimeError(f"Dataset ended after {batches_processed} of {batch_limit} batches")
 
     stacked = {name: torch.cat(per_sample[name], dim=0).numpy() for name in LAMBDA_VARIANT_NAMES}
-    stats_path = output_dir / "alibi_forward_stats.npz"
+    stats_path = output_dir / "forward_stats.npz"
     np.savez(
         stats_path,
         allow_pickle=True,

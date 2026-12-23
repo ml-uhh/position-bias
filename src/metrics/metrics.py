@@ -11,11 +11,15 @@ import torch
 logger = structlog.get_logger()
 
 NormType = Literal["frobenius", "spectral"]
-LAMBDA_VARIANT_NAMES: tuple[str, str, str, str] = (
-    "original",
-    "three_norm_frobenius",
-    "three_norm_token_mean",
-    "three_norm_ratio_of_token_mean_norms",
+LAMBDA_VARIANT_NAMES: tuple[str, str] = (
+    "relative_norm",
+    "norm_shapley",
+)
+ROLLOUT_VARIANT_NAMES: tuple[str, str, str, str] = (
+    "attention_only",
+    "fixed_half",
+    "relative_norm",
+    "norm_shapley",
 )
 _MIN_PROFILE_LENGTH = 2
 _NORM_EPS = 1e-30
@@ -67,8 +71,8 @@ def profile_distance_metrics(measured: np.ndarray, profile: np.ndarray) -> dict[
 def compute_lambda_variants(
     residual: torch.Tensor,
     attention_output: torch.Tensor,
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Return Frobenius relative norm and three norm-Shapley mixing aggregations."""
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Return sequence-level Frobenius relative-norm and norm-Shapley mixing weights."""
     residual_f = residual.float()
     attention_f = attention_output.to(residual_f.device).float()
     combined = residual_f + attention_f
@@ -77,47 +81,19 @@ def compute_lambda_variants(
     attention_frobenius = torch.linalg.vector_norm(attention_f, dim=(-2, -1))
     combined_frobenius = torch.linalg.vector_norm(combined, dim=(-2, -1))
 
-    residual_token_norm = torch.linalg.vector_norm(residual_f, dim=-1)
-    attention_token_norm = torch.linalg.vector_norm(attention_f, dim=-1)
-    combined_token_norm = torch.linalg.vector_norm(combined, dim=-1)
-
-    original = attention_frobenius / (residual_frobenius + attention_frobenius).clamp_min(_NORM_EPS)
-
-    token_three_norm = (combined_token_norm + attention_token_norm - residual_token_norm) / (
-        2.0 * combined_token_norm
-    ).clamp_min(_NORM_EPS)
-    token_three_norm = (
-        torch.where(
-            combined_token_norm > _NORM_EPS,
-            token_three_norm,
-            torch.full_like(token_three_norm, 0.5),
-        )
-        .clamp(0.0, 1.0)
-        .mean(dim=-1)
+    relative_norm = attention_frobenius / (residual_frobenius + attention_frobenius).clamp_min(
+        _NORM_EPS
     )
-
-    mean_residual_norm = residual_token_norm.mean(dim=-1)
-    mean_attention_norm = attention_token_norm.mean(dim=-1)
-    mean_combined_norm = combined_token_norm.mean(dim=-1)
-    ratio_of_mean_norms = (mean_combined_norm + mean_attention_norm - mean_residual_norm) / (
-        2.0 * mean_combined_norm
-    ).clamp_min(_NORM_EPS)
-    ratio_of_mean_norms = torch.where(
-        mean_combined_norm > _NORM_EPS,
-        ratio_of_mean_norms,
-        torch.full_like(ratio_of_mean_norms, 0.5),
-    ).clamp(0.0, 1.0)
-
-    sequence_three_norm = (combined_frobenius + attention_frobenius - residual_frobenius) / (
+    norm_shapley = (combined_frobenius + attention_frobenius - residual_frobenius) / (
         2.0 * combined_frobenius
     ).clamp_min(_NORM_EPS)
-    sequence_three_norm = torch.where(
+    norm_shapley = torch.where(
         combined_frobenius > _NORM_EPS,
-        sequence_three_norm,
-        torch.full_like(sequence_three_norm, 0.5),
+        norm_shapley,
+        torch.full_like(norm_shapley, 0.5),
     ).clamp(0.0, 1.0)
 
-    return original, sequence_three_norm, token_three_norm, ratio_of_mean_norms
+    return relative_norm, norm_shapley
 
 
 def _compute_norm(

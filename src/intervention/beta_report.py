@@ -816,7 +816,7 @@ def main(
     kernel_key: Annotated[
         str,
         typer.Option("--kernel-key", help="Key inside --kernel-npz for the transport kernels."),
-    ] = "mean_forward_alti_attention",
+    ] = "mean_transport_kernel",
     bootstrap_samples: Annotated[
         int,
         typer.Option("--bootstrap-samples", help="Paired prompt-bootstrap resamples for CIs."),

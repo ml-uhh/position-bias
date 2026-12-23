@@ -9,55 +9,46 @@ import structlog
 import typer
 
 from src.metrics.metrics import normalized_wasserstein_1
+from src.rollout.rope import AGGREGATION_LEVELS
 from src.util.profiles import normalize_profile
 
 logger = structlog.get_logger()
 
-_EXPECTED_AGGREGATIONS = 3
-
 
 def compute(result_dir: Path) -> list[dict[str, str | float]]:
     """Compute cross-layer, within-layer, and combined W1 errors for one rollout directory."""
-    with (result_dir / "forward_source_metrics.csv").open(
-        encoding="utf-8",
-        newline="",
-    ) as stream:
+    with (result_dir / "metrics.csv").open(encoding="utf-8", newline="") as stream:
         metric_rows = list(csv.DictReader(stream))
 
     aggregations = list(dict.fromkeys(row["aggregation"] for row in metric_rows))
-    if len(aggregations) < _EXPECTED_AGGREGATIONS:
-        raise ValueError(f"{result_dir}: expected three aggregation levels")
-    variants = {
-        aggregation: [row["variant"] for row in metric_rows if row["aggregation"] == aggregation]
-        for aggregation in aggregations
-    }
-    common = set(variants[aggregations[0]])
-    for aggregation in aggregations[1:]:
-        common &= set(variants[aggregation])
-
-    with np.load(result_dir / "forward_source_profiles.npz") as bundle:
-        profiles: dict[tuple[str, str], np.ndarray] = {}
-        for aggregation_index, aggregation in enumerate(aggregations):
-            for variant_index, variant in enumerate(variants[aggregation]):
-                profiles[aggregation, variant] = normalize_profile(
-                    bundle[f"profile_{aggregation_index}_{variant_index}"],
-                )
-
-    joint = "Product of corpus-mean kernels"
-    input_average = "Mean of per-sample rollouts"
-    mean_field = "Separate means"
-    required = {joint, input_average, mean_field}
+    required = set(AGGREGATION_LEVELS)
     if not required.issubset(aggregations):
         missing = ", ".join(sorted(required.difference(aggregations)))
         raise ValueError(f"{result_dir}: missing aggregation levels: {missing}")
 
-    rows: list[dict[str, str | float]] = []
+    variants = {
+        aggregation: [row["variant"] for row in metric_rows if row["aggregation"] == aggregation]
+        for aggregation in AGGREGATION_LEVELS
+    }
+    common = set(variants[AGGREGATION_LEVELS[0]])
+    for aggregation in AGGREGATION_LEVELS[1:]:
+        common &= set(variants[aggregation])
+
+    with np.load(result_dir / "rollout_results.npz") as bundle:
+        profiles: dict[tuple[str, str], np.ndarray] = {
+            (aggregation, variant): normalize_profile(bundle[f"profile_{aggregation}_{variant}"])
+            for aggregation in AGGREGATION_LEVELS
+            for variant in variants[aggregation]
+            if variant in common
+        }
+
     pairs = (
-        (input_average, joint, "cross_layer"),
-        (joint, mean_field, "within_layer"),
-        (input_average, mean_field, "combined"),
+        ("input_average", "joint", "cross_layer"),
+        ("joint", "mean_field", "within_layer"),
+        ("input_average", "mean_field", "combined"),
     )
-    for variant in variants[mean_field]:
+    rows: list[dict[str, str | float]] = []
+    for variant in variants["mean_field"]:
         if variant not in common:
             continue
         row: dict[str, str | float] = {"variant": variant}
@@ -68,7 +59,7 @@ def compute(result_dir: Path) -> list[dict[str, str | float]]:
             )
         rows.append(row)
 
-    output = result_dir / "approximation_ladder_metrics.csv"
+    output = result_dir / "approximation_metrics.csv"
     with output.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
         writer.writeheader()
@@ -79,7 +70,7 @@ def compute(result_dir: Path) -> list[dict[str, str | float]]:
 def main(
     result_dirs: Annotated[
         list[Path],
-        typer.Argument(help="Rollout result directories containing forward_source_profiles.npz."),
+        typer.Argument(help="Rollout result directories containing rollout_results.npz."),
     ],
 ) -> None:
     """Compute approximation-ladder metrics for each supplied result directory."""

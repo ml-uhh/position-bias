@@ -27,7 +27,7 @@ def _write_json(path: Path, payload: Mapping[str, object]) -> None:
 
 
 def test_render_paper_outputs_tables_and_figures(tmp_path: Path) -> None:
-    """Render all tables and figures from synthetic ALiBi + RoPE canonical results."""
+    """Render all tables and figures from unified ALiBi + RoPE canonical results."""
     render_cfg = render_paper_outputs.PaperRenderConfig(
         models={
             "falcon-rw-7b": render_paper_outputs.PaperModelMetadata(
@@ -57,95 +57,82 @@ def test_render_paper_outputs_tables_and_figures(tmp_path: Path) -> None:
             [
                 {"variant": "attention_only", "wasserstein_normalized": 0.61},
                 {"variant": "fixed_half", "wasserstein_normalized": 0.59},
-                {"variant": "original", "wasserstein_normalized": 0.22},
-                {"variant": "three_norm_frobenius", "wasserstein_normalized": 0.08},
+                {"variant": "relative_norm", "wasserstein_normalized": 0.22},
+                {"variant": "norm_shapley", "wasserstein_normalized": 0.08},
             ],
         )
         np.savez(
-            alibi_roll / "alibi_three_norm_results.npz",
+            alibi_roll / "rollout_results.npz",
             measured=np.array([0.2, 0.3, 0.5]),
             profile_attention_only=np.array([0.7, 0.2, 0.1]),
             profile_fixed_half=np.array([0.4, 0.3, 0.3]),
-            profile_three_norm_frobenius=np.array([0.2, 0.3, 0.5]),
-            lambda_three_norm_frobenius=np.array([0.1, 0.2]),
-            lambda_ci95_three_norm_frobenius=np.array([0.01, 0.02]),
+            profile_relative_norm=np.array([0.3, 0.3, 0.4]),
+            profile_norm_shapley=np.array([0.2, 0.3, 0.5]),
+            lambda_norm_shapley=np.array([0.1, 0.2]),
+            lambda_ci95_norm_shapley=np.array([0.01, 0.02]),
         )
         _write_csv(
             alibi_roll / "approximation_metrics.csv",
             [
-                {"comparison": "input_vs_joint", "wasserstein_normalized": 0.01},
-                {"comparison": "joint_vs_mean_field", "wasserstein_normalized": 0.0},
-                {"comparison": "input_vs_mean_field", "wasserstein_normalized": 0.01},
+                {
+                    "variant": "norm_shapley",
+                    "cross_layer": 0.01,
+                    "within_layer": 0.0,
+                    "combined": 0.01,
+                },
             ],
         )
 
-    # RoPE rollout + diagnostic + context
+    # RoPE rollout + context (no rollout_diagnostic directory needed!)
     for dataset, length in (("fineweb-edu", 256), ("wikipedia", 2048)):
         rope_roll = results / dataset / str(length) / "qwen2.5-7b" / "rollout"
         rope_roll.mkdir(parents=True)
         _write_csv(
-            rope_roll / "forward_source_metrics.csv",
+            rope_roll / "metrics.csv",
             [
                 {
-                    "aggregation": "Separate means",
-                    "variant": "Forward ALTI attention only",
+                    "aggregation": "mean_field",
+                    "variant": "attention_only",
                     "wasserstein_normalized": 0.63,
                 },
                 {
-                    "aggregation": "Separate means",
-                    "variant": "Forward ALTI attention kernel plus fixed-half lambda",
+                    "aggregation": "mean_field",
+                    "variant": "fixed_half",
                     "wasserstein_normalized": 0.58,
                 },
                 {
-                    "aggregation": "Separate means",
-                    "variant": "Forward ALTI attention kernel plus three-norm Frobenius lambda",
+                    "aggregation": "mean_field",
+                    "variant": "relative_norm",
+                    "wasserstein_normalized": 0.19,
+                },
+                {
+                    "aggregation": "mean_field",
+                    "variant": "norm_shapley",
                     "wasserstein_normalized": 0.09,
                 },
             ],
         )
         np.savez(
-            rope_roll / "forward_source_profiles.npz",
-            variant_names=np.asarray(
-                [
-                    "Forward ALTI attention kernel plus three-norm Frobenius lambda",
-                    "Forward ALTI attention kernel plus fixed-half lambda",
-                    "Forward ALTI attention only",
-                ],
-            ),
-            profile_2_0=np.array([0.2, 0.3, 0.5]),
-            profile_2_1=np.array([0.4, 0.3, 0.3]),
-            profile_2_2=np.array([0.7, 0.2, 0.1]),
+            rope_roll / "rollout_results.npz",
             measured=np.array([0.2, 0.3, 0.5]),
-            mean_three_norm_lambda=np.array([0.15, 0.25]),
-            three_norm_lambda_ci95=np.array([0.02, 0.03]),
+            profile_attention_only=np.array([0.7, 0.2, 0.1]),
+            profile_fixed_half=np.array([0.4, 0.3, 0.3]),
+            profile_relative_norm=np.array([0.3, 0.3, 0.4]),
+            profile_norm_shapley=np.array([0.2, 0.3, 0.5]),
+            lambda_norm_shapley=np.array([0.15, 0.25]),
+            lambda_ci95_norm_shapley=np.array([0.02, 0.03]),
         )
         _write_csv(
-            rope_roll / "approximation_ladder_metrics.csv",
+            rope_roll / "approximation_metrics.csv",
             [
                 {
-                    "variant": "Forward ALTI attention kernel plus three-norm Frobenius lambda",
+                    "variant": "norm_shapley",
                     "cross_layer": 0.02,
                     "within_layer": 0.03,
                     "combined": 0.04,
                 },
             ],
         )
-
-    _write_csv(
-        results
-        / "fineweb-edu"
-        / "256"
-        / "qwen2.5-7b"
-        / "rollout_diagnostic"
-        / "forward_source_metrics.csv",
-        [
-            {
-                "aggregation": "Separate means",
-                "variant": "Forward ALTI attention kernel plus measured lambda",
-                "wasserstein_normalized": 0.19,
-            },
-        ],
-    )
 
     # Context attribution profiles
     for model in ("falcon-rw-7b", "qwen2.5-7b"):
@@ -160,7 +147,7 @@ def test_render_paper_outputs_tables_and_figures(tmp_path: Path) -> None:
             [
                 {"profile": "attention_only", "w1_to_blankout": 0.6},
                 {"profile": "fixed_half", "w1_to_blankout": 0.5},
-                {"profile": "adaptive", "w1_to_blankout": 0.1},
+                {"profile": "norm_shapley", "w1_to_blankout": 0.1},
                 {"profile": "matched_probability_gradient", "w1_to_blankout": 0.05},
             ],
         )
@@ -172,7 +159,10 @@ def test_render_paper_outputs_tables_and_figures(tmp_path: Path) -> None:
         "threshold_conditional_mean": 0.02,
         "threshold_unconditional_mean": 0.0002,
     }
-    _write_csv(results / "fineweb-edu" / "256" / "falcon-rw-7b" / "monotonicity.csv", [mono_row])
+    _write_csv(
+        results / "fineweb-edu" / "256" / "falcon-rw-7b" / "monotonicity" / "monotonicity.csv",
+        [mono_row],
+    )
     _write_csv(
         results
         / "fineweb-edu"
@@ -184,7 +174,7 @@ def test_render_paper_outputs_tables_and_figures(tmp_path: Path) -> None:
         [mono_row],
     )
 
-    # Intervention (both unified and legacy JSON names supported)
+    # Intervention
     intervention_payload = {
         "delta_prefix_predicted": {"0.8": -0.02, "1.2": 0.02},
         "delta_prefix_measured": {"0.8": -0.01, "1.2": 0.01},
@@ -225,8 +215,8 @@ def test_render_paper_outputs_tables_and_figures(tmp_path: Path) -> None:
 
     with (output / "tables" / "wasserstein_256.csv").open(encoding="utf-8", newline="") as stream:
         w256 = {row["model"]: row for row in csv.DictReader(stream)}
-    assert float(w256["falcon-rw-7b"]["adaptive"]) == pytest.approx(0.08, abs=1e-4)
-    assert float(w256["qwen2.5-7b"]["adaptive"]) == pytest.approx(0.09, abs=1e-4)
+    assert float(w256["falcon-rw-7b"]["norm_shapley"]) == pytest.approx(0.08, abs=1e-4)
+    assert float(w256["qwen2.5-7b"]["norm_shapley"]) == pytest.approx(0.09, abs=1e-4)
 
     with (output / "tables" / "mixing_ablation.csv").open(encoding="utf-8", newline="") as stream:
         mixing = {row["model"]: row for row in csv.DictReader(stream)}
@@ -266,20 +256,13 @@ def test_render_paper_outputs_dotted_model_profile_filename(tmp_path: Path) -> N
     rope_roll = results / "fineweb-edu" / "256" / "qwen2.5-7b" / "rollout"
     rope_roll.mkdir(parents=True)
     np.savez(
-        rope_roll / "forward_source_profiles.npz",
-        variant_names=np.asarray(
-            [
-                "Forward ALTI attention kernel plus three-norm Frobenius lambda",
-                "Forward ALTI attention kernel plus fixed-half lambda",
-                "Forward ALTI attention only",
-            ],
-        ),
-        profile_2_0=np.array([0.2, 0.3, 0.5]),
-        profile_2_1=np.array([0.4, 0.3, 0.3]),
-        profile_2_2=np.array([0.7, 0.2, 0.1]),
+        rope_roll / "rollout_results.npz",
         measured=np.array([0.2, 0.3, 0.5]),
-        mean_three_norm_lambda=np.array([0.15, 0.25]),
-        three_norm_lambda_ci95=np.array([0.02, 0.03]),
+        profile_attention_only=np.array([0.7, 0.2, 0.1]),
+        profile_fixed_half=np.array([0.4, 0.3, 0.3]),
+        profile_norm_shapley=np.array([0.2, 0.3, 0.5]),
+        lambda_norm_shapley=np.array([0.15, 0.25]),
+        lambda_ci95_norm_shapley=np.array([0.02, 0.03]),
     )
 
     render_paper_outputs.render_profiles_and_lambdas(config, results, output)

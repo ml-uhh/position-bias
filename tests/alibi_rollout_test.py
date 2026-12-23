@@ -18,11 +18,11 @@ from transformers import (
     MptForCausalLM,
 )
 
-from src.empirical import alibi as alibi_empirical
+from src.forward import alibi as alibi_forward
 from src.intervention.beta_report import _load_base_config
 from src.metrics.metrics import compute_lambda_variants, normalized_wasserstein_1
 from src.models.architecture import architecture_layers
-from src.rollout import alibi as alibi_three_norm
+from src.rollout import alibi as alibi_rollout
 from src.rollout.attention import AttentionConfig, aggregate_measured_attention
 from src.rollout.content_prior import (
     ContentPriorConfig,
@@ -252,28 +252,22 @@ def test_real_alibi_config_produces_valid_rollout() -> None:
     _assert_causal_row_stochastic(results.scores_product)
 
 
-def test_three_norm_lambda_formulas_and_last_row_rollout() -> None:
-    """Check closed-form three-norm lambda formulas and factorized rollout parity."""
+def test_norm_shapley_lambda_formulas_and_last_row_rollout() -> None:
+    """Check closed-form relative-norm/norm-Shapley formulas and factorized rollout parity."""
     residual = torch.tensor([[[3.0, 0.0], [0.0, 4.0]]])
     attention = torch.tensor([[[0.0, 4.0], [3.0, 0.0]]])
-    original, seq_tn, tok_tn, ratio_mean = compute_lambda_variants(residual, attention)
+    relative_norm, norm_shapley = compute_lambda_variants(residual, attention)
 
     r_frob = np.sqrt(25.0)
     a_frob = np.sqrt(25.0)
     c_frob = np.sqrt(9.0 + 16.0 + 9.0 + 16.0)
-    assert original.item() == pytest.approx(a_frob / (r_frob + a_frob))
-    assert seq_tn.item() == pytest.approx((c_frob + a_frob - r_frob) / (2.0 * c_frob))
-
-    tok0 = (5.0 + 4.0 - 3.0) / (2.0 * 5.0)
-    tok1 = (5.0 + 3.0 - 4.0) / (2.0 * 5.0)
-    assert tok_tn.item() == pytest.approx(0.5 * (tok0 + tok1))
-    assert ratio_mean.item() == pytest.approx((5.0 + 3.5 - 3.5) / (2.0 * 5.0))
+    assert relative_norm.item() == pytest.approx(a_frob / (r_frob + a_frob))
+    assert norm_shapley.item() == pytest.approx((c_frob + a_frob - r_frob) / (2.0 * c_frob))
 
     zeros = torch.zeros(1, 2, 2)
-    _, seq_z, tok_z, ratio_z = compute_lambda_variants(zeros, zeros)
-    assert seq_z.item() == pytest.approx(0.5)
-    assert tok_z.item() == pytest.approx(0.5)
-    assert ratio_z.item() == pytest.approx(0.5)
+    rel_z, ns_z = compute_lambda_variants(zeros, zeros)
+    assert rel_z.item() == pytest.approx(0.0)
+    assert ns_z.item() == pytest.approx(0.5)
 
     lambdas = [0.25, 0.5, 0.75]
     config = _make_rollout_config(sequence_length=6, num_layers=3, lambdas=lambdas)
@@ -296,7 +290,7 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
     """Test ALiBi hook capture, checkpoint resume, and pure-CPU rollout modes."""
     for model in (_tiny_bloom(), _tiny_falcon(), _tiny_mpt()):
         layers, attn_modules = architecture_layers(model)
-        handles, residuals, attn_outputs = alibi_empirical._register_hooks(layers, attn_modules)
+        handles, residuals, attn_outputs = alibi_forward._register_hooks(layers, attn_modules)
         try:
             with torch.inference_mode():
                 model(
@@ -350,23 +344,23 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
     orig_sigint = signal.getsignal(signal.SIGINT)
     orig_sigterm = signal.getsignal(signal.SIGTERM)
     try:
-        monkeypatch.setattr(alibi_empirical, "load_causal_lm", lambda _cfg: (model, object()))
-        monkeypatch.setattr(alibi_empirical, "setup_dataloader", lambda _cfg, _tok: list(batches))
+        monkeypatch.setattr(alibi_forward, "load_causal_lm", lambda _cfg: (model, object()))
+        monkeypatch.setattr(alibi_forward, "setup_dataloader", lambda _cfg, _tok: list(batches))
 
-        # Default output path: <cfg.save_path>/forward/alibi_forward_stats.npz
+        # Default output path: <cfg.save_path>/forward/forward_stats.npz
         forward_dir = run_dir / "forward"
-        alibi_empirical.main(
+        alibi_forward.main(
             config_path=eval_path,
             num_batches=3,
             checkpoint_every=2,
         )
-        stats_path = forward_dir / "alibi_forward_stats.npz"
+        stats_path = forward_dir / "forward_stats.npz"
         assert stats_path.exists()
-        assert not (forward_dir / "alibi_forward_checkpoint.pt").exists()
+        assert not (forward_dir / "forward_checkpoint.pt").exists()
         with np.load(stats_path) as stats_npz:
             stats_arrays = {key: stats_npz[key].copy() for key in stats_npz.files}
         assert int(stats_arrays["sample_count"]) == 3
-        assert stats_arrays["lambdas_three_norm_frobenius"].shape == (3, 3)
+        assert stats_arrays["lambdas_norm_shapley"].shape == (3, 3)
 
         class InterruptAfterFirst:
             def __init__(self, items: list[dict[str, torch.Tensor]]) -> None:
@@ -388,25 +382,25 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
 
         resume_dir = tmp_path / "forward_resume"
         monkeypatch.setattr(
-            alibi_empirical, "setup_dataloader", lambda _cfg, _tok: InterruptAfterFirst(batches)
+            alibi_forward, "setup_dataloader", lambda _cfg, _tok: InterruptAfterFirst(batches)
         )
-        alibi_empirical.main(
+        alibi_forward.main(
             config_path=eval_path,
             output_dir=resume_dir,
             num_batches=3,
             checkpoint_every=1,
         )
-        assert (resume_dir / "alibi_forward_checkpoint.pt").exists()
+        assert (resume_dir / "forward_checkpoint.pt").exists()
 
-        monkeypatch.setattr(alibi_empirical, "setup_dataloader", lambda _cfg, _tok: list(batches))
-        alibi_empirical.main(
+        monkeypatch.setattr(alibi_forward, "setup_dataloader", lambda _cfg, _tok: list(batches))
+        alibi_forward.main(
             config_path=eval_path,
             output_dir=resume_dir,
             num_batches=3,
             checkpoint_every=1,
         )
-        assert not (resume_dir / "alibi_forward_checkpoint.pt").exists()
-        with np.load(resume_dir / "alibi_forward_stats.npz") as resume_npz:
+        assert not (resume_dir / "forward_checkpoint.pt").exists()
+        with np.load(resume_dir / "forward_stats.npz") as resume_npz:
             for key, expected_value in stats_arrays.items():
                 if expected_value.dtype.kind in ("U", "S"):
                     assert str(resume_npz[key]) == str(expected_value)
@@ -418,40 +412,43 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
 
     # 2-arg pure-CPU rollout: <rollout_config> <run_dir> -> <run_dir>/rollout
     full_dir = run_dir / "rollout"
-    alibi_three_norm.main(rollout_config=rollout_path, run_dir=run_dir)
+    alibi_rollout.main(rollout_config=rollout_path, run_dir=run_dir)
 
-    with np.load(full_dir / "alibi_three_norm_results.npz") as archive:
+    with np.load(full_dir / "rollout_results.npz") as archive:
         measured = archive["measured"]
-        adaptive = archive["profile_three_norm_frobenius"]
+        adaptive = archive["profile_norm_shapley"]
         assert measured.shape == (seq_len,)
-        assert archive["lambda_three_norm_frobenius"].shape == (3,)
-        assert archive["lambda_ci95_three_norm_frobenius"].shape == (3,)
+        assert archive["lambda_norm_shapley"].shape == (3,)
+        assert archive["lambda_ci95_norm_shapley"].shape == (3,)
+        assert archive["input_profile_norm_shapley"].shape == (seq_len,)
 
     summary: dict[str, Any] = json.loads((full_dir / "summary.json").read_text(encoding="utf-8"))
     assert summary["num_samples"] == 3
     with (full_dir / "metrics.csv").open(encoding="utf-8", newline="") as stream:
         rows = {row["variant"]: row for row in csv.DictReader(stream)}
-    assert float(rows["three_norm_frobenius"]["wasserstein_normalized"]) == pytest.approx(
+    assert set(rows) == {"attention_only", "fixed_half", "relative_norm", "norm_shapley"}
+    assert float(rows["norm_shapley"]["wasserstein_normalized"]) == pytest.approx(
         normalized_wasserstein_1(measured, adaptive),
         abs=1e-12,
     )
     with (full_dir / "approximation_metrics.csv").open(encoding="utf-8", newline="") as stream:
-        approx = {
-            row["comparison"]: float(row["wasserstein_normalized"])
-            for row in csv.DictReader(stream)
-        }
-    assert approx["joint_vs_mean_field"] == pytest.approx(0.0)
-    assert approx["input_vs_joint"] == pytest.approx(approx["input_vs_mean_field"])
+        approx = {row["variant"]: row for row in csv.DictReader(stream)}
+    assert float(approx["norm_shapley"]["within_layer"]) == pytest.approx(0.0)
+    assert float(approx["norm_shapley"]["cross_layer"]) == pytest.approx(
+        float(approx["norm_shapley"]["combined"])
+    )
+    lambda_csv = np.loadtxt(full_dir / "lambda_schedule.csv", delimiter=",", skiprows=1)
+    assert lambda_csv.shape == (3, 7)
     for fname in (
         "profile_comparison.png",
         "profile_comparison.pdf",
-        "lambda_schedules.png",
-        "lambda_schedules.pdf",
+        "lambda_schedule.png",
+        "lambda_schedule.pdf",
     ):
         assert (full_dir / fname).exists()
 
     approx_dir = tmp_path / "approx_out"
-    alibi_three_norm.main(
+    alibi_rollout.main(
         rollout_config=rollout_path,
         run_dir=run_dir,
         output_dir=approx_dir,
@@ -463,8 +460,8 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
         (approx_dir / "approximation_summary.json").read_text(encoding="utf-8")
     )
     assert approx_summary["num_samples"] == 3
-    assert approx_summary["metrics"]["input_vs_joint"] == pytest.approx(
-        approx["input_vs_joint"], abs=1e-12
+    assert approx_summary["metrics"]["norm_shapley"]["cross_layer"] == pytest.approx(
+        float(approx["norm_shapley"]["cross_layer"]), abs=1e-12
     )
 
     # Verify beta_report loads committed dataset-agnostic ALiBi rollout configs cleanly
@@ -521,7 +518,7 @@ def test_compute_model_results_with_measured_probs_head_weights_and_temperature(
     _assert_causal_row_stochastic(scalar_results.scores_product)
 
 
-def test_alibi_three_norm_attention_kernel_pt_and_model_id_override(
+def test_alibi_rollout_attention_kernel_pt_and_model_id_override(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -532,7 +529,7 @@ def test_alibi_three_norm_attention_kernel_pt_and_model_id_override(
     kernel_4d = base.unsqueeze(0).unsqueeze(0).repeat(3, 2, 1, 1)
     kernel_path = tmp_path / "kernel.pt"
     torch.save(kernel_4d, kernel_path)
-    loaded_3d = alibi_three_norm._load_attention(kernel_path, seq_len)
+    loaded_3d = alibi_rollout._load_attention(kernel_path, seq_len)
     assert loaded_3d.shape == (3, seq_len, seq_len)
 
     eval_cfg = EvalConfig(
@@ -562,11 +559,11 @@ def test_alibi_three_norm_attention_kernel_pt_and_model_id_override(
     orig_sigint = signal.getsignal(signal.SIGINT)
     orig_sigterm = signal.getsignal(signal.SIGTERM)
     try:
-        monkeypatch.setattr(alibi_empirical, "load_causal_lm", fake_load_model)
-        monkeypatch.setattr(alibi_empirical, "setup_dataloader", lambda _cfg, _tok: list(batches))
+        monkeypatch.setattr(alibi_forward, "load_causal_lm", fake_load_model)
+        monkeypatch.setattr(alibi_forward, "setup_dataloader", lambda _cfg, _tok: list(batches))
 
         forward_dir = tmp_path / "forward_override"
-        alibi_empirical.main(
+        alibi_forward.main(
             config_path=eval_path,
             output_dir=forward_dir,
             model_id="custom/override-id",
@@ -578,10 +575,10 @@ def test_alibi_three_norm_attention_kernel_pt_and_model_id_override(
     assert seen_model_ids == ["custom/override-id"]
 
     out_dir = tmp_path / "kernel_pt_out"
-    alibi_three_norm.main(
-        forward_stats=forward_dir / "alibi_forward_stats.npz",
+    alibi_rollout.main(
+        forward_stats=forward_dir / "forward_stats.npz",
         attention_kernel=kernel_path,
         measured_profile=measured_path,
         output_dir=out_dir,
     )
-    assert (out_dir / "alibi_three_norm_results.npz").exists()
+    assert (out_dir / "rollout_results.npz").exists()

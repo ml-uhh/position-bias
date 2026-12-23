@@ -69,12 +69,12 @@ def _setup_blankout_fixture(
     config_path = tmp_path / "eval.yaml"
     save_config(config_path, eval_cfg)
 
-    rollout_npz = tmp_path / "rollout.npz"
+    rollout_npz = tmp_path / "rollout_results.npz"
     np.savez(
         rollout_npz,
         profile_attention_only=np.array([0.5, 0.2, 0.1, 0.1, 0.1]),
         profile_fixed_half=np.array([0.2, 0.2, 0.2, 0.2, 0.2]),
-        profile_three_norm_frobenius=np.array([0.1, 0.1, 0.2, 0.2, 0.4]),
+        profile_norm_shapley=np.array([0.1, 0.1, 0.2, 0.2, 0.4]),
         measured=np.array([0.15, 0.15, 0.1, 0.2, 0.4]),
     )
 
@@ -124,45 +124,22 @@ def test_normalized_wasserstein_extremes() -> None:
     assert normalized_wasserstein_1(np.array([0.0, 1.0, 0.0]), np.array([0.0, 2.0, 0.0])) == 0.0
 
 
-def test_paper_rollout_profiles_parses_alibi_and_rope_bundles() -> None:
-    """Verify paper_rollout_profiles accepts ALiBi, RoPE paper, and archival schemas."""
+def test_paper_rollout_profiles_parses_unified_bundle() -> None:
+    """Verify paper_rollout_profiles parses unified rollout_results.npz keys."""
     p_att = np.array([0.7, 0.2, 0.1])
     p_half = np.array([0.4, 0.3, 0.3])
-    p_adap = np.array([0.2, 0.3, 0.5])
+    p_ns = np.array([0.2, 0.3, 0.5])
 
-    alibi_parsed = blankout_cli.paper_rollout_profiles(
+    parsed = blankout_cli.paper_rollout_profiles(
         {
             "profile_attention_only": p_att,
             "profile_fixed_half": p_half,
-            "profile_three_norm_frobenius": p_adap,
+            "profile_norm_shapley": p_ns,
         },
     )
-    assert np.allclose(alibi_parsed["attention_only"], p_att)
-    assert np.allclose(alibi_parsed["fixed_half"], p_half)
-    assert np.allclose(alibi_parsed["adaptive"], p_adap)
-
-    rope_parsed = blankout_cli.paper_rollout_profiles(
-        {
-            "variant_set": np.asarray("paper"),
-            "profile_0_0": p_adap,
-            "profile_0_1": p_half,
-            "profile_0_2": p_att,
-        },
-    )
-    assert np.allclose(rope_parsed["attention_only"], p_att)
-    assert np.allclose(rope_parsed["fixed_half"], p_half)
-    assert np.allclose(rope_parsed["adaptive"], p_adap)
-
-    archival_parsed = blankout_cli.paper_rollout_profiles(
-        {
-            "no_residual_layer_varying": p_att,
-            "layer_varying": p_adap,
-            "fixed_half": p_half,
-        },
-    )
-    assert np.allclose(archival_parsed["attention_only"], p_att)
-    assert np.allclose(archival_parsed["fixed_half"], p_half)
-    assert np.allclose(archival_parsed["adaptive"], p_adap)
+    assert np.allclose(parsed["attention_only"], p_att)
+    assert np.allclose(parsed["fixed_half"], p_half)
+    assert np.allclose(parsed["norm_shapley"], p_ns)
 
     with pytest.raises(ValueError, match="manuscript variants"):
         blankout_cli.paper_rollout_profiles({"unknown": p_att})
@@ -193,7 +170,7 @@ def test_measure_blankout_cli_uninterrupted(
             "target_ids",
             "attention_only",
             "fixed_half",
-            "adaptive",
+            "norm_shapley",
             "archival_gradient_reference",
         ):
             assert key in full_npz
@@ -204,7 +181,12 @@ def test_measure_blankout_cli_uninterrupted(
         assert full_npz["target_ids"].shape == (4,)
         profiles = {
             name: full_npz[name]
-            for name in ("attention_only", "fixed_half", "adaptive", "archival_gradient_reference")
+            for name in (
+                "attention_only",
+                "fixed_half",
+                "norm_shapley",
+                "archival_gradient_reference",
+            )
         }
 
     with (full_dir / "metrics.csv").open(encoding="utf-8", newline="") as stream:
@@ -305,7 +287,7 @@ def test_blankout_two_stage_measure_then_cpu_evaluate(
     run_dir = tmp_path / "run_dir"
     run_rollout_dir = run_dir / "rollout"
     run_rollout_dir.mkdir(parents=True)
-    run_rollout_npz = run_rollout_dir / "forward_source_profiles.npz"
+    run_rollout_npz = run_rollout_dir / "rollout_results.npz"
     run_rollout_npz.write_bytes(rollout_npz.read_bytes())
 
     run_eval_cfg = EvalConfig(

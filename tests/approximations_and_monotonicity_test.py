@@ -14,25 +14,19 @@ from src.rollout.attention import AttentionConfig
 from src.rollout.content_prior import ContentPriorConfig
 from src.rollout.lambda_schedule import ConstantLambdaScheduleConfig
 from src.rollout.main import ModelConfig
+from src.rollout.rope import AGGREGATION_LEVELS
 from src.util.pydantic import save_config
 
 
 def test_compute_approximation_ladder_exact_values(tmp_path: Path) -> None:
     """Verify cross-layer, within-layer, and combined W1 values on exact distributions."""
-    aggregations = (
-        "Product of corpus-mean kernels",
-        "Mean of per-sample rollouts",
-        "Separate means",
-    )
-    variants = ("variant_a", "variant_b")
+    variants = ("relative_norm", "norm_shapley")
     metrics_rows = [
         {"aggregation": aggregation, "variant": variant, "wasserstein_normalized": "0.0"}
-        for aggregation in aggregations
+        for aggregation in AGGREGATION_LEVELS
         for variant in variants
     ]
-    with (tmp_path / "forward_source_metrics.csv").open(
-        "w", encoding="utf-8", newline=""
-    ) as stream:
+    with (tmp_path / "metrics.csv").open("w", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(
             stream, fieldnames=["aggregation", "variant", "wasserstein_normalized"]
         )
@@ -40,58 +34,49 @@ def test_compute_approximation_ladder_exact_values(tmp_path: Path) -> None:
         writer.writerows(metrics_rows)
 
     np.savez(
-        tmp_path / "forward_source_profiles.npz",
-        # variant_a: joint=[0,1,0,0], input_avg=[1,0,0,0], mean_field=[0,0,0,1]
-        profile_0_0=np.array([0.0, 1.0, 0.0, 0.0]),
-        profile_1_0=np.array([1.0, 0.0, 0.0, 0.0]),
-        profile_2_0=np.array([0.0, 0.0, 0.0, 1.0]),
-        # variant_b: identical distributions -> all errors 0
-        profile_0_1=np.array([0.25, 0.25, 0.25, 0.25]),
-        profile_1_1=np.array([0.25, 0.25, 0.25, 0.25]),
-        profile_2_1=np.array([0.25, 0.25, 0.25, 0.25]),
+        tmp_path / "rollout_results.npz",
+        # relative_norm: joint=[0,1,0,0], input_average=[1,0,0,0], mean_field=[0,0,0,1]
+        profile_joint_relative_norm=np.array([0.0, 1.0, 0.0, 0.0]),
+        profile_input_average_relative_norm=np.array([1.0, 0.0, 0.0, 0.0]),
+        profile_mean_field_relative_norm=np.array([0.0, 0.0, 0.0, 1.0]),
+        # norm_shapley: identical distributions -> all errors 0
+        profile_joint_norm_shapley=np.array([0.25, 0.25, 0.25, 0.25]),
+        profile_input_average_norm_shapley=np.array([0.25, 0.25, 0.25, 0.25]),
+        profile_mean_field_norm_shapley=np.array([0.25, 0.25, 0.25, 0.25]),
     )
 
     rows = compute_approximation_ladder.compute(tmp_path)
     assert len(rows) == 2
-    with (tmp_path / "approximation_ladder_metrics.csv").open(
-        encoding="utf-8", newline=""
-    ) as stream:
+    with (tmp_path / "approximation_metrics.csv").open(encoding="utf-8", newline="") as stream:
         saved = {row["variant"]: row for row in csv.DictReader(stream)}
 
-    assert float(saved["variant_a"]["cross_layer"]) == pytest.approx(1.0 / 3.0, abs=1e-12)
-    assert float(saved["variant_a"]["within_layer"]) == pytest.approx(2.0 / 3.0, abs=1e-12)
-    assert float(saved["variant_a"]["combined"]) == pytest.approx(1.0, abs=1e-12)
-    assert float(saved["variant_b"]["cross_layer"]) == pytest.approx(0.0, abs=1e-12)
-    assert float(saved["variant_b"]["within_layer"]) == pytest.approx(0.0, abs=1e-12)
-    assert float(saved["variant_b"]["combined"]) == pytest.approx(0.0, abs=1e-12)
+    assert float(saved["relative_norm"]["cross_layer"]) == pytest.approx(1.0 / 3.0, abs=1e-12)
+    assert float(saved["relative_norm"]["within_layer"]) == pytest.approx(2.0 / 3.0, abs=1e-12)
+    assert float(saved["relative_norm"]["combined"]) == pytest.approx(1.0, abs=1e-12)
+    assert float(saved["norm_shapley"]["cross_layer"]) == pytest.approx(0.0, abs=1e-12)
+    assert float(saved["norm_shapley"]["within_layer"]) == pytest.approx(0.0, abs=1e-12)
+    assert float(saved["norm_shapley"]["combined"]) == pytest.approx(0.0, abs=1e-12)
 
 
 def test_compute_approximation_ladder_cli(tmp_path: Path) -> None:
-    """Verify the CLI entrypoint invokes compute() and writes approximation_ladder_metrics.csv."""
-    aggregations = (
-        "Product of corpus-mean kernels",
-        "Mean of per-sample rollouts",
-        "Separate means",
-    )
-    with (tmp_path / "forward_source_metrics.csv").open(
-        "w", encoding="utf-8", newline=""
-    ) as stream:
+    """Verify the CLI entrypoint invokes compute() and writes approximation_metrics.csv."""
+    with (tmp_path / "metrics.csv").open("w", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(
             stream, fieldnames=["aggregation", "variant", "wasserstein_normalized"]
         )
         writer.writeheader()
-        for agg in aggregations:
-            writer.writerow({"aggregation": agg, "variant": "v0", "wasserstein_normalized": "0.0"})
+        for agg in AGGREGATION_LEVELS:
+            writer.writerow(
+                {"aggregation": agg, "variant": "norm_shapley", "wasserstein_normalized": "0.0"}
+            )
     np.savez(
-        tmp_path / "forward_source_profiles.npz",
-        profile_0_0=np.array([0.0, 1.0, 0.0, 0.0]),
-        profile_1_0=np.array([1.0, 0.0, 0.0, 0.0]),
-        profile_2_0=np.array([0.0, 0.0, 1.0, 0.0]),
+        tmp_path / "rollout_results.npz",
+        profile_joint_norm_shapley=np.array([0.0, 1.0, 0.0, 0.0]),
+        profile_input_average_norm_shapley=np.array([1.0, 0.0, 0.0, 0.0]),
+        profile_mean_field_norm_shapley=np.array([0.0, 0.0, 1.0, 0.0]),
     )
     compute_approximation_ladder.main(result_dirs=[tmp_path])
-    with (tmp_path / "approximation_ladder_metrics.csv").open(
-        encoding="utf-8", newline=""
-    ) as stream:
+    with (tmp_path / "approximation_metrics.csv").open(encoding="utf-8", newline="") as stream:
         rows = list(csv.DictReader(stream))
     assert len(rows) == 1
     assert float(rows[0]["combined"]) == pytest.approx(2.0 / 3.0, abs=1e-12)
@@ -136,11 +121,11 @@ def test_analyze_kernel_monotonicity_monotone_and_violating(tmp_path: Path) -> N
     )
     npz_path = tmp_path / "kernels.npz"
     out_csv = tmp_path / "mono.csv"
-    np.savez(npz_path, mean_forward_alti_attention=kernels)
+    np.savez(npz_path, mean_transport_kernel=kernels)
 
     analyze_kernel_monotonicity.main(
         profiles=npz_path,
-        kernel_key="mean_forward_alti_attention",
+        kernel_key="mean_transport_kernel",
         threshold=1e-6,
         output=out_csv,
     )

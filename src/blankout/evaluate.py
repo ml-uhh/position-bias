@@ -20,37 +20,15 @@ logger = structlog.get_logger()
 def paper_rollout_profiles(
     saved: Mapping[str, Any],
 ) -> dict[str, NDArray[np.float64]]:
-    """Load the three manuscript rollouts from a paper rollout bundle."""
-    if all(
-        key in saved
-        for key in (
-            "profile_attention_only",
-            "profile_fixed_half",
-            "profile_three_norm_frobenius",
-        )
-    ):
-        return {
-            "attention_only": normalize_profile(saved["profile_attention_only"]),
-            "fixed_half": normalize_profile(saved["profile_fixed_half"]),
-            "adaptive": normalize_profile(saved["profile_three_norm_frobenius"]),
-        }
-    if all(key in saved for key in ("profile_0_0", "profile_0_1", "profile_0_2")):
-        variant_set = str(saved["variant_set"]) if "variant_set" in saved else ""
-        if variant_set == "paper":
-            return {
-                "attention_only": normalize_profile(saved["profile_0_2"]),
-                "fixed_half": normalize_profile(saved["profile_0_1"]),
-                "adaptive": normalize_profile(saved["profile_0_0"]),
-            }
-    if "no_residual_layer_varying" in saved and "layer_varying" in saved:
-        profiles = {
-            "attention_only": normalize_profile(saved["no_residual_layer_varying"]),
-            "adaptive": normalize_profile(saved["layer_varying"]),
-        }
-        if "fixed_half" in saved:
-            profiles["fixed_half"] = normalize_profile(saved["fixed_half"])
-        return profiles
-    raise ValueError("Rollout bundle does not contain the manuscript variants")
+    """Load the three manuscript rollouts from a unified rollout_results.npz bundle."""
+    required = ("profile_attention_only", "profile_fixed_half", "profile_norm_shapley")
+    if not all(key in saved for key in required):
+        raise ValueError("Rollout bundle does not contain the manuscript variants")
+    return {
+        "attention_only": normalize_profile(saved["profile_attention_only"]),
+        "fixed_half": normalize_profile(saved["profile_fixed_half"]),
+        "norm_shapley": normalize_profile(saved["profile_norm_shapley"]),
+    }
 
 
 def evaluate_blankout_directory(
@@ -119,19 +97,10 @@ def _resolve_rollout_profiles(run_dir: Path | None, rollout_profiles: Path | Non
         return rollout_profiles
     if run_dir is None:
         raise ValueError("Provide run_dir or --rollout-profiles")
-    candidates = [
-        path
-        for path in (
-            run_dir / "rollout" / "alibi_three_norm_results.npz",
-            run_dir / "rollout" / "forward_source_profiles.npz",
-        )
-        if path.exists()
-    ]
-    if not candidates:
-        raise FileNotFoundError(f"No rollout profile bundle found under {run_dir / 'rollout'}")
-    if len(candidates) > 1:
-        raise ValueError("Multiple rollout bundles found; pass --rollout-profiles explicitly")
-    return candidates[0]
+    candidate = run_dir / "rollout" / "rollout_results.npz"
+    if not candidate.exists():
+        raise FileNotFoundError(f"Rollout profile bundle not found: {candidate}")
+    return candidate
 
 
 def main(

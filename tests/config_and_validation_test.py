@@ -123,7 +123,9 @@ def test_all_committed_configs_load_and_validate() -> None:  # noqa: PLR0915
     rope_paths = sorted(Path("config/rollout/rope").rglob("*.yaml"))
     assert len(rope_paths) == 10
     for path in rope_paths:
-        assert "save_dir" not in path.read_text(encoding="utf-8")
+        raw_text = path.read_text(encoding="utf-8")
+        assert "save_dir" not in raw_text
+        assert "variant_set" not in raw_text
         cfg = load_config(path, RopeRolloutConfig)
         length_str = path.parts[3]
         assert length_str in ("256", "2048")

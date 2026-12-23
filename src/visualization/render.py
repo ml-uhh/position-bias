@@ -81,61 +81,29 @@ def read_csv(path: Path) -> list[dict[str, str]]:
         return list(csv.DictReader(stream))
 
 
-def rollout_metrics(family: str, directory: Path) -> dict[str, float]:
-    """Extract normalized W1 metrics for the three manuscript rollout variants."""
-    rows = read_csv(
-        directory / ("metrics.csv" if family == "alibi" else "forward_source_metrics.csv"),
-    )
-    if family == "alibi":
-        aliases = {
-            "attention_only": "attention_only",
-            "fixed_half": "fixed_half",
-            "adaptive": "three_norm_frobenius",
-        }
-        by_name = {row["variant"]: row for row in rows}
-        return {
-            key: float(by_name[value]["wasserstein_normalized"]) for key, value in aliases.items()
-        }
-    target_aggregation = "Separate means"
-    by_name = {row["variant"]: row for row in rows if row["aggregation"] == target_aggregation}
-    aliases = {
-        "attention_only": "Forward ALTI attention only",
-        "fixed_half": "Forward ALTI attention kernel plus fixed-half lambda",
-        "adaptive": "Forward ALTI attention kernel plus three-norm Frobenius lambda",
+def rollout_metrics(directory: Path) -> dict[str, float]:
+    """Extract normalized W1 metrics for all four rollout schedules from metrics.csv."""
+    rows = read_csv(directory / "metrics.csv")
+    by_name = {
+        row["variant"]: row for row in rows if row.get("aggregation", "mean_field") == "mean_field"
     }
-    return {key: float(by_name[value]["wasserstein_normalized"]) for key, value in aliases.items()}
+    return {
+        key: float(by_name[key]["wasserstein_normalized"])
+        for key in ("attention_only", "fixed_half", "relative_norm", "norm_shapley")
+    }
 
 
-def rollout_profiles(family: str, directory: Path) -> dict[str, np.ndarray]:
-    """Load normalized rollout profiles and adaptive lambda schedule from NPZ."""
-    filename = (
-        "alibi_three_norm_results.npz" if family == "alibi" else "forward_source_profiles.npz"
-    )
-    with np.load(directory / filename) as data:
-        if family == "alibi":
-            return {
-                "measured": normalize_profile(data["measured"]),
-                "attention_only": normalize_profile(data["profile_attention_only"]),
-                "fixed_half": normalize_profile(data["profile_fixed_half"]),
-                "adaptive": normalize_profile(data["profile_three_norm_frobenius"]),
-                "lambda": np.asarray(data["lambda_three_norm_frobenius"]),
-                "lambda_ci95": np.asarray(data["lambda_ci95_three_norm_frobenius"]),
-            }
-        variants = [str(value) for value in data["variant_names"]]
-        indices = {name: index for index, name in enumerate(variants)}
-        aliases = {
-            "adaptive": "Forward ALTI attention kernel plus three-norm Frobenius lambda",
-            "fixed_half": "Forward ALTI attention kernel plus fixed-half lambda",
-            "attention_only": "Forward ALTI attention only",
+def rollout_profiles(directory: Path) -> dict[str, np.ndarray]:
+    """Load normalized rollout profiles and norm-Shapley lambda schedule from NPZ."""
+    with np.load(directory / "rollout_results.npz") as data:
+        return {
+            "measured": normalize_profile(data["measured"]),
+            "attention_only": normalize_profile(data["profile_attention_only"]),
+            "fixed_half": normalize_profile(data["profile_fixed_half"]),
+            "norm_shapley": normalize_profile(data["profile_norm_shapley"]),
+            "lambda": np.asarray(data["lambda_norm_shapley"]),
+            "lambda_ci95": np.asarray(data["lambda_ci95_norm_shapley"]),
         }
-        profiles = {
-            key: normalize_profile(data[f"profile_2_{indices[value]}"])
-            for key, value in aliases.items()
-        }
-        profiles["measured"] = normalize_profile(data["measured"])
-        profiles["lambda"] = np.asarray(data["mean_three_norm_lambda"])
-        profiles["lambda_ci95"] = np.asarray(data["three_norm_lambda_ci95"])
-        return profiles
 
 
 def write_table(output_dir: Path, stem: str, rows: list[dict[str, Any]]) -> None:
@@ -182,14 +150,22 @@ def render_rollout_table(
 ) -> None:
     """Render the Wasserstein distance table for one sequence length."""
     rows: list[dict[str, Any]] = []
-    for model, spec in config.models.items():
+    for model in config.models:
         for dataset in datasets:
             directory = results_dir / dataset / str(length) / model / "rollout"
             try:
-                metrics = rollout_metrics(spec.family, directory)
+                metrics = rollout_metrics(directory)
             except (FileNotFoundError, KeyError):
                 continue
-            rows.append({"model": model, "dataset": dataset, **metrics})
+            rows.append(
+                {
+                    "model": model,
+                    "dataset": dataset,
+                    "attention_only": metrics["attention_only"],
+                    "fixed_half": metrics["fixed_half"],
+                    "norm_shapley": metrics["norm_shapley"],
+                },
+            )
     write_table(output_dir, f"wasserstein_{length}", rows)
 
 
@@ -210,7 +186,7 @@ def render_blankout_table(
                 "model": model,
                 "attention_only": float(values["attention_only"]["w1_to_blankout"]),
                 "fixed_half": float(values["fixed_half"]["w1_to_blankout"]),
-                "adaptive": float(values["adaptive"]["w1_to_blankout"]),
+                "norm_shapley": float(values["norm_shapley"]["w1_to_blankout"]),
                 "blankout_vs_gradient": float(
                     values["matched_probability_gradient"]["w1_to_blankout"],
                 ),
@@ -226,36 +202,21 @@ def render_approximation_table(
 ) -> None:
     """Render the corpus-rollout approximation-error table."""
     rows: list[dict[str, Any]] = []
-    for model, spec in config.models.items():
+    for model in config.models:
         for dataset in config.main_datasets:
-            directory = results_dir / dataset / "256" / model / "rollout"
-            path = directory / (
-                "approximation_metrics.csv"
-                if spec.family == "alibi"
-                else "approximation_ladder_metrics.csv"
-            )
+            path = results_dir / dataset / "256" / model / "rollout" / "approximation_metrics.csv"
             if not path.exists():
                 continue
-            values = read_csv(path)
-            if spec.family == "alibi":
-                by_name = {row["comparison"]: row for row in values}
-                row = {
-                    "model": model,
-                    "dataset": dataset,
-                    "cross_layer": float(by_name["input_vs_joint"]["wasserstein_normalized"]),
-                    "within_layer": float(by_name["joint_vs_mean_field"]["wasserstein_normalized"]),
-                    "combined": float(by_name["input_vs_mean_field"]["wasserstein_normalized"]),
-                }
-            else:
-                target = next(item for item in values if "three-norm Frobenius" in item["variant"])
-                row = {
+            target = next(item for item in read_csv(path) if item["variant"] == "norm_shapley")
+            rows.append(
+                {
                     "model": model,
                     "dataset": dataset,
                     "cross_layer": float(target["cross_layer"]),
                     "within_layer": float(target["within_layer"]),
                     "combined": float(target["combined"]),
-                }
-            rows.append(row)
+                },
+            )
     write_table(output_dir, "approximation_errors", rows)
 
 
@@ -264,38 +225,21 @@ def render_mixing_table(
     results_dir: Path,
     output_dir: Path,
 ) -> None:
-    """Render the mixing-schedule ablation table."""
+    """Render the mixing-schedule ablation table from unified rollout metrics."""
     rows: list[dict[str, Any]] = []
-    for model, spec in config.models.items():
+    for model in config.models:
         main_dir = results_dir / "fineweb-edu" / "256" / model / "rollout"
         try:
-            baseline = rollout_metrics(spec.family, main_dir)
+            metrics = rollout_metrics(main_dir)
         except (FileNotFoundError, KeyError):
             continue
-        if spec.family == "alibi":
-            metrics = {row["variant"]: row for row in read_csv(main_dir / "metrics.csv")}
-            relative = float(metrics["original"]["wasserstein_normalized"])
-        else:
-            diagnostic = main_dir.parent / "rollout_diagnostic" / "forward_source_metrics.csv"
-            if not diagnostic.exists():
-                continue
-            metrics = {
-                row["variant"]: row
-                for row in read_csv(diagnostic)
-                if row["aggregation"] == "Separate means"
-            }
-            relative = float(
-                metrics["Forward ALTI attention kernel plus measured lambda"][
-                    "wasserstein_normalized"
-                ],
-            )
         rows.append(
             {
                 "model": model,
-                "attention_only": baseline["attention_only"],
-                "fixed_half": baseline["fixed_half"],
-                "relative_norm": relative,
-                "norm_shapley": baseline["adaptive"],
+                "attention_only": metrics["attention_only"],
+                "fixed_half": metrics["fixed_half"],
+                "relative_norm": metrics["relative_norm"],
+                "norm_shapley": metrics["norm_shapley"],
             },
         )
     write_table(output_dir, "mixing_ablation", rows)
@@ -319,9 +263,10 @@ def render_monotonicity_table(
                         key=lambda item: int(item.parent.name.removeprefix("samples-")),
                     )
                 else:
-                    path = root / "monotonicity" / "missing.csv"
+                    path = root / "monotonicity" / "monotonicity.csv"
             else:
-                path = root / "monotonicity.csv"
+                preferred = root / "monotonicity" / "monotonicity.csv"
+                path = preferred if preferred.exists() else root / "monotonicity.csv"
             if not path.exists():
                 continue
             aggregate = read_csv(path)[-1]
@@ -388,7 +333,7 @@ def render_profiles_and_lambdas(
     colors = {
         "attention_only": "#4477AA",
         "fixed_half": "#EE6677",
-        "adaptive": "#228833",
+        "norm_shapley": "#228833",
         "measured": "#AA3377",
     }
     for dataset in config.main_datasets:
@@ -399,12 +344,12 @@ def render_profiles_and_lambdas(
         for model, spec in config.models.items():
             directory = results_dir / dataset / "256" / model / "rollout"
             try:
-                profiles = rollout_profiles(spec.family, directory)
+                profiles = rollout_profiles(directory)
             except (FileNotFoundError, KeyError):
                 continue
             fig, axis = plt.subplots(figsize=(4.4, 2.8))
             positions = np.arange(1, profiles["measured"].size + 1)
-            for name in ("attention_only", "fixed_half", "adaptive", "measured"):
+            for name in ("attention_only", "fixed_half", "norm_shapley", "measured"):
                 axis.plot(
                     positions,
                     profiles[name],

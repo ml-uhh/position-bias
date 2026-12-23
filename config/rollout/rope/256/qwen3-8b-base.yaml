@@ -1,5 +1,3 @@
 sequence_length: 256
 num_layers: 36
 model_id: Qwen/Qwen3-8B-Base
-
-variant_set: paper

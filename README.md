@@ -89,7 +89,7 @@ Every experiment uses static, Pydantic-validated YAML configs under `config/`
   `ModelConfig` files containing only structural kernel specs (`alibi_slopes`,
   `num_heads`, `num_layers`, `mask_config`, `content_config`).
 - `config/rollout/rope/{256,2048}/<model>.yaml`: 10 dataset-agnostic
-  `RopeRolloutConfig` files specifying depth and default variant suite.
+  `RopeRolloutConfig` files specifying depth and Hugging Face model ID.
 
 The main comparison uses normalized one-dimensional Wasserstein distance with
 ground metric `|i-j|/(n-1)`. The adaptive mixing coefficient is computed from
@@ -108,8 +108,8 @@ steps whose output files already exist:
 # 1. All GPU model measurements: attribution, forward lambda/kernel stats, and raw blank-out
 ./empirical.sh
 
-# 2. Pure-CPU rollouts, approximation ladders, diagnostic mixing ablations,
-#    monotonicity checks, blank-out W1 evaluation, and figure/table rendering
+# 2. Pure-CPU rollouts, approximation ladders, monotonicity checks,
+#    blank-out W1 evaluation, and figure/table rendering
 ./rollout.sh
 
 # 3. Attention-branch beta-scaling interventions (6 models, beta in {0.8, 1.0, 1.2})
@@ -128,24 +128,22 @@ uv run -m src.rollout.main config/rollout/alibi/256/falcon-rw-7b.yaml --save-dir
 uv run -m src.attribution.main config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml
 
 # ALiBi forward branch measurement (GPU; writes <save_path>/forward) and rollout evaluation (CPU)
-uv run -m src.empirical.alibi config/empirical/alibi/fineweb-edu/256/falcon-rw-7b.yaml
+uv run -m src.forward.alibi config/empirical/alibi/fineweb-edu/256/falcon-rw-7b.yaml
 uv run -m src.rollout.alibi config/rollout/alibi/256/falcon-rw-7b.yaml results/fineweb-edu/256/falcon-rw-7b
 
-# RoPE forward measurement (GPU; pass --include-diagnostic once to enable ablations)
-uv run -m src.empirical.rope config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml --include-diagnostic
+# RoPE forward measurement (GPU; writes <save_path>/forward)
+uv run -m src.forward.rope config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml
 
-# RoPE rollout, approximation ladder, and mixing-schedule ablation (CPU)
+# RoPE rollout and approximation ladder (CPU)
 uv run -m src.rollout.rope config/rollout/rope/256/qwen2.5-7b.yaml results/fineweb-edu/256/qwen2.5-7b
 uv run -m src.rollout.approximations results/fineweb-edu/256/qwen2.5-7b/rollout
-uv run -m src.rollout.rope config/rollout/rope/256/qwen2.5-7b.yaml results/fineweb-edu/256/qwen2.5-7b --variant-set diagnostic
 
 # Stochastic monotonicity verification (CPU; reuse forward stats or run --kernel-only with --num-batches 10000)
 uv run -m src.rollout.monotonicity \
   --rollout-config config/rollout/alibi/256/falcon-rw-7b.yaml \
-  --output results/fineweb-edu/256/falcon-rw-7b/monotonicity.csv
+  --output results/fineweb-edu/256/falcon-rw-7b/monotonicity/monotonicity.csv
 uv run -m src.rollout.monotonicity \
-  --profiles results/fineweb-edu/256/qwen2.5-7b/forward/rope_forward_stats.npz \
-  --kernel-key mean_forward_alti_attention \
+  --profiles results/fineweb-edu/256/qwen2.5-7b/forward/forward_stats.npz \
   --output results/fineweb-edu/256/qwen2.5-7b/monotonicity/samples-1000/monotonicity.csv
 
 # Matched-prompt token blank-out measurement (GPU; writes <save_path>/blankout) and W1 evaluation (CPU)
@@ -188,15 +186,15 @@ Each model, corpus, and sequence length uses the directory
 `results/<dataset>/<length>/<model>/` with the following subdirectories:
 
 - `attribution/`: corpus-mean next-token probability gradient profile;
-- `forward/`: per-sample mixing statistics (`alibi_forward_stats.npz`) or RoPE
-  transport kernels, mixing statistics, and online per-sample rollout summaries
-  (`rope_forward_stats.npz`);
-- `rollout/`: attention-only, fixed-residual, and adaptive rollout profiles,
-  norm-Shapley schedules, approximation statistics, and W1 metrics;
-- `rollout_diagnostic/`: full mixing-schedule diagnostic ablation for RoPE;
+- `forward/`: unified `forward_stats.npz` containing per-sample
+  `relative_norm` / `norm_shapley` mixing weights (and, for RoPE, the
+  corpus-mean transport kernel, mixed kernels, and per-sample rollout summaries);
+- `rollout/`: unified `rollout_results.npz`, `metrics.csv`,
+  `lambda_schedule.{csv,png,pdf}`, `profile_comparison.{png,pdf}`, and
+  `approximation_metrics.csv`;
 - `blankout/`: blank-out and matched gradient profiles and metrics;
-- `monotonicity.csv` (ALiBi) or `monotonicity/samples-<N>/monotonicity.csv`
-  (RoPE): layerwise and aggregate monotonicity statistics.
+- `monotonicity/`: layerwise and aggregate monotonicity statistics
+  (`monotonicity.csv` for ALiBi, `samples-<N>/monotonicity.csv` for RoPE).
 
 Intervention results are stored in `results/intervention/<model>/`. Generated
 paper assets are stored in `paper_outputs/tables/` and

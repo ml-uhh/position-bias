@@ -80,7 +80,7 @@ def main(
     kernel_key: Annotated[
         str,
         typer.Option("--kernel-key", help="NPZ key for the unmixed transport kernels A^(t)."),
-    ] = "mean_forward_alti_attention",
+    ] = "mean_transport_kernel",
     threshold: Annotated[
         float,
         typer.Option("--threshold", help="Tolerance threshold for monotonicity violations."),

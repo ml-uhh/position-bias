@@ -114,7 +114,7 @@ def test_full_intervention_pipeline_and_alibi_rope_report_parity(  # noqa: C901
         compute_model_results(load_config(rollout_path, ModelConfig)).attention_scores_list
     )
     kernels_npz = tmp_path / "kernels.npz"
-    np.savez(kernels_npz, mean_forward_alti_attention=kernels)
+    np.savez(kernels_npz, mean_transport_kernel=kernels)
 
     beta_report.main(
         root=rope_root,

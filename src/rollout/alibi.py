@@ -13,6 +13,7 @@ import typer
 
 from src.metrics.metrics import (
     LAMBDA_VARIANT_NAMES,
+    ROLLOUT_VARIANT_NAMES,
     normalized_wasserstein_1,
     profile_distance_metrics,
 )
@@ -47,23 +48,54 @@ def _load_rollout_attention(path: Path, sequence_length: int) -> torch.Tensor:
     return torch.from_numpy(np.stack(compute_attention_kernels(rollout_config))).double()
 
 
+def _write_lambda_schedule_csv(
+    path: Path,
+    schedules: dict[str, np.ndarray],
+    confidence_intervals: dict[str, np.ndarray],
+) -> None:
+    num_layers = schedules["norm_shapley"].size
+    np.savetxt(
+        path,
+        np.column_stack(
+            (
+                np.arange(num_layers),
+                schedules["relative_norm"],
+                schedules["relative_norm"] - confidence_intervals["relative_norm"],
+                schedules["relative_norm"] + confidence_intervals["relative_norm"],
+                schedules["norm_shapley"],
+                schedules["norm_shapley"] - confidence_intervals["norm_shapley"],
+                schedules["norm_shapley"] + confidence_intervals["norm_shapley"],
+            ),
+        ),
+        delimiter=",",
+        header=(
+            "layer,relative_norm_mean,relative_norm_ci95_lower,relative_norm_ci95_upper,"
+            "norm_shapley_mean,norm_shapley_ci95_lower,norm_shapley_ci95_upper"
+        ),
+        comments="",
+    )
+
+
 def _save_results(
     output_dir: Path,
     measured: np.ndarray,
     schedules: dict[str, np.ndarray],
     profiles: dict[str, np.ndarray],
+    input_profiles: dict[str, np.ndarray],
     confidence_intervals: dict[str, np.ndarray],
     metrics: dict[str, dict[str, float]],
     sample_count: int,
 ) -> None:
     output_dir.mkdir(parents=True, exist_ok=True)
     np.savez(
-        output_dir / "alibi_three_norm_results.npz",
+        output_dir / "rollout_results.npz",
         allow_pickle=True,
+        sample_count=np.asarray(sample_count),
         measured=measured,
         **{f"lambda_{name}": value for name, value in schedules.items()},
         **{f"lambda_ci95_{name}": value for name, value in confidence_intervals.items()},
         **{f"profile_{name}": value for name, value in profiles.items()},
+        **{f"input_profile_{name}": input_profiles[name] for name in LAMBDA_VARIANT_NAMES},
     )
     with (output_dir / "summary.json").open("w", encoding="utf-8") as stream:
         json.dump(
@@ -83,12 +115,13 @@ def _save_results(
         writer.writeheader()
         for name, values in metrics.items():
             writer.writerow({"variant": name, **values})
+    _write_lambda_schedule_csv(output_dir / "lambda_schedule.csv", schedules, confidence_intervals)
 
     positions = np.arange(measured.size)
     fig, ax = plt.subplots(figsize=(8.0, 4.5), dpi=200)
     ax.semilogy(positions, measured, color="black", linewidth=2.2, label="Measured")
     colors = ["#0072B2", "#D55E00", "#009E73", "#CC79A7"]
-    for (name, profile), color in zip(profiles.items(), colors, strict=False):
+    for (name, profile), color in zip(profiles.items(), colors, strict=True):
         w1 = metrics[name]["wasserstein_normalized"]
         ax.semilogy(
             positions,
@@ -105,23 +138,28 @@ def _save_results(
     fig.savefig(output_dir / "profile_comparison.pdf", bbox_inches="tight")
     plt.close(fig)
 
-    layers = np.arange(1, next(iter(schedules.values())).size + 1)
+    layers = np.arange(1, schedules["norm_shapley"].size + 1)
     fig, ax = plt.subplots(figsize=(7.2, 4.2), dpi=200)
-    for (name, schedule), color in zip(schedules.items(), colors, strict=False):
+    series = (
+        ("relative_norm", "#4477AA", "Relative norm"),
+        ("norm_shapley", "#AA3377", "Norm-Shapley"),
+    )
+    for name, color, label in series:
+        schedule = schedules[name]
         ci95 = confidence_intervals[name]
-        ax.plot(layers, schedule, color=color, linewidth=1.7, label=name)
+        ax.plot(layers, schedule, color=color, linewidth=1.7, label=label)
         ax.fill_between(layers, schedule - ci95, schedule + ci95, color=color, alpha=0.14)
     ax.set(xlabel="Layer", ylabel=r"Effective attention mixing $\lambda_t$")
     ax.set_ylim(bottom=0.0)
     ax.grid(alpha=0.2)
     ax.legend(frameon=False, fontsize=8)
     fig.tight_layout()
-    fig.savefig(output_dir / "lambda_schedules.png", bbox_inches="tight")
-    fig.savefig(output_dir / "lambda_schedules.pdf", bbox_inches="tight")
+    fig.savefig(output_dir / "lambda_schedule.png", bbox_inches="tight")
+    fig.savefig(output_dir / "lambda_schedule.pdf", bbox_inches="tight")
     plt.close(fig)
 
 
-def main(  # noqa: C901, PLR0915
+def main(  # noqa: C901, PLR0912, PLR0915
     rollout_config: Annotated[
         Path | None,
         typer.Argument(help="ALiBi ModelConfig YAML defining kernels."),
@@ -134,7 +172,7 @@ def main(  # noqa: C901, PLR0915
     ] = None,
     forward_stats: Annotated[
         Path | None,
-        typer.Option("--forward-stats", help="Override path to alibi_forward_stats.npz."),
+        typer.Option("--forward-stats", help="Override path to forward_stats.npz."),
     ] = None,
     output_dir: Annotated[
         Path | None,
@@ -173,7 +211,7 @@ def main(  # noqa: C901, PLR0915
     resolved_forward_stats = (
         forward_stats
         if forward_stats is not None
-        else (run_dir / "forward" / "alibi_forward_stats.npz" if run_dir is not None else None)
+        else (run_dir / "forward" / "forward_stats.npz" if run_dir is not None else None)
     )
     if resolved_forward_stats is None:
         raise ValueError("Provide run_dir or --forward-stats")
@@ -236,32 +274,51 @@ def main(  # noqa: C901, PLR0915
         schedules[name] = mean.numpy()
         confidence_intervals[name] = (1.96 * torch.sqrt(variance / sample_count)).numpy()
 
-    input_rollout_mean = rollout_last_rows(
-        attention,
-        per_sample["three_norm_frobenius"],
-    ).mean(dim=0)
+    reference_schedule = torch.from_numpy(schedules["norm_shapley"])
+    profiles = {
+        "attention_only": normalize_profile(
+            rollout_last_row(attention, torch.ones_like(reference_schedule)).numpy(),
+        ),
+        "fixed_half": normalize_profile(
+            rollout_last_row(attention, torch.full_like(reference_schedule, 0.5)).numpy(),
+        ),
+        "relative_norm": normalize_profile(
+            rollout_last_row(attention, torch.from_numpy(schedules["relative_norm"])).numpy(),
+        ),
+        "norm_shapley": normalize_profile(
+            rollout_last_row(attention, torch.from_numpy(schedules["norm_shapley"])).numpy(),
+        ),
+    }
+    input_profiles = {
+        "attention_only": profiles["attention_only"],
+        "fixed_half": profiles["fixed_half"],
+        **{
+            name: normalize_profile(
+                rollout_last_rows(attention, per_sample[name]).mean(dim=0).numpy(),
+            )
+            for name in LAMBDA_VARIANT_NAMES
+        },
+    }
+    approximation_rows: list[dict[str, str | float]] = []
+    for variant in ROLLOUT_VARIANT_NAMES:
+        cross_layer = normalized_wasserstein_1(input_profiles[variant], profiles[variant])
+        approximation_rows.append(
+            {
+                "variant": variant,
+                "cross_layer": cross_layer,
+                "within_layer": 0.0,
+                "combined": cross_layer,
+            },
+        )
 
     if measured_profile is None:
-        input_profile = normalize_profile(input_rollout_mean.numpy())
-        joint_profile = normalize_profile(
-            rollout_last_row(
-                attention,
-                torch.from_numpy(schedules["three_norm_frobenius"]),
-            ).numpy(),
-        )
-        input_vs_joint = normalized_wasserstein_1(input_profile, joint_profile)
-        approximation_rows = [
-            {"comparison": "input_vs_joint", "wasserstein_normalized": input_vs_joint},
-            {"comparison": "joint_vs_mean_field", "wasserstein_normalized": 0.0},
-            {"comparison": "input_vs_mean_field", "wasserstein_normalized": input_vs_joint},
-        ]
         output_dir.mkdir(parents=True, exist_ok=True)
         np.savez(
             output_dir / "approximation_results.npz",
             allow_pickle=True,
-            sample_count=sample_count,
-            input_profile=input_profile,
-            joint_profile=joint_profile,
+            sample_count=np.asarray(sample_count),
+            **{f"profile_{name}": profiles[name] for name in ROLLOUT_VARIANT_NAMES},
+            **{f"input_profile_{name}": input_profiles[name] for name in LAMBDA_VARIANT_NAMES},
             **{f"lambda_{name}": value for name, value in schedules.items()},
             **{f"lambda_ci95_{name}": value for name, value in confidence_intervals.items()},
         )
@@ -270,7 +327,7 @@ def main(  # noqa: C901, PLR0915
             newline="",
             encoding="utf-8",
         ) as stream:
-            writer = csv.DictWriter(stream, fieldnames=["comparison", "wasserstein_normalized"])
+            writer = csv.DictWriter(stream, fieldnames=list(approximation_rows[0]))
             writer.writeheader()
             writer.writerows(approximation_rows)
         with (output_dir / "approximation_summary.json").open("w", encoding="utf-8") as stream:
@@ -278,7 +335,11 @@ def main(  # noqa: C901, PLR0915
                 {
                     "num_samples": sample_count,
                     "metrics": {
-                        row["comparison"]: row["wasserstein_normalized"]
+                        row["variant"]: {
+                            "cross_layer": row["cross_layer"],
+                            "within_layer": row["within_layer"],
+                            "combined": row["combined"],
+                        }
                         for row in approximation_rows
                     },
                 },
@@ -290,24 +351,6 @@ def main(  # noqa: C901, PLR0915
         return
 
     measured = load_measured_profile(measured_profile, layer)
-    reference_schedule = torch.from_numpy(next(iter(schedules.values())))
-    profiles = {
-        "attention_only": normalize_profile(
-            rollout_last_row(attention, torch.ones_like(reference_schedule)).numpy(),
-        ),
-        "fixed_half": normalize_profile(
-            rollout_last_row(attention, torch.full_like(reference_schedule, 0.5)).numpy(),
-        ),
-        **{
-            name: normalize_profile(
-                rollout_last_row(attention, torch.from_numpy(schedule)).numpy(),
-            )
-            for name, schedule in schedules.items()
-        },
-        "three_norm_frobenius_mean_input_rollout": normalize_profile(
-            input_rollout_mean.numpy(),
-        ),
-    }
     metrics = {
         name: profile_distance_metrics(measured, profile) for name, profile in profiles.items()
     }
@@ -316,24 +359,17 @@ def main(  # noqa: C901, PLR0915
         measured,
         schedules,
         profiles,
+        input_profiles,
         confidence_intervals,
         metrics,
         sample_count,
     )
-    input_profile = profiles["three_norm_frobenius_mean_input_rollout"]
-    joint_profile = profiles["three_norm_frobenius"]
-    input_vs_joint = normalized_wasserstein_1(input_profile, joint_profile)
-    approximation_rows = [
-        {"comparison": "input_vs_joint", "wasserstein_normalized": input_vs_joint},
-        {"comparison": "joint_vs_mean_field", "wasserstein_normalized": 0.0},
-        {"comparison": "input_vs_mean_field", "wasserstein_normalized": input_vs_joint},
-    ]
     with (output_dir / "approximation_metrics.csv").open(
         "w",
         newline="",
         encoding="utf-8",
     ) as stream:
-        writer = csv.DictWriter(stream, fieldnames=["comparison", "wasserstein_normalized"])
+        writer = csv.DictWriter(stream, fieldnames=list(approximation_rows[0]))
         writer.writeheader()
         writer.writerows(approximation_rows)
     for name, values in metrics.items():
