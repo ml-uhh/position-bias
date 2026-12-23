@@ -19,6 +19,7 @@ from transformers import (
 )
 
 from src.empirical import alibi as alibi_empirical
+from src.intervention.beta_report import _load_base_config
 from src.metrics.metrics import compute_lambda_variants, normalized_wasserstein_1
 from src.models.architecture import architecture_layers
 from src.rollout import alibi as alibi_three_norm
@@ -308,17 +309,20 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
             for handle in handles:
                 handle.remove()
 
+    run_dir = tmp_path / "alibi_run"
     model = _tiny_bloom()
     seq_len = 6
     eval_cfg = EvalConfig(
         batch_size=1,
         num_batches=3,
         sequence_length=seq_len,
+        save_path=run_dir,
         hf_model_config=HFModelConfig(model_id="tiny/bloom"),
     )
     eval_path = tmp_path / "eval.yaml"
     rollout_path = tmp_path / "rollout.yaml"
-    measured_path = tmp_path / "measured.npy"
+    measured_path = run_dir / "attribution" / "output_prob_input_grad_l2_mean.npy"
+    measured_path.parent.mkdir(parents=True)
     save_config(eval_path, eval_cfg)
     save_config(
         rollout_path,
@@ -349,10 +353,10 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
         monkeypatch.setattr(alibi_empirical, "load_causal_lm", lambda _cfg: (model, object()))
         monkeypatch.setattr(alibi_empirical, "setup_dataloader", lambda _cfg, _tok: list(batches))
 
-        forward_dir = tmp_path / "forward"
+        # Default output path: <cfg.save_path>/forward/alibi_forward_stats.npz
+        forward_dir = run_dir / "forward"
         alibi_empirical.main(
-            eval_config=eval_path,
-            output_dir=forward_dir,
+            config_path=eval_path,
             num_batches=3,
             checkpoint_every=2,
         )
@@ -387,7 +391,7 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
             alibi_empirical, "setup_dataloader", lambda _cfg, _tok: InterruptAfterFirst(batches)
         )
         alibi_empirical.main(
-            eval_config=eval_path,
+            config_path=eval_path,
             output_dir=resume_dir,
             num_batches=3,
             checkpoint_every=1,
@@ -396,7 +400,7 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
 
         monkeypatch.setattr(alibi_empirical, "setup_dataloader", lambda _cfg, _tok: list(batches))
         alibi_empirical.main(
-            eval_config=eval_path,
+            config_path=eval_path,
             output_dir=resume_dir,
             num_batches=3,
             checkpoint_every=1,
@@ -412,13 +416,9 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
         signal.signal(signal.SIGINT, orig_sigint)
         signal.signal(signal.SIGTERM, orig_sigterm)
 
-    full_dir = tmp_path / "full_out"
-    alibi_three_norm.main(
-        forward_stats=stats_path,
-        rollout_config=rollout_path,
-        measured_profile=measured_path,
-        output_dir=full_dir,
-    )
+    # 2-arg pure-CPU rollout: <rollout_config> <run_dir> -> <run_dir>/rollout
+    full_dir = run_dir / "rollout"
+    alibi_three_norm.main(rollout_config=rollout_path, run_dir=run_dir)
 
     with np.load(full_dir / "alibi_three_norm_results.npz") as archive:
         measured = archive["measured"]
@@ -452,9 +452,10 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
 
     approx_dir = tmp_path / "approx_out"
     alibi_three_norm.main(
-        forward_stats=stats_path,
         rollout_config=rollout_path,
+        run_dir=run_dir,
         output_dir=approx_dir,
+        approximation_only=True,
     )
     assert (approx_dir / "approximation_results.npz").exists()
     assert (approx_dir / "approximation_metrics.csv").exists()
@@ -465,6 +466,10 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
     assert approx_summary["metrics"]["input_vs_joint"] == pytest.approx(
         approx["input_vs_joint"], abs=1e-12
     )
+
+    # Verify beta_report loads committed dataset-agnostic ALiBi rollout configs cleanly
+    loaded_mpt = _load_base_config(Path("config/rollout/alibi/256/mpt-7b.yaml"))
+    assert loaded_mpt.num_layers == 32
 
 
 def test_compute_model_results_with_measured_probs_head_weights_and_temperature(
@@ -562,7 +567,7 @@ def test_alibi_three_norm_attention_kernel_pt_and_model_id_override(
 
         forward_dir = tmp_path / "forward_override"
         alibi_empirical.main(
-            eval_config=eval_path,
+            config_path=eval_path,
             output_dir=forward_dir,
             model_id="custom/override-id",
             checkpoint_every=0,

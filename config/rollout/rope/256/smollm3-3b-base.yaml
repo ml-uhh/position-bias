@@ -3,5 +3,3 @@ num_layers: 36
 model_id: HuggingFaceTB/SmolLM3-3B-Base
 
 variant_set: paper
-
-save_dir: ./results/rollout/rope/256/smollm3-3b-base/

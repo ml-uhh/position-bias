@@ -17,6 +17,7 @@ Conventions:
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Annotated
 
 from jaxtyping import Float
 import numpy as np
@@ -38,6 +39,7 @@ from src.rollout.content_prior import (
     make_measured_attention,
 )
 from src.rollout.lambda_schedule import (
+    ConstantLambdaScheduleConfig,
     LambdaScheduleConfig,
     make_lambda_schedule,
 )
@@ -77,6 +79,7 @@ class ModelConfig(pydantic.BaseModel):
         description="Configuration for the content prior",
     )
     lambda_schedule_config: LambdaScheduleConfig = pydantic.Field(
+        default_factory=lambda: ConstantLambdaScheduleConfig(lambda_const=0.5),
         description="Configuration for the lambda schedule",
     )
 
@@ -231,24 +234,13 @@ class ModelResults:
     lambdas: Float[NDArray, "num_layers"]  # Array lambda_t
 
 
-def compute_model_results(config: ModelConfig) -> ModelResults:
-    """
-    Computes the model results including attention scores, layer scores, and rollout matrix.
-
-    Args:
-        config: ModelConfig containing all necessary configurations.
-
-    Returns:
-        ModelResults containing attention scores, layer scores, rollout matrix, and lambda schedule.
-
-    """
+def compute_attention_kernels(
+    config: ModelConfig,
+) -> list[Float[NDArray, "sequence_length sequence_length"]]:
+    """Compute per-layer unmixed attention matrices A^(t) defined by ``config``."""
     sequence_length, num_layers = config.sequence_length, config.num_layers
     mask = make_mask(config.mask_config, sequence_length)
-
-    lambdas = make_lambda_schedule(config.lambda_schedule_config, num_layers)
-
     attention_scores_list: list[Float[NDArray, "sequence_length sequence_length"]] = []
-    layer_scores_list: list[Float[NDArray, "sequence_length sequence_length"]] = []
 
     for t in tqdm(range(num_layers), desc="Rollout layers"):
         measured_attention = make_measured_attention(
@@ -278,11 +270,28 @@ def compute_model_results(config: ModelConfig) -> ModelResults:
                 content_scores=content_scores,
                 layer_index=t,
             )
-
-        layer_scores = add_residual(attention_scores, attention_weight=lambdas[t])
-
         attention_scores_list.append(attention_scores)
-        layer_scores_list.append(layer_scores)
+
+    return attention_scores_list
+
+
+def compute_model_results(config: ModelConfig) -> ModelResults:
+    """
+    Computes the model results including attention scores, layer scores, and rollout matrix.
+
+    Args:
+        config: ModelConfig containing all necessary configurations.
+
+    Returns:
+        ModelResults containing attention scores, layer scores, rollout matrix, and lambda schedule.
+
+    """
+    lambdas = make_lambda_schedule(config.lambda_schedule_config, config.num_layers)
+    attention_scores_list = compute_attention_kernels(config)
+    layer_scores_list = [
+        add_residual(attention_scores, attention_weight=lambdas[t])
+        for t, attention_scores in enumerate(attention_scores_list)
+    ]
 
     scores_product = rollout(layer_scores_list)
 
@@ -294,15 +303,26 @@ def compute_model_results(config: ModelConfig) -> ModelResults:
     )
 
 
-def main(config_file: Path) -> None:
+def main(
+    config_file: Path,
+    save_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--save-dir",
+            help="Directory to save plots and rollout outputs (overrides config.save_dir).",
+        ),
+    ] = None,
+) -> None:
     """
     Main function to compute and log rollout results.
 
     Args:
         config_file: Path to the model configuration file.
+        save_dir: Optional directory overriding config.save_dir.
 
     """
     config = load_config(config_file, ModelConfig)
+    resolved_save_dir = save_dir if save_dir is not None else config.save_dir
     model_results = compute_model_results(config)
 
     logger.info("=== Summary ===")
@@ -331,7 +351,7 @@ def main(config_file: Path) -> None:
     # Plots
     plot_lambda_schedule(
         model_results.lambdas,
-        save_dir=config.save_dir,
+        save_dir=resolved_save_dir,
     )
 
     # Accumulate last-row distribution for each layer's partial rollout.
@@ -342,26 +362,26 @@ def main(config_file: Path) -> None:
         per_layer_distributions.append(partial[-1].copy())
     per_layer_distributions_array = np.stack(per_layer_distributions, axis=0)
 
-    if config.save_dir is not None:
-        config.save_dir.mkdir(parents=True, exist_ok=True)
+    if resolved_save_dir is not None:
+        resolved_save_dir.mkdir(parents=True, exist_ok=True)
         np.save(
-            config.save_dir / "per_layer_distributions.npy",
+            resolved_save_dir / "per_layer_distributions.npy",
             per_layer_distributions_array,
         )
 
     plot_last_row_distribution(
         model_results.scores_product,
-        save_dir=config.save_dir,
+        save_dir=resolved_save_dir,
     )
 
     # Save full rollout matrix
-    if config.save_dir is not None:
-        config.save_dir.mkdir(parents=True, exist_ok=True)
+    if resolved_save_dir is not None:
+        resolved_save_dir.mkdir(parents=True, exist_ok=True)
         np.save(
-            config.save_dir / "rollout_matrix.npy",
+            resolved_save_dir / "rollout_matrix.npy",
             model_results.scores_product,
         )
-        logger.info(f"Rollout matrix saved to {config.save_dir / 'rollout_matrix.npy'}")
+        logger.info(f"Rollout matrix saved to {resolved_save_dir / 'rollout_matrix.npy'}")
 
 
 if __name__ == "__main__":

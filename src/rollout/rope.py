@@ -36,10 +36,6 @@ class RopeRolloutConfig(pydantic.BaseModel):
         default="paper",
         description="Rollout variant suite ('paper' or 'diagnostic')",
     )
-    save_dir: Path | None = pydantic.Field(
-        default=None,
-        description="Default output directory when --output-dir is omitted",
-    )
 
     model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
 
@@ -123,30 +119,29 @@ def _mean_and_ci95(values: torch.Tensor, sample_count: int) -> tuple[torch.Tenso
 
 
 def main(  # noqa: C901, PLR0912, PLR0915
-    forward_stats: Annotated[
-        Path,
-        typer.Option(
-            "--forward-stats",
-            help="Path to rope_forward_stats.npz from src.empirical.rope.",
-        ),
-    ],
-    measured_profile: Annotated[
-        Path,
-        typer.Option("--measured-profile", help="Measured attribution profile (.npy/.pt)."),
-    ],
-    output_dir: Annotated[
-        Path | None,
-        typer.Option(
-            "--output-dir",
-            help="Directory for rollout outputs (defaults to rollout_config.save_dir).",
-        ),
-    ] = None,
     rollout_config: Annotated[
         Path | None,
-        typer.Option(
-            "--rollout-config",
-            help="Optional RopeRolloutConfig YAML defining RoPE rollout settings.",
+        typer.Argument(help="Optional RopeRolloutConfig YAML defining RoPE rollout settings."),
+    ] = None,
+    run_dir: Annotated[
+        Path | None,
+        typer.Argument(
+            help="Canonical run directory (<save_path>) containing forward/ and attribution/.",
         ),
+    ] = None,
+    forward_stats: Annotated[
+        Path | None,
+        typer.Option("--forward-stats", help="Override path to rope_forward_stats.npz."),
+    ] = None,
+    measured_profile: Annotated[
+        Path | None,
+        typer.Option(
+            "--measured-profile", help="Override measured attribution profile (.npy/.pt)."
+        ),
+    ] = None,
+    output_dir: Annotated[
+        Path | None,
+        typer.Option("--output-dir", help="Override output directory."),
     ] = None,
     variant_set: Annotated[
         VariantSet | None,
@@ -165,11 +160,34 @@ def main(  # noqa: C901, PLR0912, PLR0915
     resolved_variant_set: VariantSet = (
         (rcfg.variant_set if rcfg is not None else "paper") if variant_set is None else variant_set
     )
+    default_subdir = "rollout_diagnostic" if resolved_variant_set == "diagnostic" else "rollout"
+    resolved_forward_stats = (
+        forward_stats
+        if forward_stats is not None
+        else (run_dir / "forward" / "rope_forward_stats.npz" if run_dir is not None else None)
+    )
+    if resolved_forward_stats is None:
+        raise ValueError("Provide run_dir or --forward-stats")
+    resolved_measured_profile = (
+        measured_profile
+        if measured_profile is not None
+        else (
+            run_dir / "attribution" / "output_prob_input_grad_l2_mean.npy"
+            if run_dir is not None
+            else None
+        )
+    )
+    if resolved_measured_profile is None:
+        raise ValueError("Provide run_dir or --measured-profile")
     resolved_output_dir = (
-        output_dir if output_dir is not None else (rcfg.save_dir if rcfg is not None else None)
+        output_dir
+        if output_dir is not None
+        else (run_dir / default_subdir if run_dir is not None else None)
     )
     if resolved_output_dir is None:
-        raise ValueError("--output-dir is required when --rollout-config has no save_dir")
+        raise ValueError("Provide run_dir or --output-dir")
+    forward_stats = resolved_forward_stats
+    measured_profile = resolved_measured_profile
     output_dir = resolved_output_dir
 
     with np.load(forward_stats) as archive:

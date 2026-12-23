@@ -107,10 +107,14 @@ def save_results(
 
 
 def main(  # noqa: C901, PLR0912, PLR0915
-    eval_config: Annotated[Path, typer.Option("--eval-config", help="Path to an EvalConfig YAML.")],
+    config_path: Annotated[Path, typer.Argument(help="Path to an EvalConfig YAML file.")],
     output_dir: Annotated[
-        Path, typer.Option("--output-dir", help="Directory for blank-out outputs.")
-    ],
+        Path | None,
+        typer.Option(
+            "--output-dir",
+            help="Directory for blank-out outputs (defaults to <save_path>/blankout).",
+        ),
+    ] = None,
     rollout_profiles: Annotated[
         Path | None,
         typer.Option("--rollout-profiles", help="Optional rollout NPZ bundle for W1 comparison."),
@@ -141,6 +145,8 @@ def main(  # noqa: C901, PLR0912, PLR0915
         raise ValueError(
             "Sample and batch counts must be positive and checkpoint_every nonnegative"
         )
+    config = load_config(config_path, EvalConfig)
+    output_dir = output_dir if output_dir is not None else config.save_path / "blankout"
     result_path = output_dir / "blankout_profiles.npz"
     manifest_path = output_dir / "manifest.json"
     output_has_files = output_dir.exists() and any(output_dir.iterdir())
@@ -152,7 +158,6 @@ def main(  # noqa: C901, PLR0912, PLR0915
         )
 
     enable_full_determinism(seed, warn_only=True)
-    config = load_config(eval_config, EvalConfig)
     if rollout_profiles is not None:
         with np.load(rollout_profiles) as saved:
             for key, profile in paper_rollout_profiles(saved).items():

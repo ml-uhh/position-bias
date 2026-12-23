@@ -176,7 +176,7 @@ def test_measure_blankout_cli_uninterrupted(
     config_path, rollout_npz = _setup_blankout_fixture(tmp_path, monkeypatch)
     full_dir = tmp_path / "full"
     blankout_cli.main(
-        eval_config=config_path,
+        config_path=config_path,
         output_dir=full_dir,
         rollout_profiles=rollout_npz,
         num_samples=4,
@@ -233,7 +233,7 @@ def test_measure_blankout_cli_resume(
 
     full_dir = tmp_path / "full"
     blankout_cli.main(
-        eval_config=config_path,
+        config_path=config_path,
         output_dir=full_dir,
         rollout_profiles=rollout_npz,
         num_samples=4,
@@ -243,7 +243,7 @@ def test_measure_blankout_cli_resume(
 
     resume_dir = tmp_path / "resume"
     blankout_cli.main(
-        eval_config=config_path,
+        config_path=config_path,
         output_dir=resume_dir,
         rollout_profiles=rollout_npz,
         num_samples=2,
@@ -251,7 +251,7 @@ def test_measure_blankout_cli_resume(
         checkpoint_every=1,
     )
     blankout_cli.main(
-        eval_config=config_path,
+        config_path=config_path,
         output_dir=resume_dir,
         rollout_profiles=rollout_npz,
         num_samples=4,
@@ -288,12 +288,12 @@ def test_blankout_two_stage_measure_then_cpu_evaluate(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verify two-stage GPU measure (no rollout) -> CPU evaluate matches one-shot output."""
+    """Verify two-stage GPU measure (default save_path/blankout) -> 1-arg CPU evaluate parity."""
     config_path, rollout_npz = _setup_blankout_fixture(tmp_path, monkeypatch)
 
     oneshot_dir = tmp_path / "oneshot"
     blankout_cli.main(
-        eval_config=config_path,
+        config_path=config_path,
         output_dir=oneshot_dir,
         rollout_profiles=rollout_npz,
         num_samples=4,
@@ -301,15 +301,31 @@ def test_blankout_two_stage_measure_then_cpu_evaluate(
         checkpoint_every=2,
     )
 
-    twostage_dir = tmp_path / "twostage"
+    # Write a config pointing save_path to run_dir so both CLIs use default subfolders
+    run_dir = tmp_path / "run_dir"
+    run_rollout_dir = run_dir / "rollout"
+    run_rollout_dir.mkdir(parents=True)
+    run_rollout_npz = run_rollout_dir / "forward_source_profiles.npz"
+    run_rollout_npz.write_bytes(rollout_npz.read_bytes())
+
+    run_eval_cfg = EvalConfig(
+        batch_size=1,
+        num_batches=4,
+        sequence_length=5,
+        save_path=run_dir,
+        hf_model_config=HFModelConfig(model_id="tiny/qwen2"),
+    )
+    run_config_path = tmp_path / "run_eval.yaml"
+    save_config(run_config_path, run_eval_cfg)
+
+    twostage_dir = run_dir / "blankout"
     blankout_cli.main(
-        eval_config=config_path,
-        output_dir=twostage_dir,
+        config_path=run_config_path,
         num_samples=4,
         position_batch_size=2,
         checkpoint_every=2,
     )
-    blankout_evaluate.main(blankout_dir=twostage_dir, rollout_profiles=rollout_npz)
+    blankout_evaluate.main(run_dir=run_dir)
 
     with (
         np.load(oneshot_dir / "blankout_profiles.npz") as f_one,
@@ -327,4 +343,4 @@ def test_blankout_two_stage_measure_then_cpu_evaluate(
 
     manifest = json.loads((twostage_dir / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["completed"] is True
-    assert manifest["rollout_profiles"] == str(rollout_npz)
+    assert manifest["rollout_profiles"] == str(run_rollout_npz)

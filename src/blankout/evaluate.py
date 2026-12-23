@@ -114,21 +114,55 @@ def evaluate_blankout_directory(
     return rows
 
 
+def _resolve_rollout_profiles(run_dir: Path | None, rollout_profiles: Path | None) -> Path:
+    if rollout_profiles is not None:
+        return rollout_profiles
+    if run_dir is None:
+        raise ValueError("Provide run_dir or --rollout-profiles")
+    candidates = [
+        path
+        for path in (
+            run_dir / "rollout" / "alibi_three_norm_results.npz",
+            run_dir / "rollout" / "forward_source_profiles.npz",
+        )
+        if path.exists()
+    ]
+    if not candidates:
+        raise FileNotFoundError(f"No rollout profile bundle found under {run_dir / 'rollout'}")
+    if len(candidates) > 1:
+        raise ValueError("Multiple rollout bundles found; pass --rollout-profiles explicitly")
+    return candidates[0]
+
+
 def main(
+    run_dir: Annotated[
+        Path | None,
+        typer.Argument(
+            help="Canonical run directory (<save_path>) containing blankout/ and rollout/.",
+        ),
+    ] = None,
     blankout_dir: Annotated[
-        Path,
-        typer.Option("--blankout-dir", help="Directory containing blankout_profiles.npz."),
-    ],
+        Path | None,
+        typer.Option("--blankout-dir", help="Override directory containing blankout_profiles.npz."),
+    ] = None,
     rollout_profiles: Annotated[
-        Path,
+        Path | None,
         typer.Option(
             "--rollout-profiles",
-            help="Rollout NPZ bundle (ALiBi or RoPE paper) for W1 comparison.",
+            help="Override rollout NPZ bundle for W1 comparison.",
         ),
-    ],
+    ] = None,
 ) -> None:
     """Evaluate blank-out profiles against a saved rollout NPZ bundle on CPU."""
-    rows = evaluate_blankout_directory(blankout_dir, rollout_profiles)
+    resolved_blankout_dir = (
+        blankout_dir
+        if blankout_dir is not None
+        else (run_dir / "blankout" if run_dir is not None else None)
+    )
+    if resolved_blankout_dir is None:
+        raise ValueError("Provide run_dir or --blankout-dir")
+    resolved_rollout_profiles = _resolve_rollout_profiles(run_dir, rollout_profiles)
+    rows = evaluate_blankout_directory(resolved_blankout_dir, resolved_rollout_profiles)
     for row in rows:
         logger.info("Blank-out evaluation metric", **row)
 

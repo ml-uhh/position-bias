@@ -181,13 +181,7 @@ def _direction_label(delta: float, *, increase_word: str, decrease_word: str) ->
 
 
 def _load_base_config(baseline_rollout_config: Path) -> ModelConfig:
-    base_config = load_config(baseline_rollout_config, ModelConfig)
-    lambda_schedule = base_config.lambda_schedule_config
-    if not isinstance(lambda_schedule, CustomLambdaScheduleConfig):
-        raise TypeError(
-            f"{baseline_rollout_config} must use a custom lambda schedule, got {type(lambda_schedule)}",
-        )
-    return base_config
+    return load_config(baseline_rollout_config, ModelConfig)
 
 
 def _load_beta_outputs(

@@ -166,11 +166,14 @@ def _accumulate_mixed_kernel_sum(
 
 
 def main(  # noqa: C901, PLR0912, PLR0915
-    eval_config: Annotated[Path, typer.Option("--eval-config", help="Path to an EvalConfig YAML.")],
+    config_path: Annotated[Path, typer.Argument(help="Path to an EvalConfig YAML file.")],
     output_dir: Annotated[
-        Path,
-        typer.Option("--output-dir", help="Directory for forward statistics."),
-    ],
+        Path | None,
+        typer.Option(
+            "--output-dir",
+            help="Directory for forward statistics (defaults to <save_path>/forward).",
+        ),
+    ] = None,
     num_batches: Annotated[
         int | None,
         typer.Option(
@@ -239,10 +242,11 @@ def main(  # noqa: C901, PLR0912, PLR0915
         torch.set_num_threads(cpu_threads)
     os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 
-    cfg = load_config(eval_config, EvalConfig)
+    cfg = load_config(config_path, EvalConfig)
     num_batches = cfg.num_batches if num_batches is None else num_batches
     if num_batches < 1:
         raise ValueError("--num-batches must be positive")
+    output_dir = output_dir if output_dir is not None else cfg.save_path / "forward"
 
     output_dir.mkdir(parents=True, exist_ok=True)
     ckpt_path = checkpoint_path or (output_dir / "rope_forward_checkpoint.pt")

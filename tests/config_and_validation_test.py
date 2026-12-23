@@ -25,7 +25,7 @@ from src.rollout.attention import (
 )
 from src.rollout.content_prior import ContentPriorConfig, make_content_prior
 from src.rollout.lambda_schedule import CustomLambdaScheduleConfig, make_lambda_schedule
-from src.rollout.main import ModelConfig, compute_model_results
+from src.rollout.main import ModelConfig, compute_attention_kernels, compute_model_results
 from src.rollout.mask import MaskConfig, make_mask
 from src.rollout.rope import RopeRolloutConfig
 from src.util.configs import EvalConfig
@@ -66,15 +66,21 @@ def test_all_committed_configs_load_and_validate() -> None:  # noqa: PLR0915
         assert cfg.dataset_config.dataset_name == dataset
         assert cfg.sequence_length == expected_len
         assert cfg.num_batches == 1000
+        assert cfg.save_path == Path("results") / dataset / length_str / model_name
         if family == "rope":
             rope_model_ids[model_name] = cfg.hf_model_config.model_id
         validated.add(path)
 
-    # 2. 10 ALiBi rollout configs
+    # 2. 10 ALiBi rollout configs (dataset-agnostic, path-free)
     alibi_paths = sorted(Path("config/rollout/alibi").rglob("*.yaml"))
     assert len(alibi_paths) == 10
     for path in alibi_paths:
+        raw_text = path.read_text(encoding="utf-8")
+        assert "lambda_schedule_config" not in raw_text
+        assert "lambdas_custom" not in raw_text
+        assert "save_dir" not in raw_text
         cfg = load_config(path, ModelConfig)
+        assert cfg.save_dir is None
         length_str = path.parts[3]
         assert length_str in ("256", "2048")
         model_name = path.stem
@@ -88,17 +94,12 @@ def test_all_committed_configs_load_and_validate() -> None:  # noqa: PLR0915
         assert np.all((lambdas >= 0.0) & (lambdas <= 1.0))
 
         if expected_len == 256:
-            assert isinstance(cfg.lambda_schedule_config, CustomLambdaScheduleConfig)
-            sliced = cfg.model_copy(
-                update={
-                    "num_layers": 2,
-                    "lambda_schedule_config": CustomLambdaScheduleConfig(
-                        lambdas_custom=cfg.lambda_schedule_config.lambdas_custom[:2],
-                    ),
-                },
-            )
+            sliced = cfg.model_copy(update={"num_layers": 2})
+            kernels = compute_attention_kernels(sliced)
+            assert len(kernels) == 2
+            for kernel in kernels:
+                _assert_causal_row_stochastic(kernel)
             results = compute_model_results(sliced)
-            assert len(results.attention_scores_list) == 2
             _assert_causal_row_stochastic(results.scores_product)
         else:
             mask = make_mask(cfg.mask_config, expected_len)
@@ -118,10 +119,11 @@ def test_all_committed_configs_load_and_validate() -> None:  # noqa: PLR0915
             _assert_causal_row_stochastic(layer0)
         validated.add(path)
 
-    # 3. 10 RoPE rollout configs
+    # 3. 10 RoPE rollout configs (dataset-agnostic, path-free)
     rope_paths = sorted(Path("config/rollout/rope").rglob("*.yaml"))
     assert len(rope_paths) == 10
     for path in rope_paths:
+        assert "save_dir" not in path.read_text(encoding="utf-8")
         cfg = load_config(path, RopeRolloutConfig)
         length_str = path.parts[3]
         assert length_str in ("256", "2048")

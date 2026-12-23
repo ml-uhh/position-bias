@@ -48,12 +48,18 @@ def output_probability_attribution(
 
 def main(  # noqa: C901, PLR0915
     config_path: Annotated[Path, typer.Argument(help="Path to an EvalConfig YAML file.")],
-    output_dir: Annotated[Path, typer.Argument(help="Directory to write attribution outputs.")],
+    output_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--output-dir",
+            help="Directory to write attribution outputs (defaults to <save_path>/attribution).",
+        ),
+    ] = None,
     seed: Annotated[int, typer.Option("--seed", help="Random seed for determinism.")] = 42,
     checkpoint_every: Annotated[
         int,
         typer.Option("--checkpoint-every", help="Save a checkpoint every N batches (0 disables)."),
-    ] = 50,
+    ] = 25,
     no_resume: Annotated[
         bool,
         typer.Option("--no-resume", help="Ignore any existing checkpoint and start fresh."),
@@ -64,6 +70,7 @@ def main(  # noqa: C901, PLR0915
         raise ValueError("checkpoint_every must be nonnegative")
     enable_full_determinism(seed, warn_only=True)
     config = load_config(path=config_path, config_type=EvalConfig)
+    output_dir = output_dir if output_dir is not None else config.save_path / "attribution"
 
     output_dir.mkdir(parents=True, exist_ok=True)
     checkpoint_path = output_dir / "output_attribution_checkpoint.pt"

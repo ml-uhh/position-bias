@@ -3,5 +3,3 @@ num_layers: 28
 model_id: Qwen/Qwen2.5-7B
 
 variant_set: paper
-
-save_dir: ./results/rollout/rope/2048/qwen2.5-7b/

@@ -66,6 +66,7 @@ def test_output_probability_attribution_and_resume(
         batch_size=1,
         num_batches=3,
         sequence_length=seq_len,
+        save_path=tmp_path / "run_default",
         hf_model_config=HFModelConfig(model_id="tiny/qwen2"),
     )
     config_path = tmp_path / "eval.yaml"
@@ -95,24 +96,26 @@ def test_output_probability_attribution_and_resume(
             measure_output_attribution, "setup_dataloader", lambda _cfg, _tok: list(batches)
         )
 
-        full_dir = tmp_path / "full"
+        # Default output directory derived from config.save_path / "attribution"
+        default_dir = tmp_path / "run_default" / "attribution"
         measure_output_attribution.main(
             config_path=config_path,
-            output_dir=full_dir,
             seed=42,
             checkpoint_every=2,
         )
         mean_pt = torch.load(
-            full_dir / "output_prob_input_grad_l2_mean.pt", map_location="cpu", weights_only=True
+            default_dir / "output_prob_input_grad_l2_mean.pt",
+            map_location="cpu",
+            weights_only=True,
         )
-        mean_npy = np.load(full_dir / "output_prob_input_grad_l2_mean.npy")
+        mean_npy = np.load(default_dir / "output_prob_input_grad_l2_mean.npy")
         mean_csv = np.loadtxt(
-            full_dir / "output_prob_input_grad_l2_mean.csv", delimiter=",", skiprows=1
+            default_dir / "output_prob_input_grad_l2_mean.csv", delimiter=",", skiprows=1
         )
         assert mean_pt.shape == (seq_len,)
         assert np.allclose(mean_pt.numpy(), mean_npy, atol=1e-12)
         assert np.allclose(mean_csv[:, 1], mean_npy, atol=1e-12)
-        assert not (full_dir / "output_attribution_checkpoint.pt").exists()
+        assert not (default_dir / "output_attribution_checkpoint.pt").exists()
 
         class InterruptAfterFirst:
             def __init__(self, items: list[dict[str, torch.Tensor]]) -> None:

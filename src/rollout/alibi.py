@@ -18,7 +18,7 @@ from src.metrics.metrics import (
 )
 from src.rollout.main import (
     ModelConfig,
-    compute_model_results,
+    compute_attention_kernels,
     rollout_last_row,
     rollout_last_rows,
 )
@@ -44,8 +44,7 @@ def _load_rollout_attention(path: Path, sequence_length: int) -> torch.Tensor:
     rollout_config = load_config(path, ModelConfig)
     if rollout_config.sequence_length != sequence_length:
         raise ValueError("Forward stats and rollout sequence lengths differ")
-    results = compute_model_results(rollout_config)
-    return torch.from_numpy(np.stack(results.attention_scores_list)).double()
+    return torch.from_numpy(np.stack(compute_attention_kernels(rollout_config))).double()
 
 
 def _save_results(
@@ -122,33 +121,46 @@ def _save_results(
     plt.close(fig)
 
 
-def main(  # noqa: PLR0915
-    forward_stats: Annotated[
-        Path,
-        typer.Option(
-            "--forward-stats",
-            help="Path to alibi_forward_stats.npz from src.empirical.alibi.",
-        ),
-    ],
-    output_dir: Annotated[
-        Path,
-        typer.Option("--output-dir", help="Directory to write rollout results."),
-    ],
-    attention_kernel: Annotated[
-        Path | None,
-        typer.Option("--attention-kernel", help="Saved attention-kernel tensor (.pt)."),
-    ] = None,
+def main(  # noqa: C901, PLR0915
     rollout_config: Annotated[
         Path | None,
-        typer.Option("--rollout-config", help="ALiBi ModelConfig YAML defining kernels."),
+        typer.Argument(help="ALiBi ModelConfig YAML defining kernels."),
+    ] = None,
+    run_dir: Annotated[
+        Path | None,
+        typer.Argument(
+            help="Canonical run directory (<save_path>) containing forward/ and attribution/.",
+        ),
+    ] = None,
+    forward_stats: Annotated[
+        Path | None,
+        typer.Option("--forward-stats", help="Override path to alibi_forward_stats.npz."),
+    ] = None,
+    output_dir: Annotated[
+        Path | None,
+        typer.Option("--output-dir", help="Override directory to write rollout results."),
+    ] = None,
+    attention_kernel: Annotated[
+        Path | None,
+        typer.Option(
+            "--attention-kernel",
+            help="Saved attention-kernel tensor (.pt) instead of rollout_config.",
+        ),
     ] = None,
     measured_profile: Annotated[
         Path | None,
         typer.Option(
             "--measured-profile",
-            help="Measured influence profile (.npy/.pt). Omit for approximation-only runs.",
+            help="Override measured influence profile (.npy/.pt).",
         ),
     ] = None,
+    approximation_only: Annotated[
+        bool,
+        typer.Option(
+            "--approximation-only",
+            help="Skip measured-profile comparison and write approximation-only metrics.",
+        ),
+    ] = False,
     layer: Annotated[
         int,
         typer.Option("--layer", help="Layer index when measured profile is 2D."),
@@ -156,7 +168,38 @@ def main(  # noqa: PLR0915
 ) -> None:
     """Evaluate ALiBi rollouts on CPU from saved forward branch statistics."""
     if (attention_kernel is None) == (rollout_config is None):
-        raise ValueError("Provide exactly one of --attention-kernel or --rollout-config")
+        raise ValueError("Provide exactly one of rollout_config or --attention-kernel")
+
+    resolved_forward_stats = (
+        forward_stats
+        if forward_stats is not None
+        else (run_dir / "forward" / "alibi_forward_stats.npz" if run_dir is not None else None)
+    )
+    if resolved_forward_stats is None:
+        raise ValueError("Provide run_dir or --forward-stats")
+    resolved_output_dir = (
+        output_dir
+        if output_dir is not None
+        else (run_dir / "rollout" if run_dir is not None else None)
+    )
+    if resolved_output_dir is None:
+        raise ValueError("Provide run_dir or --output-dir")
+    resolved_measured_profile = (
+        None
+        if approximation_only
+        else (
+            measured_profile
+            if measured_profile is not None
+            else (
+                run_dir / "attribution" / "output_prob_input_grad_l2_mean.npy"
+                if run_dir is not None
+                else None
+            )
+        )
+    )
+    forward_stats = resolved_forward_stats
+    output_dir = resolved_output_dir
+    measured_profile = resolved_measured_profile
 
     with np.load(forward_stats) as archive:
         sample_count = int(archive["sample_count"])

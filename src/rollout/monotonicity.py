@@ -8,7 +8,7 @@ import numpy as np
 import structlog
 import typer
 
-from src.rollout.main import ModelConfig, compute_model_results
+from src.rollout.main import ModelConfig, compute_attention_kernels
 from src.util.pydantic import load_config
 
 logger = structlog.get_logger()
@@ -103,7 +103,7 @@ def main(
     else:
         assert rollout_config is not None
         config = load_config(rollout_config, ModelConfig)
-        kernels = np.stack(compute_model_results(config).attention_scores_list)
+        kernels = np.stack(compute_attention_kernels(config))
 
     if kernels.ndim != _KERNEL_NDIM or kernels.shape[-1] != kernels.shape[-2]:
         raise ValueError("Expected kernels with shape [layers, positions, positions]")
