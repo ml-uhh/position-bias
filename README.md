@@ -86,8 +86,7 @@ Every experiment uses static, Pydantic-validated YAML configs under `config/`
 - `config/rollout/alibi/{256,2048}/<model>.yaml`: 10 ALiBi `ModelConfig` files
   containing each model's exact slopes and baseline custom schedules.
 - `config/rollout/rope/{256,2048}/<model>.yaml`: 10 matching
-  `RopeRolloutConfig` files specifying depth, variant suite, chunk size, and
-  checkpoint interval.
+  `RopeRolloutConfig` files specifying depth and default variant suite.
 
 The main comparison uses normalized one-dimensional Wasserstein distance with
 ground metric `|i-j|/(n-1)`. The adaptive mixing coefficient is computed from
@@ -103,11 +102,11 @@ The three executable shell runners mirror the full paper matrix and skip
 steps whose output files already exist:
 
 ```bash
-# 1. Corpus-mean final-output probability attribution (256 and 2048 tokens)
+# 1. All GPU model measurements: attribution, forward lambda/kernel stats, and raw blank-out
 ./empirical.sh
 
-# 2. ALiBi/RoPE rollouts, approximation ladders, diagnostic mixing ablations,
-#    monotonicity checks, blank-out validation, and figure/table rendering
+# 2. Pure-CPU rollouts, approximation ladders, diagnostic mixing ablations,
+#    monotonicity checks, blank-out W1 evaluation, and figure/table rendering
 ./rollout.sh
 
 # 3. Attention-branch beta-scaling interventions (6 models, beta in {0.8, 1.0, 1.2})
@@ -119,59 +118,64 @@ steps whose output files already exist:
 Run individual experiments directly via `uv run -m src.<module>`:
 
 ```bash
-# Standalone theoretical rollout
+# Standalone theoretical rollout (CPU)
 uv run -m src.rollout.main config/rollout/alibi/256/falcon-rw-7b.yaml
 
-# Output-probability attribution for one model and dataset
+# Output-probability attribution for one model and dataset (GPU)
 uv run -m src.attribution.main \
   config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml \
   results/fineweb-edu/256/qwen2.5-7b/attribution \
   --seed 42 --checkpoint-every 25
 
-# ALiBi rollout (evaluates original & three-norm lambda schedules)
-uv run -m src.rollout.alibi \
+# ALiBi forward branch measurement (GPU) and rollout evaluation (CPU)
+uv run -m src.empirical.alibi \
   --eval-config config/empirical/alibi/fineweb-edu/256/falcon-rw-7b.yaml \
+  --output-dir results/fineweb-edu/256/falcon-rw-7b/forward \
+  --checkpoint-every 25 --seed 42
+uv run -m src.rollout.alibi \
   --rollout-config config/rollout/alibi/256/falcon-rw-7b.yaml \
+  --forward-stats results/fineweb-edu/256/falcon-rw-7b/forward/alibi_forward_stats.npz \
   --measured-profile results/fineweb-edu/256/falcon-rw-7b/attribution/output_prob_input_grad_l2_mean.npy \
   --output-dir results/fineweb-edu/256/falcon-rw-7b/rollout
 
-# RoPE forward-source rollout and approximation ladder
-uv run -m src.rollout.rope \
+# RoPE forward measurement (GPU; pass --include-diagnostic once to enable ablations)
+uv run -m src.empirical.rope \
   --eval-config config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml \
+  --output-dir results/fineweb-edu/256/qwen2.5-7b/forward \
+  --include-diagnostic --query-chunk-size 16 --checkpoint-every 25 --seed 42
+
+# RoPE rollout, approximation ladder, and mixing-schedule ablation (CPU)
+uv run -m src.rollout.rope \
   --rollout-config config/rollout/rope/256/qwen2.5-7b.yaml \
+  --forward-stats results/fineweb-edu/256/qwen2.5-7b/forward/rope_forward_stats.npz \
   --measured-profile results/fineweb-edu/256/qwen2.5-7b/attribution/output_prob_input_grad_l2_mean.npy \
   --output-dir results/fineweb-edu/256/qwen2.5-7b/rollout
 uv run -m src.rollout.approximations \
   results/fineweb-edu/256/qwen2.5-7b/rollout
-
-# RoPE mixing-schedule diagnostic ablation
 uv run -m src.rollout.rope \
-  --eval-config config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml \
   --rollout-config config/rollout/rope/256/qwen2.5-7b.yaml \
+  --forward-stats results/fineweb-edu/256/qwen2.5-7b/forward/rope_forward_stats.npz \
   --variant-set diagnostic \
   --measured-profile results/fineweb-edu/256/qwen2.5-7b/attribution/output_prob_input_grad_l2_mean.npy \
   --output-dir results/fineweb-edu/256/qwen2.5-7b/rollout_diagnostic
 
-# Stochastic monotonicity verification (override --num-batches 10000 for larger runs)
+# Stochastic monotonicity verification (CPU; reuse forward stats or run --kernel-only with --num-batches 10000)
 uv run -m src.rollout.monotonicity \
   --rollout-config config/rollout/alibi/256/falcon-rw-7b.yaml \
   --output results/fineweb-edu/256/falcon-rw-7b/monotonicity.csv
-uv run -m src.rollout.rope \
-  --eval-config config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml \
-  --rollout-config config/rollout/rope/256/qwen2.5-7b.yaml \
-  --kernel-only \
-  --output-dir results/fineweb-edu/256/qwen2.5-7b/monotonicity/samples-1000
 uv run -m src.rollout.monotonicity \
-  --profiles results/fineweb-edu/256/qwen2.5-7b/monotonicity/samples-1000/transport_kernels.npz \
+  --profiles results/fineweb-edu/256/qwen2.5-7b/forward/rope_forward_stats.npz \
   --kernel-key mean_forward_alti_attention \
   --output results/fineweb-edu/256/qwen2.5-7b/monotonicity/samples-1000/monotonicity.csv
 
-# Matched-prompt token blank-out validation (100 prompts)
+# Matched-prompt token blank-out measurement (GPU) and W1 evaluation (CPU)
 uv run -m src.blankout.main \
   --eval-config config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml \
-  --rollout-profiles results/fineweb-edu/256/qwen2.5-7b/rollout/forward_source_profiles.npz \
   --output-dir results/fineweb-edu/256/qwen2.5-7b/blankout \
   --num-samples 100 --checkpoint-every 25 --seed 42
+uv run -m src.blankout.evaluate \
+  --blankout-dir results/fineweb-edu/256/qwen2.5-7b/blankout \
+  --rollout-profiles results/fineweb-edu/256/qwen2.5-7b/rollout/forward_source_profiles.npz
 
 # Attention-branch beta intervention pipeline (repeat beta_gradient for 0.8, 1.0, 1.2)
 uv run -m src.intervention.make_manifest \
@@ -190,13 +194,13 @@ uv run -m src.intervention.beta_report \
   --baseline-rollout-config config/rollout/alibi/256/mpt-7b.yaml \
   --branch-stats results/intervention/mpt-7b/baseline_branch_stats.pt
 
-# Regenerate CSV/LaTeX tables and PDF/PNG figures
+# Regenerate CSV/LaTeX tables and PDF/PNG figures (CPU)
 uv run -m src.visualization.render
 ```
 
-The attribution, blank-out, and RoPE rollout stages write resumable checkpoints
-and deterministic run metadata under `results/`. Re-running a completed command
-preserves completed outputs and resumes incomplete runs.
+The attribution, forward-measurement, and blank-out stages write resumable
+checkpoints and deterministic run metadata under `results/`. Re-running a
+completed command preserves completed outputs and resumes incomplete runs.
 
 GPU selection follows `CUDA_VISIBLE_DEVICES`. Models up to 8B run on one
 modern GPU, the 30B and 32B models can use one high-memory GPU or automatic
@@ -209,8 +213,11 @@ Each model, corpus, and sequence length uses the directory
 `results/<dataset>/<length>/<model>/` with the following subdirectories:
 
 - `attribution/`: corpus-mean next-token probability gradient profile;
+- `forward/`: per-sample mixing statistics (`alibi_forward_stats.npz`) or RoPE
+  transport kernels, mixing statistics, and online per-sample rollout summaries
+  (`rope_forward_stats.npz`);
 - `rollout/`: attention-only, fixed-residual, and adaptive rollout profiles,
-  norm-Shapley schedules, kernels, approximation statistics, and W1 metrics;
+  norm-Shapley schedules, approximation statistics, and W1 metrics;
 - `rollout_diagnostic/`: full mixing-schedule diagnostic ablation for RoPE;
 - `blankout/`: blank-out and matched gradient profiles and metrics;
 - `monotonicity.csv` (ALiBi) or `monotonicity/samples-<N>/monotonicity.csv`

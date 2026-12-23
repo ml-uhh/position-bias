@@ -11,7 +11,7 @@ import pytest
 import torch
 from transformers import Qwen2Config, Qwen2ForCausalLM
 
-from src.blankout import main as blankout_cli
+from src.blankout import evaluate as blankout_evaluate, main as blankout_cli
 from src.blankout.blankout import _blank_positions, blankout_profile
 from src.metrics.metrics import normalized_wasserstein_1
 from src.util.configs import EvalConfig, HFModelConfig
@@ -282,3 +282,49 @@ def test_measure_blankout_cli_resume(
         (resume_dir / "metrics.csv").open(encoding="utf-8", newline="") as f_res,
     ):
         assert list(csv.DictReader(f_res)) == list(csv.DictReader(f_full))
+
+
+def test_blankout_two_stage_measure_then_cpu_evaluate(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify two-stage GPU measure (no rollout) -> CPU evaluate matches one-shot output."""
+    config_path, rollout_npz = _setup_blankout_fixture(tmp_path, monkeypatch)
+
+    oneshot_dir = tmp_path / "oneshot"
+    blankout_cli.main(
+        eval_config=config_path,
+        output_dir=oneshot_dir,
+        rollout_profiles=rollout_npz,
+        num_samples=4,
+        position_batch_size=2,
+        checkpoint_every=2,
+    )
+
+    twostage_dir = tmp_path / "twostage"
+    blankout_cli.main(
+        eval_config=config_path,
+        output_dir=twostage_dir,
+        num_samples=4,
+        position_batch_size=2,
+        checkpoint_every=2,
+    )
+    blankout_evaluate.main(blankout_dir=twostage_dir, rollout_profiles=rollout_npz)
+
+    with (
+        np.load(oneshot_dir / "blankout_profiles.npz") as f_one,
+        np.load(twostage_dir / "blankout_profiles.npz") as f_two,
+    ):
+        assert set(f_two.files) == set(f_one.files)
+        for key in f_one.files:
+            assert np.allclose(f_two[key], f_one[key], atol=1e-12)
+
+    with (
+        (oneshot_dir / "metrics.csv").open(encoding="utf-8", newline="") as f_one_csv,
+        (twostage_dir / "metrics.csv").open(encoding="utf-8", newline="") as f_two_csv,
+    ):
+        assert list(csv.DictReader(f_two_csv)) == list(csv.DictReader(f_one_csv))
+
+    manifest = json.loads((twostage_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["completed"] is True
+    assert manifest["rollout_profiles"] == str(rollout_npz)

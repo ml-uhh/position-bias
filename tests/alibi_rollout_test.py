@@ -3,7 +3,8 @@
 import csv
 import json
 from pathlib import Path
-from typing import Any
+import signal
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import pytest
@@ -17,6 +18,7 @@ from transformers import (
     MptForCausalLM,
 )
 
+from src.empirical import alibi as alibi_empirical
 from src.metrics.metrics import compute_lambda_variants, normalized_wasserstein_1
 from src.models.architecture import architecture_layers
 from src.rollout import alibi as alibi_three_norm
@@ -46,6 +48,10 @@ from src.rollout.positional_encoding import compute_alibi_scores
 from src.util.configs import EvalConfig, HFModelConfig
 from src.util.profiles import load_measured_profile, normalize_profile
 from src.util.pydantic import load_config, save_config
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from types import FrameType
 
 
 def _tiny_bloom() -> BloomForCausalLM:
@@ -282,14 +288,14 @@ def test_three_norm_lambda_formulas_and_last_row_rollout() -> None:
     assert np.allclose(batch_rows[0].numpy(), expected, atol=1e-12)
 
 
-def test_alibi_three_norm_cli_end_to_end(
+def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Test hook capture on all ALiBi families and both CLI modes end-to-end."""
+    """Test ALiBi hook capture, checkpoint resume, and pure-CPU rollout modes."""
     for model in (_tiny_bloom(), _tiny_falcon(), _tiny_mpt()):
         layers, attn_modules = architecture_layers(model)
-        handles, residuals, attn_outputs = alibi_three_norm._register_hooks(layers, attn_modules)
+        handles, residuals, attn_outputs = alibi_empirical._register_hooks(layers, attn_modules)
         try:
             with torch.inference_mode():
                 model(
@@ -337,16 +343,81 @@ def test_alibi_three_norm_cli_end_to_end(
         },
     ]
 
-    monkeypatch.setattr(alibi_three_norm, "load_causal_lm", lambda _cfg: (model, object()))
-    monkeypatch.setattr(alibi_three_norm, "setup_dataloader", lambda _cfg, _tok: list(batches))
+    orig_sigint = signal.getsignal(signal.SIGINT)
+    orig_sigterm = signal.getsignal(signal.SIGTERM)
+    try:
+        monkeypatch.setattr(alibi_empirical, "load_causal_lm", lambda _cfg: (model, object()))
+        monkeypatch.setattr(alibi_empirical, "setup_dataloader", lambda _cfg, _tok: list(batches))
+
+        forward_dir = tmp_path / "forward"
+        alibi_empirical.main(
+            eval_config=eval_path,
+            output_dir=forward_dir,
+            num_batches=3,
+            checkpoint_every=2,
+        )
+        stats_path = forward_dir / "alibi_forward_stats.npz"
+        assert stats_path.exists()
+        assert not (forward_dir / "alibi_forward_checkpoint.pt").exists()
+        with np.load(stats_path) as stats_npz:
+            stats_arrays = {key: stats_npz[key].copy() for key in stats_npz.files}
+        assert int(stats_arrays["sample_count"]) == 3
+        assert stats_arrays["lambdas_three_norm_frobenius"].shape == (3, 3)
+
+        class InterruptAfterFirst:
+            def __init__(self, items: list[dict[str, torch.Tensor]]) -> None:
+                self._items = iter(items)
+                self._count = 0
+
+            def __iter__(self) -> "InterruptAfterFirst":
+                return self
+
+            def __next__(self) -> dict[str, torch.Tensor]:
+                item = next(self._items)
+                self._count += 1
+                if self._count == 1:
+                    handler = signal.getsignal(signal.SIGINT)
+                    assert callable(handler)
+                    assert not isinstance(handler, int)
+                    cast("Callable[[int, FrameType | None], object]", handler)(signal.SIGINT, None)
+                return item
+
+        resume_dir = tmp_path / "forward_resume"
+        monkeypatch.setattr(
+            alibi_empirical, "setup_dataloader", lambda _cfg, _tok: InterruptAfterFirst(batches)
+        )
+        alibi_empirical.main(
+            eval_config=eval_path,
+            output_dir=resume_dir,
+            num_batches=3,
+            checkpoint_every=1,
+        )
+        assert (resume_dir / "alibi_forward_checkpoint.pt").exists()
+
+        monkeypatch.setattr(alibi_empirical, "setup_dataloader", lambda _cfg, _tok: list(batches))
+        alibi_empirical.main(
+            eval_config=eval_path,
+            output_dir=resume_dir,
+            num_batches=3,
+            checkpoint_every=1,
+        )
+        assert not (resume_dir / "alibi_forward_checkpoint.pt").exists()
+        with np.load(resume_dir / "alibi_forward_stats.npz") as resume_npz:
+            for key, expected_value in stats_arrays.items():
+                if expected_value.dtype.kind in ("U", "S"):
+                    assert str(resume_npz[key]) == str(expected_value)
+                else:
+                    assert np.allclose(resume_npz[key], expected_value, atol=1e-12)
+    finally:
+        signal.signal(signal.SIGINT, orig_sigint)
+        signal.signal(signal.SIGTERM, orig_sigterm)
 
     full_dir = tmp_path / "full_out"
     alibi_three_norm.main(
-        eval_config=eval_path,
+        forward_stats=stats_path,
         rollout_config=rollout_path,
         measured_profile=measured_path,
         output_dir=full_dir,
-        num_batches=3,
     )
 
     with np.load(full_dir / "alibi_three_norm_results.npz") as archive:
@@ -381,10 +452,9 @@ def test_alibi_three_norm_cli_end_to_end(
 
     approx_dir = tmp_path / "approx_out"
     alibi_three_norm.main(
-        eval_config=eval_path,
+        forward_stats=stats_path,
         rollout_config=rollout_path,
         output_dir=approx_dir,
-        num_batches=3,
     )
     assert (approx_dir / "approximation_results.npz").exists()
     assert (approx_dir / "approximation_metrics.csv").exists()
@@ -484,16 +554,29 @@ def test_alibi_three_norm_attention_kernel_pt_and_model_id_override(
             "attention_mask": torch.ones(1, seq_len, dtype=torch.long),
         }
     ]
-    monkeypatch.setattr(alibi_three_norm, "load_causal_lm", fake_load_model)
-    monkeypatch.setattr(alibi_three_norm, "setup_dataloader", lambda _cfg, _tok: list(batches))
+    orig_sigint = signal.getsignal(signal.SIGINT)
+    orig_sigterm = signal.getsignal(signal.SIGTERM)
+    try:
+        monkeypatch.setattr(alibi_empirical, "load_causal_lm", fake_load_model)
+        monkeypatch.setattr(alibi_empirical, "setup_dataloader", lambda _cfg, _tok: list(batches))
+
+        forward_dir = tmp_path / "forward_override"
+        alibi_empirical.main(
+            eval_config=eval_path,
+            output_dir=forward_dir,
+            model_id="custom/override-id",
+            checkpoint_every=0,
+        )
+    finally:
+        signal.signal(signal.SIGINT, orig_sigint)
+        signal.signal(signal.SIGTERM, orig_sigterm)
+    assert seen_model_ids == ["custom/override-id"]
 
     out_dir = tmp_path / "kernel_pt_out"
     alibi_three_norm.main(
-        eval_config=eval_path,
+        forward_stats=forward_dir / "alibi_forward_stats.npz",
         attention_kernel=kernel_path,
         measured_profile=measured_path,
         output_dir=out_dir,
-        model_id="custom/override-id",
     )
-    assert seen_model_ids == ["custom/override-id"]
     assert (out_dir / "alibi_three_norm_results.npz").exists()

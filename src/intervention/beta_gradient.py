@@ -2,7 +2,7 @@ r"""
 measured input-gradient attribution under a fixed attention-scaling intervention.
 
 For one beta condition, runs ``src.intervention.intervention.BetaScale(model, beta)`` around the
-paper's input-gradient attribution recipe (``src.main._accumulate_attribution``), but against the
+paper's input-gradient attribution recipe (``src.attribution.main.output_probability_attribution``), but against the
 shared manifest's *fixed* target ``y(x)`` rather than a fresh argmax on the beta-modified model.
 When ``beta == 1.0``, additionally verifies that this pipeline reproduces the unmodified model's
 final-position logits (the doc's "beta=1 reproduces the unmodified model" acceptance criterion),

@@ -3,7 +3,5 @@ num_layers: 80
 model_id: Qwen/Qwen2.5-72B
 
 variant_set: paper
-query_chunk_size: 16
-checkpoint_every: 25
 
 save_dir: ./results/rollout/rope/256/qwen2.5-72b/

@@ -1,6 +1,5 @@
 """Matched-prompt blank-out and probability-gradient validation for ALiBi and RoPE models."""
 
-from collections.abc import Mapping
 import csv
 import hashlib
 from itertools import islice
@@ -17,12 +16,15 @@ from transformers import PreTrainedModel, enable_full_determinism
 import typer
 
 from src.blankout.blankout import blankout_profile
+from src.blankout.evaluate import paper_rollout_profiles
 from src.dataset_wrapper import close_dataloader_iterator, setup_dataloader
 from src.metrics.metrics import normalized_wasserstein_1
 from src.models.architecture import load_causal_lm
 from src.util.configs import EvalConfig
 from src.util.profiles import normalize_profile
 from src.util.pydantic import load_config
+
+__all__ = ["main", "paper_rollout_profiles", "probability_gradient", "save_results"]
 
 logger = structlog.get_logger()
 
@@ -54,42 +56,6 @@ def probability_gradient(
         )
     gradient = torch.autograd.grad(probabilities[:, target].sum(), embeddings)[0]
     return gradient.float().norm(dim=-1)[0].detach().double().cpu()
-
-
-def paper_rollout_profiles(
-    saved: Mapping[str, Any],
-) -> dict[str, NDArray[np.float64]]:
-    """Load the three manuscript rollouts from a paper rollout bundle."""
-    if all(
-        key in saved
-        for key in (
-            "profile_attention_only",
-            "profile_fixed_half",
-            "profile_three_norm_frobenius",
-        )
-    ):
-        return {
-            "attention_only": normalize_profile(saved["profile_attention_only"]),
-            "fixed_half": normalize_profile(saved["profile_fixed_half"]),
-            "adaptive": normalize_profile(saved["profile_three_norm_frobenius"]),
-        }
-    if all(key in saved for key in ("profile_0_0", "profile_0_1", "profile_0_2")):
-        variant_set = str(saved["variant_set"]) if "variant_set" in saved else ""
-        if variant_set == "paper":
-            return {
-                "attention_only": normalize_profile(saved["profile_0_2"]),
-                "fixed_half": normalize_profile(saved["profile_0_1"]),
-                "adaptive": normalize_profile(saved["profile_0_0"]),
-            }
-    if "no_residual_layer_varying" in saved and "layer_varying" in saved:
-        profiles = {
-            "attention_only": normalize_profile(saved["no_residual_layer_varying"]),
-            "adaptive": normalize_profile(saved["layer_varying"]),
-        }
-        if "fixed_half" in saved:
-            profiles["fixed_half"] = normalize_profile(saved["fixed_half"])
-        return profiles
-    raise ValueError("Rollout bundle does not contain the manuscript variants")
 
 
 def save_results(

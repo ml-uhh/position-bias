@@ -1,8 +1,6 @@
-"""Compare the original and three-norm lambda definitions on ALiBi models."""
+"""Evaluate ALiBi rollouts on CPU from saved forward branch statistics."""
 
 import csv
-import gc
-from itertools import islice
 import json
 from pathlib import Path
 from typing import Annotated
@@ -11,24 +9,19 @@ import matplotlib.pyplot as plt
 import numpy as np
 import structlog
 import torch
-from torch import nn
-from tqdm import tqdm
 import typer
 
-from src.dataset_wrapper import close_dataloader_iterator, setup_dataloader
 from src.metrics.metrics import (
-    compute_lambda_variants,
+    LAMBDA_VARIANT_NAMES,
     normalized_wasserstein_1,
     profile_distance_metrics,
 )
-from src.models.architecture import architecture_layers, load_causal_lm
 from src.rollout.main import (
     ModelConfig,
     compute_model_results,
     rollout_last_row,
     rollout_last_rows,
 )
-from src.util.configs import EvalConfig
 from src.util.profiles import load_measured_profile, normalize_profile
 from src.util.pydantic import load_config
 
@@ -36,44 +29,6 @@ logger = structlog.get_logger()
 
 _KERNEL_3D = 3
 _KERNEL_4D = 4
-
-
-def _register_hooks(
-    layers: list[nn.Module],
-    attention_modules: list[nn.Module],
-) -> tuple[
-    list[torch.utils.hooks.RemovableHandle],
-    list[torch.Tensor | None],
-    list[torch.Tensor | None],
-]:
-    residuals: list[torch.Tensor | None] = [None] * len(layers)
-    attention_outputs: list[torch.Tensor | None] = [None] * len(layers)
-    handles: list[torch.utils.hooks.RemovableHandle] = []
-
-    for layer_idx, (layer, attention_module) in enumerate(
-        zip(layers, attention_modules, strict=True),
-    ):
-
-        def capture_residual(
-            _module: nn.Module,
-            args: tuple[torch.Tensor, ...],
-            *,
-            index: int = layer_idx,
-        ) -> None:
-            residuals[index] = args[0]
-
-        def capture_attention(
-            _module: nn.Module,
-            _args: tuple[object, ...],
-            output: torch.Tensor | tuple[torch.Tensor, ...],
-            *,
-            index: int = layer_idx,
-        ) -> None:
-            attention_outputs[index] = output[0] if isinstance(output, tuple) else output
-
-        handles.append(layer.register_forward_pre_hook(capture_residual))
-        handles.append(attention_module.register_forward_hook(capture_attention))
-    return handles, residuals, attention_outputs
 
 
 def _load_attention(path: Path, sequence_length: int) -> torch.Tensor:
@@ -88,7 +43,7 @@ def _load_attention(path: Path, sequence_length: int) -> torch.Tensor:
 def _load_rollout_attention(path: Path, sequence_length: int) -> torch.Tensor:
     rollout_config = load_config(path, ModelConfig)
     if rollout_config.sequence_length != sequence_length:
-        raise ValueError("Evaluation and rollout sequence lengths differ")
+        raise ValueError("Forward stats and rollout sequence lengths differ")
     results = compute_model_results(rollout_config)
     return torch.from_numpy(np.stack(results.attention_scores_list)).double()
 
@@ -167,10 +122,17 @@ def _save_results(
     plt.close(fig)
 
 
-def main(  # noqa: C901, PLR0912, PLR0915
-    eval_config: Annotated[Path, typer.Option("--eval-config", help="Path to an EvalConfig YAML.")],
+def main(  # noqa: PLR0915
+    forward_stats: Annotated[
+        Path,
+        typer.Option(
+            "--forward-stats",
+            help="Path to alibi_forward_stats.npz from src.empirical.alibi.",
+        ),
+    ],
     output_dir: Annotated[
-        Path, typer.Option("--output-dir", help="Directory to write rollout results.")
+        Path,
+        typer.Option("--output-dir", help="Directory to write rollout results."),
     ],
     attention_kernel: Annotated[
         Path | None,
@@ -187,108 +149,57 @@ def main(  # noqa: C901, PLR0912, PLR0915
             help="Measured influence profile (.npy/.pt). Omit for approximation-only runs.",
         ),
     ] = None,
-    num_batches: Annotated[
-        int | None,
-        typer.Option("--num-batches", help="Override eval_config.num_batches."),
-    ] = None,
     layer: Annotated[
-        int, typer.Option("--layer", help="Layer index when measured profile is 2D.")
+        int,
+        typer.Option("--layer", help="Layer index when measured profile is 2D."),
     ] = -1,
-    model_id: Annotated[
-        str | None,
-        typer.Option("--model-id", help="Override the configured Hugging Face model ID."),
-    ] = None,
 ) -> None:
-    """Evaluate ALiBi rollouts under original and three-norm (norm-Shapley) lambda schedules."""
+    """Evaluate ALiBi rollouts on CPU from saved forward branch statistics."""
     if (attention_kernel is None) == (rollout_config is None):
         raise ValueError("Provide exactly one of --attention-kernel or --rollout-config")
 
-    cfg = load_config(eval_config, EvalConfig)
-    if model_id is not None:
-        cfg = cfg.model_copy(
-            update={
-                "hf_model_config": cfg.hf_model_config.model_copy(
-                    update={"model_id": model_id},
-                ),
-            },
-        )
-    # Force single-process iteration for streaming datasets.
-    cfg = cfg.model_copy(update={"num_workers": 0})
-    model, tokenizer = load_causal_lm(cfg)
-    dataloader = setup_dataloader(cfg, tokenizer)
-    layers, attention_modules = architecture_layers(model)
+    with np.load(forward_stats) as archive:
+        sample_count = int(archive["sample_count"])
+        if sample_count == 0:
+            raise RuntimeError("No samples were evaluated")
+        sequence_length = int(archive["sequence_length"])
+        num_layers = int(archive["num_layers"])
+        per_sample = {
+            name: torch.from_numpy(np.asarray(archive[f"lambdas_{name}"], dtype=np.float64))
+            for name in LAMBDA_VARIANT_NAMES
+        }
+
     if attention_kernel is not None:
-        attention = _load_attention(attention_kernel, cfg.sequence_length)
+        attention = _load_attention(attention_kernel, sequence_length)
     else:
         assert rollout_config is not None
-        attention = _load_rollout_attention(rollout_config, cfg.sequence_length)
-    if attention.shape[0] != len(layers):
+        attention = _load_rollout_attention(rollout_config, sequence_length)
+    if attention.shape[0] != num_layers:
         raise ValueError(
-            f"Attention has {attention.shape[0]} layers, model has {len(layers)}",
+            f"Attention has {attention.shape[0]} layers, forward stats have {num_layers}",
         )
 
-    names = (
-        "original",
-        "three_norm_frobenius",
-        "three_norm_token_mean",
-        "three_norm_ratio_of_token_mean_norms",
-    )
-    sums = {name: torch.zeros(len(layers), dtype=torch.float64) for name in names}
-    sum_squares = {name: torch.zeros(len(layers), dtype=torch.float64) for name in names}
-    input_rollout_sum = torch.zeros(cfg.sequence_length, dtype=torch.float64)
-    sample_count = 0
-    handles, residuals, attention_outputs = _register_hooks(layers, attention_modules)
-    batch_limit = num_batches or cfg.num_batches
-    data_iterator = iter(dataloader)
-    try:
-        for inputs in tqdm(islice(data_iterator, batch_limit), total=batch_limit):
-            with torch.inference_mode():
-                model(
-                    input_ids=inputs["input_ids"].to(model.device),
-                    attention_mask=inputs["attention_mask"].to(model.device),
-                    use_cache=False,
-                )
-            if any(value is None for value in residuals + attention_outputs):
-                raise RuntimeError("Not all layer activations were captured")
-            batch_values: list[list[torch.Tensor]] = [[], [], [], []]
-            for residual, attention_output in zip(residuals, attention_outputs, strict=True):
-                assert residual is not None
-                assert attention_output is not None
-                for values, value in zip(
-                    batch_values,
-                    compute_lambda_variants(residual, attention_output),
-                    strict=True,
-                ):
-                    values.append(value.detach().cpu().double())
-            batch_size = batch_values[0][0].shape[0]
-            for name, values in zip(names, batch_values, strict=True):
-                stacked = torch.stack(values, dim=1)
-                sums[name] += stacked.sum(dim=0)
-                sum_squares[name] += stacked.square().sum(dim=0)
-                if name == "three_norm_frobenius":
-                    input_rollout_sum += rollout_last_rows(attention, stacked).sum(dim=0)
-            sample_count += batch_size
-            residuals[:] = [None] * len(layers)
-            attention_outputs[:] = [None] * len(layers)
-    finally:
-        for handle in handles:
-            handle.remove()
-        close_dataloader_iterator(data_iterator)
-        del data_iterator
-        del dataloader
-        gc.collect()
-
-    if sample_count == 0:
-        raise RuntimeError("No samples were evaluated")
-    schedules = {name: (sums[name] / sample_count).numpy() for name in names}
-    confidence_intervals = {}
-    for name in names:
-        mean = sums[name] / sample_count
-        variance = (sum_squares[name] / sample_count - mean.square()).clamp_min(0.0)
+    schedules: dict[str, np.ndarray] = {}
+    confidence_intervals: dict[str, np.ndarray] = {}
+    for name in LAMBDA_VARIANT_NAMES:
+        values = per_sample[name]
+        if values.shape != (sample_count, num_layers):
+            raise ValueError(
+                f"Expected lambdas_{name} shape {(sample_count, num_layers)}, "
+                f"got {tuple(values.shape)}",
+            )
+        mean = values.mean(dim=0)
+        variance = (values.square().mean(dim=0) - mean.square()).clamp_min(0.0)
+        schedules[name] = mean.numpy()
         confidence_intervals[name] = (1.96 * torch.sqrt(variance / sample_count)).numpy()
 
+    input_rollout_mean = rollout_last_rows(
+        attention,
+        per_sample["three_norm_frobenius"],
+    ).mean(dim=0)
+
     if measured_profile is None:
-        input_profile = normalize_profile((input_rollout_sum / sample_count).numpy())
+        input_profile = normalize_profile(input_rollout_mean.numpy())
         joint_profile = normalize_profile(
             rollout_last_row(
                 attention,
@@ -304,6 +215,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
         output_dir.mkdir(parents=True, exist_ok=True)
         np.savez(
             output_dir / "approximation_results.npz",
+            allow_pickle=True,
             sample_count=sample_count,
             input_profile=input_profile,
             joint_profile=joint_profile,
@@ -350,7 +262,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
             for name, schedule in schedules.items()
         },
         "three_norm_frobenius_mean_input_rollout": normalize_profile(
-            (input_rollout_sum / sample_count).numpy(),
+            input_rollout_mean.numpy(),
         ),
     }
     metrics = {

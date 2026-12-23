@@ -24,13 +24,19 @@ from transformers import (
 from transformers.models.smollm3.configuration_smollm3 import SmolLM3Config
 from transformers.models.smollm3.modeling_smollm3 import SmolLM3ForCausalLM
 
+from src.blankout.evaluate import evaluate_blankout_directory
+from src.empirical import rope as rope_empirical
 from src.models.architecture import load_causal_lm
 from src.models.wrap import (
     save_attribution_stats,
     save_wrapper_stats,
     wrap_attention_layers,
 )
-from src.rollout import rope as rope_rollout
+from src.rollout import (
+    approximations as rope_approximations,
+    monotonicity as rope_monotonicity,
+    rope as rope_rollout,
+)
 from src.util.configs import EvalConfig, HFModelConfig
 from src.util.pydantic import save_config
 
@@ -201,11 +207,11 @@ def test_wrap_attention_layers_preserves_logits_and_saves_stats(tmp_path: Path) 
     assert (attr_dir / "input_grad_l2_per_head.pt").exists()
 
 
-def test_forward_source_rollout_paper_resume_diagnostic_and_kernel_only(  # noqa: PLR0915
+def test_rope_two_stage_empirical_resume_diagnostic_and_cpu_rollout(  # noqa: C901, PLR0915
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verify paper, checkpoint-resume, diagnostic, and kernel-only RoPE rollout modes."""
+    """Verify RoPE forward stats (paper/resume/diagnostic/kernel-only) and pure-CPU rollout."""
     seq_len = 6
     factory, _state = _make_qwen2_factory()
     eval_cfg = EvalConfig(
@@ -238,22 +244,40 @@ def test_forward_source_rollout_paper_resume_diagnostic_and_kernel_only(  # noqa
     orig_sigterm = signal.getsignal(signal.SIGTERM)
     try:
         monkeypatch.setattr(
-            rope_rollout, "load_causal_lm", lambda _cfg, **_kw: (factory(), object())
+            rope_empirical, "load_causal_lm", lambda _cfg, **_kw: (factory(), object())
         )
-        monkeypatch.setattr(rope_rollout, "setup_dataloader", lambda _cfg, _tok: list(batches))
+        monkeypatch.setattr(rope_empirical, "setup_dataloader", lambda _cfg, _tok: list(batches))
 
-        # 1. Paper mode (uninterrupted)
-        paper_dir = tmp_path / "paper"
-        rope_rollout.main(
+        # 1. Default forward pass (paper sufficient stats only)
+        fwd_dir = tmp_path / "forward_paper"
+        rope_empirical.main(
             eval_config=eval_path,
-            measured_profile=measured_path,
-            output_dir=paper_dir,
+            output_dir=fwd_dir,
             num_batches=3,
-            variant_set="paper",
             query_chunk_size=2,
             checkpoint_every=2,
         )
+        fwd_stats_path = fwd_dir / "rope_forward_stats.npz"
+        assert fwd_stats_path.exists()
+        assert (fwd_dir / "tokenized_inputs.pt").exists()
+        assert not (fwd_dir / "rope_forward_checkpoint.pt").exists()
+        with np.load(fwd_stats_path) as fwd_npz:
+            fwd_arrays = {key: fwd_npz[key].copy() for key in fwd_npz.files}
+        assert not bool(fwd_arrays["kernel_only"])
+        assert not bool(fwd_arrays["include_diagnostic"])
+        assert int(fwd_arrays["sample_count"]) == 3
+        assert "mixed_kernel_alti_three_norm_frobenius" in fwd_arrays
+        assert "mixed_kernel_alti_fixed_half" not in fwd_arrays
+        assert "mixed_kernel_alti_attention_only" not in fwd_arrays
 
+        # 2. Pure-CPU paper rollout from default forward stats
+        paper_dir = tmp_path / "rollout_paper"
+        rope_rollout.main(
+            forward_stats=fwd_stats_path,
+            measured_profile=measured_path,
+            output_dir=paper_dir,
+            variant_set="paper",
+        )
         with np.load(paper_dir / "forward_source_profiles.npz") as paper_npz:
             paper_arrays = {key: paper_npz[key].copy() for key in paper_npz.files}
         assert str(paper_arrays["variant_set"]) == "paper"
@@ -264,10 +288,12 @@ def test_forward_source_rollout_paper_resume_diagnostic_and_kernel_only(  # noqa
                 assert np.all(np.isfinite(profile))
                 assert np.all(profile >= 0.0)
                 assert profile.sum() == pytest.approx(1.0, abs=1e-12)
+        assert "kernel_0" not in paper_arrays
+        assert "mean_forward_alti_attention" not in paper_arrays
 
         mixed = rope_rollout._mix_raw_attention(
-            torch.from_numpy(paper_arrays["mean_forward_alti_attention"]).unsqueeze(0),
-            torch.from_numpy(paper_arrays["mean_three_norm_lambda"]).unsqueeze(0),
+            torch.from_numpy(fwd_arrays["mean_forward_alti_attention"]).unsqueeze(0),
+            torch.from_numpy(paper_arrays["mean_three_norm_lambda"]).unsqueeze(0).float(),
         )
         expected_sep_adaptive = rope_rollout._rollout(mixed)[0].numpy()
         expected_sep_adaptive /= expected_sep_adaptive.sum()
@@ -279,11 +305,44 @@ def test_forward_source_rollout_paper_resume_diagnostic_and_kernel_only(  # noqa
             assert len(list(csv.DictReader(stream))) == 9
         lambda_csv = np.loadtxt(paper_dir / "lambda_schedule.csv", delimiter=",", skiprows=1)
         assert lambda_csv.shape == (2, 13)
-        assert (paper_dir / "tokenized_inputs.pt").exists()
         assert (paper_dir / "forward_source_rollout.png").exists()
         assert (paper_dir / "lambda_schedule.png").exists()
 
-        # 2. Checkpoint resume parity: interrupt after batch 1, then resume
+        # Verify downstream CPU consumers work directly on outputs
+        approx_rows = rope_approximations.compute(paper_dir)
+        assert len(approx_rows) == 3
+        mono_csv = tmp_path / "monotonicity.csv"
+        rope_monotonicity.main(
+            profiles=fwd_stats_path,
+            kernel_key="mean_forward_alti_attention",
+            output=mono_csv,
+        )
+        assert mono_csv.exists()
+        blankout_dir = tmp_path / "blankout_compat"
+        blankout_dir.mkdir()
+        np.savez_compressed(
+            blankout_dir / "blankout_profiles.npz",
+            blankout_raw=np.ones((2, seq_len), dtype=np.float64),
+            probability_gradient_raw=np.ones((2, seq_len), dtype=np.float64),
+            input_ids=np.arange(seq_len)[None].repeat(2, axis=0),
+            target_ids=np.array([1, 2]),
+        )
+        blankout_rows = evaluate_blankout_directory(
+            blankout_dir,
+            paper_dir / "forward_source_profiles.npz",
+        )
+        assert len(blankout_rows) == 6
+
+        # Reject diagnostic rollout on paper-only forward stats
+        with pytest.raises(ValueError, match="--include-diagnostic"):
+            rope_rollout.main(
+                forward_stats=fwd_stats_path,
+                measured_profile=measured_path,
+                output_dir=tmp_path / "diag_should_fail",
+                variant_set="diagnostic",
+            )
+
+        # 3. Checkpoint resume parity: interrupt after batch 1, then resume
         class InterruptAfterFirst:
             def __init__(self, items: list[dict[str, torch.Tensor]]) -> None:
                 self._items = iter(items)
@@ -302,73 +361,96 @@ def test_forward_source_rollout_paper_resume_diagnostic_and_kernel_only(  # noqa
                     cast("Callable[[int, FrameType | None], object]", handler)(signal.SIGINT, None)
                 return item
 
-        resume_dir = tmp_path / "resume"
+        resume_dir = tmp_path / "forward_resume"
         monkeypatch.setattr(
-            rope_rollout, "setup_dataloader", lambda _cfg, _tok: InterruptAfterFirst(batches)
+            rope_empirical, "setup_dataloader", lambda _cfg, _tok: InterruptAfterFirst(batches)
         )
-        rope_rollout.main(
+        rope_empirical.main(
             eval_config=eval_path,
-            measured_profile=measured_path,
             output_dir=resume_dir,
             num_batches=3,
-            variant_set="paper",
             query_chunk_size=2,
             checkpoint_every=1,
         )
-        assert (resume_dir / "rollout_checkpoint.pt").exists()
+        assert (resume_dir / "rope_forward_checkpoint.pt").exists()
 
-        monkeypatch.setattr(rope_rollout, "setup_dataloader", lambda _cfg, _tok: list(batches))
-        rope_rollout.main(
+        monkeypatch.setattr(rope_empirical, "setup_dataloader", lambda _cfg, _tok: list(batches))
+        rope_empirical.main(
             eval_config=eval_path,
-            measured_profile=measured_path,
             output_dir=resume_dir,
             num_batches=3,
-            variant_set="paper",
             query_chunk_size=2,
             checkpoint_every=1,
         )
-        assert not (resume_dir / "rollout_checkpoint.pt").exists()
-        with np.load(resume_dir / "forward_source_profiles.npz") as resume_npz:
-            for key, expected_value in paper_arrays.items():
+        assert not (resume_dir / "rope_forward_checkpoint.pt").exists()
+        with np.load(resume_dir / "rope_forward_stats.npz") as resume_npz:
+            for key, expected_value in fwd_arrays.items():
                 if expected_value.dtype.kind in ("U", "S"):
                     assert str(resume_npz[key]) == str(expected_value)
                 else:
                     assert np.allclose(resume_npz[key], expected_value, atol=1e-12)
 
-        # 3. Diagnostic mode
-        diag_dir = tmp_path / "diagnostic"
-        rope_rollout.main(
+        # 4. Single --include-diagnostic forward pass feeds BOTH paper and diagnostic CPU rollouts
+        fwd_diag_dir = tmp_path / "forward_diag"
+        rope_empirical.main(
             eval_config=eval_path,
-            measured_profile=measured_path,
-            output_dir=diag_dir,
+            output_dir=fwd_diag_dir,
             num_batches=3,
-            variant_set="diagnostic",
+            include_diagnostic=True,
             query_chunk_size=2,
             checkpoint_every=0,
+        )
+        fwd_diag_path = fwd_diag_dir / "rope_forward_stats.npz"
+        diag_paper_dir = tmp_path / "diag_as_paper"
+        rope_rollout.main(
+            forward_stats=fwd_diag_path,
+            measured_profile=measured_path,
+            output_dir=diag_paper_dir,
+            variant_set="paper",
+        )
+        with np.load(diag_paper_dir / "forward_source_profiles.npz") as diag_paper_npz:
+            for agg_idx in range(3):
+                for var_idx in range(3):
+                    key = f"profile_{agg_idx}_{var_idx}"
+                    assert np.allclose(diag_paper_npz[key], paper_arrays[key], atol=1e-6)
+
+        diag_dir = tmp_path / "rollout_diag"
+        rope_rollout.main(
+            forward_stats=fwd_diag_path,
+            measured_profile=measured_path,
+            output_dir=diag_dir,
+            variant_set="diagnostic",
         )
         with (diag_dir / "forward_source_metrics.csv").open(encoding="utf-8", newline="") as stream:
             diag_rows = list(csv.DictReader(stream))
         assert len(diag_rows) == 34  # 12 + 12 + 10
 
-        # 4. Kernel-only mode
+        # 5. Kernel-only mode (and rejection by full rollout CLI)
         kernel_dir = tmp_path / "kernel_only"
-        rope_rollout.main(
+        rope_empirical.main(
             eval_config=eval_path,
             output_dir=kernel_dir,
             num_batches=3,
-            variant_set="paper",
             kernel_only=True,
             query_chunk_size=2,
             checkpoint_every=0,
         )
-        with np.load(kernel_dir / "transport_kernels.npz") as kernel_npz:
+        kernel_stats_path = kernel_dir / "rope_forward_stats.npz"
+        with np.load(kernel_stats_path) as kernel_npz:
+            assert bool(kernel_npz["kernel_only"])
             assert np.allclose(
                 kernel_npz["mean_forward_alti_attention"],
-                paper_arrays["mean_forward_alti_attention"],
+                fwd_arrays["mean_forward_alti_attention"],
                 atol=1e-6,
             )
+        with pytest.raises(ValueError, match="kernel-only"):
+            rope_rollout.main(
+                forward_stats=kernel_stats_path,
+                measured_profile=measured_path,
+                output_dir=tmp_path / "kernel_rollout_should_fail",
+            )
 
-        # 5. Smoke-test Qwen3 and SmolLM3 in paper mode
+        # 6. Smoke-test Qwen3 and SmolLM3 forward measurement
         for arch_name, builder in _tiny_models()[-2:]:
             torch.manual_seed(3)
             arch_model: Any = builder().eval()
@@ -376,19 +458,17 @@ def test_forward_source_rollout_paper_resume_diagnostic_and_kernel_only(  # noqa
             arch_model.config.use_cache = False
             wrap_attention_layers(arch_model, sequence_length=seq_len)
             monkeypatch.setattr(
-                rope_rollout, "load_causal_lm", lambda _cfg, m=arch_model, **_kw: (m, object())
+                rope_empirical, "load_causal_lm", lambda _cfg, m=arch_model, **_kw: (m, object())
             )
             arch_dir = tmp_path / f"smoke_{arch_name}"
-            rope_rollout.main(
+            rope_empirical.main(
                 eval_config=eval_path,
-                measured_profile=measured_path,
                 output_dir=arch_dir,
                 num_batches=1,
-                variant_set="paper",
                 query_chunk_size=2,
                 checkpoint_every=0,
             )
-            assert (arch_dir / "forward_source_profiles.npz").exists()
+            assert (arch_dir / "rope_forward_stats.npz").exists()
     finally:
         signal.signal(signal.SIGINT, orig_sigint)
         signal.signal(signal.SIGTERM, orig_sigterm)
@@ -466,7 +546,7 @@ def test_row_normalize_with_identity_and_load_eager_model(
 ) -> None:
     """Verify zero-row identity fallback and mocked _load_eager_model configuration."""
     raw = torch.tensor([[[1.0, 3.0, 0.0], [0.0, 0.0, 0.0], [0.0, 2.0, 2.0]]])
-    normalized = rope_rollout._row_normalize_with_identity(raw)
+    normalized = rope_empirical._row_normalize_with_identity(raw)
     torch.testing.assert_close(
         normalized,
         torch.tensor([[[0.25, 0.75, 0.0], [0.0, 1.0, 0.0], [0.0, 0.5, 0.5]]]),
@@ -525,8 +605,6 @@ def test_rope_rollout_config_and_mismatch_guards(
         num_layers=2,
         model_id="tiny/qwen2",
         variant_set="paper",
-        query_chunk_size=2,
-        checkpoint_every=0,
         save_dir=default_out,
     )
     rollout_path = tmp_path / "rollout.yaml"
@@ -543,64 +621,73 @@ def test_rope_rollout_config_and_mismatch_guards(
         },
     ]
 
+    fwd_dir = tmp_path / "forward_cfg"
     orig_sigint = signal.getsignal(signal.SIGINT)
     orig_sigterm = signal.getsignal(signal.SIGTERM)
     try:
         monkeypatch.setattr(
-            rope_rollout, "load_causal_lm", lambda _cfg, **_kw: (factory(), object())
+            rope_empirical, "load_causal_lm", lambda _cfg, **_kw: (factory(), object())
         )
-        monkeypatch.setattr(rope_rollout, "setup_dataloader", lambda _cfg, _tok: list(batches))
-
-        # Happy path: output_dir, variant_set, query_chunk_size, checkpoint_every from YAML; num_batches from EvalConfig
-        rope_rollout.main(
+        monkeypatch.setattr(rope_empirical, "setup_dataloader", lambda _cfg, _tok: list(batches))
+        rope_empirical.main(
             eval_config=eval_path,
-            rollout_config=rollout_path,
-            measured_profile=measured_path,
+            output_dir=fwd_dir,
+            query_chunk_size=2,
+            checkpoint_every=0,
         )
-        assert (default_out / "forward_source_profiles.npz").exists()
-        with np.load(default_out / "forward_source_profiles.npz") as archive:
-            assert int(archive["sample_count"]) == 2
-            assert str(archive["variant_set"]) == "paper"
-
-        # Mismatched sequence_length
-        bad_len_path = tmp_path / "bad_len.yaml"
-        save_config(bad_len_path, rollout_cfg.model_copy(update={"sequence_length": 12}))
-        with pytest.raises(ValueError, match="sequence lengths differ"):
-            rope_rollout.main(
-                eval_config=eval_path,
-                rollout_config=bad_len_path,
-                measured_profile=measured_path,
-            )
-
-        # Mismatched model_id
-        bad_model_path = tmp_path / "bad_model.yaml"
-        save_config(bad_model_path, rollout_cfg.model_copy(update={"model_id": "other/model"}))
-        with pytest.raises(ValueError, match="model IDs differ"):
-            rope_rollout.main(
-                eval_config=eval_path,
-                rollout_config=bad_model_path,
-                measured_profile=measured_path,
-            )
-
-        # Mismatched num_layers
-        bad_layers_path = tmp_path / "bad_layers.yaml"
-        save_config(bad_layers_path, rollout_cfg.model_copy(update={"num_layers": 99}))
-        with pytest.raises(ValueError, match="expects 99 layers, model has 2"):
-            rope_rollout.main(
-                eval_config=eval_path,
-                rollout_config=bad_layers_path,
-                measured_profile=measured_path,
-            )
-
-        # Missing both output_dir and save_dir
-        no_save_path = tmp_path / "no_save.yaml"
-        save_config(no_save_path, rollout_cfg.model_copy(update={"save_dir": None}))
-        with pytest.raises(ValueError, match="--output-dir is required"):
-            rope_rollout.main(
-                eval_config=eval_path,
-                rollout_config=no_save_path,
-                measured_profile=measured_path,
-            )
     finally:
         signal.signal(signal.SIGINT, orig_sigint)
         signal.signal(signal.SIGTERM, orig_sigterm)
+
+    fwd_stats_path = fwd_dir / "rope_forward_stats.npz"
+
+    # Happy path: output_dir and variant_set from YAML
+    rope_rollout.main(
+        forward_stats=fwd_stats_path,
+        rollout_config=rollout_path,
+        measured_profile=measured_path,
+    )
+    assert (default_out / "forward_source_profiles.npz").exists()
+    with np.load(default_out / "forward_source_profiles.npz") as archive:
+        assert int(archive["sample_count"]) == 2
+        assert str(archive["variant_set"]) == "paper"
+
+    # Mismatched sequence_length
+    bad_len_path = tmp_path / "bad_len.yaml"
+    save_config(bad_len_path, rollout_cfg.model_copy(update={"sequence_length": 12}))
+    with pytest.raises(ValueError, match="sequence lengths differ"):
+        rope_rollout.main(
+            forward_stats=fwd_stats_path,
+            rollout_config=bad_len_path,
+            measured_profile=measured_path,
+        )
+
+    # Mismatched model_id
+    bad_model_path = tmp_path / "bad_model.yaml"
+    save_config(bad_model_path, rollout_cfg.model_copy(update={"model_id": "other/model"}))
+    with pytest.raises(ValueError, match="model IDs differ"):
+        rope_rollout.main(
+            forward_stats=fwd_stats_path,
+            rollout_config=bad_model_path,
+            measured_profile=measured_path,
+        )
+
+    # Mismatched num_layers
+    bad_layers_path = tmp_path / "bad_layers.yaml"
+    save_config(bad_layers_path, rollout_cfg.model_copy(update={"num_layers": 99}))
+    with pytest.raises(ValueError, match="expects 99 layers, forward stats have 2"):
+        rope_rollout.main(
+            forward_stats=fwd_stats_path,
+            rollout_config=bad_layers_path,
+            measured_profile=measured_path,
+        )
+
+    # Missing both output_dir and save_dir
+    no_save_path = tmp_path / "no_save.yaml"
+    save_config(no_save_path, rollout_cfg.model_copy(update={"save_dir": None}))
+    with pytest.raises(ValueError, match="--output-dir is required"):
+        rope_rollout.main(
+            forward_stats=fwd_stats_path,
+            rollout_config=no_save_path,
+            measured_profile=measured_path,
+        )

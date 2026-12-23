@@ -11,6 +11,12 @@ import torch
 logger = structlog.get_logger()
 
 NormType = Literal["frobenius", "spectral"]
+LAMBDA_VARIANT_NAMES: tuple[str, str, str, str] = (
+    "original",
+    "three_norm_frobenius",
+    "three_norm_token_mean",
+    "three_norm_ratio_of_token_mean_norms",
+)
 _MIN_PROFILE_LENGTH = 2
 _NORM_EPS = 1e-30
 

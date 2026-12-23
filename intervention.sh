@@ -4,8 +4,8 @@ set -euo pipefail
 # Run beta-scaling attention-branch interventions on FineWeb-Edu (n=256,
 # 1024 prompts, betas in {0.8, 1.0, 1.2}) across the 6 intervention models.
 #
-# RoPE report generation expects the corresponding rollout bundle from
-# rollout.sh at results/fineweb-edu/256/<model>/rollout/forward_source_profiles.npz.
+# RoPE report generation expects the corresponding forward stats bundle from
+# empirical.sh at results/fineweb-edu/256/<model>/forward/rope_forward_stats.npz.
 
 run_intervention_common() {
   local eval_config="$1"
@@ -67,6 +67,6 @@ run_alibi_intervention config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml config
 run_alibi_intervention config/empirical/alibi/fineweb-edu/256/falcon-rw-7b.yaml config/rollout/alibi/256/falcon-rw-7b.yaml results/intervention/falcon-rw-7b
 
 # RoPE models
-run_rope_intervention config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml results/fineweb-edu/256/qwen2.5-7b/rollout/forward_source_profiles.npz results/intervention/qwen2.5-7b
-run_rope_intervention config/empirical/rope/fineweb-edu/256/qwen3-8b-base.yaml results/fineweb-edu/256/qwen3-8b-base/rollout/forward_source_profiles.npz results/intervention/qwen3-8b-base
-run_rope_intervention config/empirical/rope/fineweb-edu/256/smollm3-3b-base.yaml results/fineweb-edu/256/smollm3-3b-base/rollout/forward_source_profiles.npz results/intervention/smollm3-3b-base
+run_rope_intervention config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml results/fineweb-edu/256/qwen2.5-7b/forward/rope_forward_stats.npz results/intervention/qwen2.5-7b
+run_rope_intervention config/empirical/rope/fineweb-edu/256/qwen3-8b-base.yaml results/fineweb-edu/256/qwen3-8b-base/forward/rope_forward_stats.npz results/intervention/qwen3-8b-base
+run_rope_intervention config/empirical/rope/fineweb-edu/256/smollm3-3b-base.yaml results/fineweb-edu/256/smollm3-3b-base/forward/rope_forward_stats.npz results/intervention/smollm3-3b-base

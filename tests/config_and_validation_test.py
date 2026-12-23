@@ -1,5 +1,6 @@
 """Characterization tests for committed YAML configs, validators, and metric edge cases."""
 
+import ast
 import os
 from pathlib import Path
 import re
@@ -12,7 +13,11 @@ import pydantic
 import pytest
 import torch
 
-from src.metrics.metrics import effective_attention_strength, normalized_wasserstein_1
+from src.metrics.metrics import (
+    effective_attention_strength,
+    effective_residual_strength,
+    normalized_wasserstein_1,
+)
 from src.rollout.attention import (
     AttentionConfig,
     aggregate_measured_attention,
@@ -23,7 +28,6 @@ from src.rollout.lambda_schedule import CustomLambdaScheduleConfig, make_lambda_
 from src.rollout.main import ModelConfig, compute_model_results
 from src.rollout.mask import MaskConfig, make_mask
 from src.rollout.rope import RopeRolloutConfig
-from src.util import hooks
 from src.util.configs import EvalConfig
 from src.util.profiles import load_measured_profile, normalize_profile
 from src.util.pydantic import check_is_yaml, load_config, save_config
@@ -137,10 +141,12 @@ def test_all_committed_configs_load_and_validate() -> None:  # noqa: PLR0915
 
 
 def test_shell_runner_scripts_syntax_and_referenced_configs() -> None:
-    """Verify shell runners are executable, pass bash -n, and reference existing YAMLs."""
+    """Verify shell runners are executable, pass bash -n, and honor the GPU/CPU split."""
     bash = shutil.which("bash")
     assert bash is not None
     yaml_ref = re.compile(r"config/[A-Za-z0-9_./-]+\.yaml")
+    emp_expected = {p.as_posix() for p in Path("config/empirical").rglob("*.yaml")}
+    rollout_expected = {p.as_posix() for p in Path("config/rollout").rglob("*.yaml")}
     for script_name in ("empirical.sh", "rollout.sh", "intervention.sh"):
         script = Path(script_name)
         assert script.is_file()
@@ -152,10 +158,42 @@ def test_shell_runner_scripts_syntax_and_referenced_configs() -> None:
             text=True,
         )
         assert result.returncode == 0, f"bash -n failed for {script_name}: {result.stderr}"
-        refs = yaml_ref.findall(script.read_text(encoding="utf-8"))
+        refs = set(yaml_ref.findall(script.read_text(encoding="utf-8")))
         assert refs, f"No config YAML references found in {script_name}"
         for ref in refs:
             assert Path(ref).is_file(), f"{script_name} references missing config {ref}"
+        if script_name == "empirical.sh":
+            assert refs == emp_expected
+        elif script_name == "rollout.sh":
+            assert refs == rollout_expected
+            assert not any(ref.startswith("config/empirical/") for ref in refs)
+
+
+def test_rollout_and_blankout_evaluate_are_pure_cpu() -> None:
+    """Assert pure-CPU rollout and blank-out evaluator modules do not import model/data loaders."""
+    forbidden_roots = ("transformers", "datasets", "src.models", "src.dataset_wrapper")
+    files = [*sorted(Path("src/rollout").rglob("*.py")), Path("src/blankout/evaluate.py")]
+    assert files
+    for path in files:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    for forbidden in forbidden_roots:
+                        assert alias.name != forbidden, (
+                            f"{path} imports forbidden module {alias.name}"
+                        )
+                        assert not alias.name.startswith(f"{forbidden}."), (
+                            f"{path} imports forbidden module {alias.name}"
+                        )
+            elif isinstance(node, ast.ImportFrom) and node.module is not None:
+                for forbidden in forbidden_roots:
+                    assert node.module != forbidden, (
+                        f"{path} imports from forbidden module {node.module}"
+                    )
+                    assert not node.module.startswith(f"{forbidden}."), (
+                        f"{path} imports from forbidden module {node.module}"
+                    )
 
 
 def test_pydantic_yaml_and_rollout_config_validators(tmp_path: Path) -> None:
@@ -239,11 +277,8 @@ def test_pydantic_yaml_and_rollout_config_validators(tmp_path: Path) -> None:
         make_lambda_schedule(CustomLambdaScheduleConfig(lambdas_custom=[0.5]), num_layers=2)
 
 
-def test_metrics_profiles_and_hooks_edge_cases(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Cover validation errors in W1/profile helpers and all-zero activation hooks."""
+def test_metrics_and_profiles_edge_cases(tmp_path: Path) -> None:
+    """Cover validation errors in W1/profile helpers and effective strength norms."""
     with pytest.raises(ValueError, match="same-length vectors"):
         normalized_wasserstein_1(np.ones((2, 2)), np.ones((2, 2)))
     with pytest.raises(ValueError, match="same-length vectors"):
@@ -279,19 +314,13 @@ def test_metrics_profiles_and_hooks_edge_cases(
     assert torch.isfinite(strength).all()
     assert strength.item() == 0.0
 
-    logged: list[dict[str, Any]] = []
-    monkeypatch.setattr(hooks.wandb, "log", lambda payload, **_kwargs: logged.append(payload))
-    storage = {"attention_output_0_0": zeros}
-    metrics: dict[int, dict[str, float | int]] = {}
-    hook = hooks.create_residual_hook(
-        batch_idx=0,
-        layer_idx=0,
-        get_residual=lambda data: data[0],
-        storage=storage,
-        metrics=metrics,
-        norm_type="frobenius",
-    )
-    hook(torch.nn.Identity(), (zeros,), None)
-    assert len(logged) == 1
-    assert np.isfinite(logged[0]["hook/layer_0/attn_strength_mean"])
-    assert "attention_output_0_0" not in storage
+    residual = torch.tensor([[[3.0, 0.0], [0.0, 4.0]]])
+    attention = torch.tensor([[[1.0, 0.0], [0.0, 1.0]]])
+    for norm_type in ("frobenius", "spectral"):
+        torch.manual_seed(0)
+        attn_s = effective_attention_strength(residual, attention, norm_type=norm_type)
+        torch.manual_seed(0)
+        res_s = effective_residual_strength(residual, attention, norm_type=norm_type)
+        assert torch.isfinite(attn_s).all()
+        assert torch.isfinite(res_s).all()
+        assert float((attn_s + res_s).item()) == pytest.approx(1.0, abs=1e-6)
