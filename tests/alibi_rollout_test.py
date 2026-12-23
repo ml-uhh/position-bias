@@ -1,10 +1,9 @@
 """Characterization tests for ALiBi rollout math and three-norm lambda measurement."""
 
 import csv
-import json
 from pathlib import Path
 import signal
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import pytest
@@ -233,11 +232,14 @@ def test_lambda_schedules_content_priors_and_rollout_cli(tmp_path: Path) -> None
     assert np.allclose(per_layer[-1], rollout_matrix[-1], atol=1e-12)
     for expected in (
         save_dir / "lambda_schedule.pdf",
-        save_dir / "lambda_schedule.csv",
         save_dir / "last_row_distribution.pdf",
-        save_dir / "last_row_distribution.csv",
     ):
         assert expected.exists()
+    for removed in (
+        save_dir / "lambda_schedule.csv",
+        save_dir / "last_row_distribution.csv",
+    ):
+        assert not removed.exists()
 
 
 def test_real_alibi_config_produces_valid_rollout() -> None:
@@ -422,8 +424,6 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
         assert archive["lambda_ci95_norm_shapley"].shape == (3,)
         assert archive["input_profile_norm_shapley"].shape == (seq_len,)
 
-    summary: dict[str, Any] = json.loads((full_dir / "summary.json").read_text(encoding="utf-8"))
-    assert summary["num_samples"] == 3
     with (full_dir / "metrics.csv").open(encoding="utf-8", newline="") as stream:
         rows = {row["variant"]: row for row in csv.DictReader(stream)}
     assert set(rows) == {"attention_only", "fixed_half", "relative_norm", "norm_shapley"}
@@ -437,15 +437,15 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
     assert float(approx["norm_shapley"]["cross_layer"]) == pytest.approx(
         float(approx["norm_shapley"]["combined"])
     )
-    lambda_csv = np.loadtxt(full_dir / "lambda_schedule.csv", delimiter=",", skiprows=1)
-    assert lambda_csv.shape == (3, 7)
-    for fname in (
+    assert (full_dir / "profile_comparison.pdf").exists()
+    assert (full_dir / "lambda_schedule.pdf").exists()
+    for removed in (
+        "summary.json",
+        "lambda_schedule.csv",
         "profile_comparison.png",
-        "profile_comparison.pdf",
         "lambda_schedule.png",
-        "lambda_schedule.pdf",
     ):
-        assert (full_dir / fname).exists()
+        assert not (full_dir / removed).exists()
 
     approx_dir = tmp_path / "approx_out"
     alibi_rollout.main(
@@ -456,13 +456,7 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
     )
     assert (approx_dir / "approximation_results.npz").exists()
     assert (approx_dir / "approximation_metrics.csv").exists()
-    approx_summary = json.loads(
-        (approx_dir / "approximation_summary.json").read_text(encoding="utf-8")
-    )
-    assert approx_summary["num_samples"] == 3
-    assert approx_summary["metrics"]["norm_shapley"]["cross_layer"] == pytest.approx(
-        float(approx["norm_shapley"]["cross_layer"]), abs=1e-12
-    )
+    assert not (approx_dir / "approximation_summary.json").exists()
 
     # Verify beta_report loads committed dataset-agnostic ALiBi rollout configs cleanly
     loaded_mpt = _load_base_config(Path("config/rollout/alibi/256/mpt-7b.yaml"))

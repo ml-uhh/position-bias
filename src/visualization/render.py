@@ -107,7 +107,7 @@ def rollout_profiles(directory: Path) -> dict[str, np.ndarray]:
 
 
 def write_table(output_dir: Path, stem: str, rows: list[dict[str, Any]]) -> None:
-    """Write matching CSV and LaTeX body rows for one paper table."""
+    """Write CSV rows for one paper table."""
     if not rows:
         return
     table_dir = output_dir / "tables"
@@ -117,14 +117,6 @@ def write_table(output_dir: Path, stem: str, rows: list[dict[str, Any]]) -> None
         writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
         writer.writerows(rows)
-    lines = [" & ".join(fields) + " \\\\", r"\midrule"]
-    for row in rows:
-        formatted = [
-            f"{value:.4f}" if isinstance(value, float) else str(value)
-            for value in (row[field] for field in fields)
-        ]
-        lines.append(" & ".join(formatted) + " \\\\")
-    (table_dir / f"{stem}.tex").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def render_model_table(config: PaperRenderConfig, output_dir: Path) -> None:
@@ -363,7 +355,6 @@ def render_profiles_and_lambdas(
             # Use explicit extension concatenation so dotted model names (e.g. qwen2.5-7b) are preserved.
             base_name = f"{model}_{dataset}_256"
             fig.savefig(profile_root / f"{base_name}.pdf", bbox_inches="tight")
-            fig.savefig(profile_root / f"{base_name}.png", dpi=300, bbox_inches="tight")
             plt.close(fig)
             schedules[spec.family].append(
                 (model, profiles["lambda"], profiles["lambda_ci95"]),
@@ -382,7 +373,6 @@ def render_profiles_and_lambdas(
             fig.tight_layout()
             base_name = f"lambda_{family}_{dataset}_256"
             fig.savefig(figure_root / f"{base_name}.pdf", bbox_inches="tight")
-            fig.savefig(figure_root / f"{base_name}.png", dpi=300, bbox_inches="tight")
             plt.close(fig)
 
 
@@ -423,7 +413,6 @@ def render_context_profiles(
         fig.tight_layout()
         base_name = f"gradient_influence_{family}_wikipedia_2048"
         fig.savefig(figure_root / f"{base_name}.pdf", bbox_inches="tight")
-        fig.savefig(figure_root / f"{base_name}.png", dpi=300, bbox_inches="tight")
         plt.close(fig)
 
 

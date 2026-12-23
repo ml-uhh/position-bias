@@ -165,17 +165,12 @@ def test_full_intervention_pipeline_and_alibi_rope_report_parity(  # noqa: C901
         assert np.allclose(rope_metrics["lambda_schedules"][beta_key], expected, atol=1e-12)
 
     for beta in (0.8, 1.0, 1.2):
-        alibi_pred = torch.load(
-            alibi_root / f"beta_{beta}" / "predicted_rollout.pt",
-            map_location="cpu",
-            weights_only=True,
-        )
-        rope_pred = torch.load(
-            rope_root / f"beta_{beta}" / "predicted_rollout.pt",
-            map_location="cpu",
-            weights_only=True,
-        )
-        assert torch.allclose(rope_pred, alibi_pred, atol=1e-12)
+        assert not (alibi_root / f"beta_{beta}" / "predicted_rollout.pt").exists()
+        assert not (rope_root / f"beta_{beta}" / "predicted_rollout.pt").exists()
+    assert not (alibi_root / "beta_results.csv").exists()
+    assert not (alibi_root / "beta_results.md").exists()
+    assert not (rope_root / "beta_results.csv").exists()
+    assert not (rope_root / "beta_results.md").exists()
 
 
 def test_compute_baseline_w1_on_length_256() -> None:
@@ -279,7 +274,7 @@ def test_mpt_intervention_dispatch_and_mocked_loaders(
 def test_beta_report_multi_beta_sweep_mode(
     tmp_path: Path,
 ) -> None:
-    """Verify beta_report writes beta_sweep_results.* for non-default beta sweeps."""
+    """Verify beta_report writes beta_sweep_results_metrics.json for non-default beta sweeps."""
     seq_len = 8
     betas = (0.6, 0.8, 1.0, 1.2, 1.4)
     rng = np.random.default_rng(12)
@@ -318,9 +313,10 @@ def test_beta_report_multi_beta_sweep_mode(
         branch_stats=branch_stats,
     )
 
-    assert (root / "beta_sweep_results.md").exists()
-    assert (root / "beta_sweep_results.csv").exists()
-    assert not (root / "beta_results.md").exists()
+    assert (root / "beta_sweep_results_metrics.json").exists()
+    assert not (root / "beta_sweep_results.md").exists()
+    assert not (root / "beta_sweep_results.csv").exists()
+    assert not (root / "beta_results_metrics.json").exists()
     metrics = json.loads((root / "beta_sweep_results_metrics.json").read_text(encoding="utf-8"))
     assert metrics["beta_sweep_trend"] is not None
     assert set(metrics["beta_sweep_trend"]) == {

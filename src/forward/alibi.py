@@ -243,7 +243,6 @@ def main(  # noqa: C901, PLR0912, PLR0915
     stats_path = output_dir / "forward_stats.npz"
     np.savez(
         stats_path,
-        allow_pickle=True,
         model_id=np.asarray(cfg.hf_model_config.model_id),
         sequence_length=np.asarray(cfg.sequence_length),
         num_layers=np.asarray(num_layers),

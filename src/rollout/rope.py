@@ -235,29 +235,8 @@ def main(  # noqa: C901, PLR0912, PLR0915
         writer = csv.DictWriter(stream, fieldnames=list(results[0]))
         writer.writeheader()
         writer.writerows(results)
-    np.savetxt(
-        output_dir / "lambda_schedule.csv",
-        np.column_stack(
-            (
-                np.arange(num_layers),
-                mean_schedules["relative_norm"].numpy(),
-                (mean_schedules["relative_norm"] - ci95_schedules["relative_norm"]).numpy(),
-                (mean_schedules["relative_norm"] + ci95_schedules["relative_norm"]).numpy(),
-                mean_schedules["norm_shapley"].numpy(),
-                (mean_schedules["norm_shapley"] - ci95_schedules["norm_shapley"]).numpy(),
-                (mean_schedules["norm_shapley"] + ci95_schedules["norm_shapley"]).numpy(),
-            ),
-        ),
-        delimiter=",",
-        header=(
-            "layer,relative_norm_mean,relative_norm_ci95_lower,relative_norm_ci95_upper,"
-            "norm_shapley_mean,norm_shapley_ci95_lower,norm_shapley_ci95_upper"
-        ),
-        comments="",
-    )
     np.savez(
         output_dir / "rollout_results.npz",
-        allow_pickle=True,
         variant_names=np.asarray(ROLLOUT_VARIANT_NAMES),
         aggregation_levels=np.asarray(AGGREGATION_LEVELS),
         sample_count=np.asarray(sample_count),
@@ -299,7 +278,6 @@ def main(  # noqa: C901, PLR0912, PLR0915
         ax.legend(frameon=False, fontsize=7)
     axes[0].set_ylabel("Normalized influence")
     fig.tight_layout()
-    fig.savefig(output_dir / "profile_comparison.png", bbox_inches="tight")
     fig.savefig(output_dir / "profile_comparison.pdf", bbox_inches="tight")
     plt.close(fig)
 
@@ -325,7 +303,6 @@ def main(  # noqa: C901, PLR0912, PLR0915
     ax.grid(alpha=0.2)
     ax.legend(frameon=False)
     fig.tight_layout()
-    fig.savefig(output_dir / "lambda_schedule.png", bbox_inches="tight")
     fig.savefig(output_dir / "lambda_schedule.pdf", bbox_inches="tight")
     plt.close(fig)
 

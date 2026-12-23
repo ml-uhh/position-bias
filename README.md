@@ -167,7 +167,7 @@ uv run -m src.intervention.beta_report \
   --baseline-rollout-config config/rollout/alibi/256/mpt-7b.yaml \
   --branch-stats results/intervention/mpt-7b/baseline_branch_stats.pt
 
-# Regenerate CSV/LaTeX tables and PDF/PNG figures (CPU)
+# Regenerate CSV tables and PDF figures (CPU)
 uv run -m src.visualization.render
 ```
 
@@ -190,7 +190,7 @@ Each model, corpus, and sequence length uses the directory
   `relative_norm` / `norm_shapley` mixing weights (and, for RoPE, the
   corpus-mean transport kernel, mixed kernels, and per-sample rollout summaries);
 - `rollout/`: unified `rollout_results.npz`, `metrics.csv`,
-  `lambda_schedule.{csv,png,pdf}`, `profile_comparison.{png,pdf}`, and
+  `lambda_schedule.pdf`, `profile_comparison.pdf`, and
   `approximation_metrics.csv`;
 - `blankout/`: blank-out and matched gradient profiles and metrics;
 - `monotonicity/`: layerwise and aggregate monotonicity statistics

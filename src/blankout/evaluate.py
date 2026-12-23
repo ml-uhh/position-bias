@@ -71,7 +71,7 @@ def evaluate_blankout_directory(
     ]
     np.savez_compressed(
         result_path,
-        allow_pickle=True,
+        allow_pickle=False,
         blankout_raw=braw,
         probability_gradient_raw=graw,
         input_ids=input_ids,

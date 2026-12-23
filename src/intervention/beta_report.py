@@ -16,7 +16,6 @@ Run, e.g.::
 """
 
 from collections.abc import Callable
-import csv
 import json
 import math
 from pathlib import Path
@@ -41,7 +40,6 @@ DEFAULT_BASELINE_ROLLOUT_CONFIG = Path("config/rollout/alibi/256/mpt-7b.yaml")
 DEFAULT_BOOTSTRAP_SAMPLES = 1000
 DEFAULT_BETAS = (0.8, 1.0, 1.2)
 PREFIX_RECENCY_M = 26  # ceil(0.1 * 256)
-GRADIENT_VS_BLANKOUT_W1_REFERENCE = 0.0528
 NEGATIVE_ENTRY_TOL = -1e-6
 CAUSAL_LEAK_TOL = 1e-4
 ROW_STOCHASTIC_TOL = 1e-4
@@ -176,10 +174,6 @@ def _kl_divergence(logits_beta: torch.Tensor, logits_one: torch.Tensor) -> float
     return float(kl.mean())
 
 
-def _direction_label(delta: float, *, increase_word: str, decrease_word: str) -> str:
-    return increase_word if delta > 0 else decrease_word
-
-
 def _load_base_config(baseline_rollout_config: Path) -> ModelConfig:
     return load_config(baseline_rollout_config, ModelConfig)
 
@@ -195,7 +189,7 @@ def _load_beta_outputs(
     dict[float, torch.Tensor],
     dict[float, np.ndarray],
 ]:
-    """Load raw/aggregated gradient tensors per beta, and compute+save each beta's predicted profile."""
+    """Load raw/aggregated gradient tensors per beta, and compute each beta's predicted profile."""
     raw: dict[float, np.ndarray] = {}
     grad_profile: dict[float, np.ndarray] = {}
     final_logits: dict[float, torch.Tensor] = {}
@@ -218,7 +212,6 @@ def _load_beta_outputs(
             shapley_schedules[beta],
             beta,
         )
-        torch.save(torch.from_numpy(predicted[beta]), beta_dir / "predicted_rollout.pt")
     return raw, grad_profile, final_logits, predicted
 
 
@@ -512,7 +505,6 @@ def _load_beta_outputs_from_kernels(
         )
         schedule_tensor = torch.tensor(shapley_schedules[beta], dtype=torch.float64)
         predicted[beta] = rollout_last_row(attention_tensor, schedule_tensor).numpy()
-        torch.save(torch.from_numpy(predicted[beta]), beta_dir / "predicted_rollout.pt")
     return raw, grad_profile, final_logits, predicted
 
 
@@ -563,233 +555,6 @@ def _compute_stability(
         top1_unchanged_fraction = float((top1_beta == top1_one).float().mean())
         stability[beta] = {"mean_kl": kl, "top1_unchanged_fraction": top1_unchanged_fraction}
     return stability
-
-
-def _build_table_rows(
-    w1: dict[float, float],
-    delta_prefix_predicted: dict[float, float],
-    delta_recency_predicted: dict[float, float],
-    delta_prefix_measured: dict[float, float],
-    betas: tuple[float, ...],
-    *,
-    delta_recency_measured: dict[float, float],
-    ci_prefix: dict[float, tuple[float, float]],
-    ci_recency: dict[float, tuple[float, float]],
-) -> tuple[list[str], list[list[str]]]:
-    header = [
-        "beta",
-        "Predicted prefix change",
-        "Measured prefix change [95% CI]",
-        "Predicted recency change",
-        "Measured recency change [95% CI]",
-        "Rollout vs. gradient W1",
-    ]
-    rows = []
-    for beta in betas:
-        if beta == 1.0:
-            rows.append(
-                [str(beta), "reference", "reference", "reference", "reference", f"{w1[beta]:.4f}"]
-            )
-            continue
-        prefix_dir = _direction_label(
-            delta_prefix_predicted[beta], increase_word="increase", decrease_word="decrease"
-        )
-        recency_dir = _direction_label(
-            delta_recency_predicted[beta], increase_word="increase", decrease_word="decrease"
-        )
-        prefix_lo, prefix_hi = ci_prefix[beta]
-        recency_lo, recency_hi = ci_recency[beta]
-        rows.append(
-            [
-                str(beta),
-                prefix_dir,
-                f"{delta_prefix_measured[beta]:+.4f} [{prefix_lo:+.4f}, {prefix_hi:+.4f}]",
-                recency_dir,
-                f"{delta_recency_measured[beta]:+.4f} [{recency_lo:+.4f}, {recency_hi:+.4f}]",
-                f"{w1[beta]:.4f}",
-            ],
-        )
-    return header, rows
-
-
-def _write_csv(root: Path, stem: str, header: list[str], rows: list[list[str]]) -> None:
-    with (root / f"{stem}.csv").open("w", newline="") as f:
-        writer = csv.writer(f)
-        writer.writerow(header)
-        writer.writerows(rows)
-
-
-def _write_markdown(
-    root: Path,
-    stem: str,
-    header: list[str],
-    rows: list[list[str]],
-    delta_prefix_predicted: dict[float, float],
-    *,
-    betas: tuple[float, ...],
-    delta_recency_predicted: dict[float, float],
-    baseline_w1: dict[str, float],
-    stability: dict[float, dict[str, float]],
-    profile_trend: dict[float, ProfileTrendStats],
-    beta_sweep_trend: BetaSweepTrendStats | None,
-    bootstrap_samples: int,
-    seed: int,
-    num_prompts: int,
-) -> None:
-    is_sweep = beta_sweep_trend is not None
-    betas_str = ", ".join(str(b) for b in betas)
-    primary_table_note = (
-        "Predicted columns report only the pre-specified direction (no post-intervention rollout "
-        "remeasurement or curve fitting); measured columns are paired prompt-bootstrap "
-        f"(seed {seed}, {bootstrap_samples} resamples) 95% CIs. `beta=1.0` is the fixed reference "
-        "point (delta=0 by construction). `W1` compares only the predicted rollout and measured "
-        "gradient profile for the *same* beta -- no cross-beta W1 is reported."
-    )
-    baseline_note = (
-        "Normalized W1 lies in [0,1]; at n=256, `255*W1` is the corresponding average token "
-        "transport. The existing mean gradient-versus-blank-out distance "
-        f"`{GRADIENT_VS_BLANKOUT_W1_REFERENCE}` is cited here as an empirical cross-proxy "
-        "reference (from prior blank-out/gradient agreement), not a mathematical lower bound, "
-        "and is not recomputed by this script."
-    )
-    disclosure_prompts = (
-        f"- The same {num_prompts} prompts and the same fixed baseline target y(x) (from the "
-        f"unmodified, beta=1.0 model) are used across all {len(betas)} beta conditions."
-    )
-    disclosure_no_refit = (
-        "- Each predicted profile uses the paper's content-free ALiBi kernel and the "
-        "norm-Shapley schedule computed from residual/attention geometry measured once in the "
-        "unmodified model. No quantity is remeasured after intervention, and no influence "
-        "measurement enters the prediction."
-    )
-    disclosure_stability = (
-        "- The model-stability KL/top-1 diagnostics above are reported for transparency only and "
-        "were not used to choose or adjust the beta values."
-    )
-    profile_trend_note = (
-        "Supplementary to the primary table: the primary prefix/recency masses each sum only 26 of "
-        "256 positions (~10% each per tail); these statistics use the full predicted and measured "
-        "delta-per-position profiles (`predicted[beta] - predicted[1.0]` and "
-        "`gradient_profile[beta] - gradient_profile[1.0]`, all 256 positions). Sign agreement is the "
-        "fraction of positions where the measured delta has the same sign as the predicted delta "
-        "(chance level 0.50); Spearman rho is the rank correlation between the two full delta "
-        "profiles. Both use the same paired prompt-bootstrap "
-        f"(seed {seed}, {bootstrap_samples} resamples) convention as the primary table. Added after "
-        "the primary table and "
-        "not used to revise the beta values or the primary table's conclusions."
-    )
-    beta_sweep_note = (
-        "This report extends the pre-registered beta={0.8,1.0,1.2} comparison with additional beta "
-        f"values ({betas_str}) for the configured intervention values, independent of any "
-        "sweep results. It does **not** supersede the original three-beta `beta_results.md`/`.csv` in "
-        "this directory, which remain unchanged and are the primary pre-registered result. The trend "
-        "statistic below is the Spearman rank correlation, across all betas in this sweep, between "
-        "each beta's predicted delta (prefix or recency mass vs. beta=1.0) and its measured delta -- "
-        "testing whether the two track together as beta varies, rather than treating each beta as an "
-        "isolated pairwise comparison. Its bootstrap CI resamples prompts once per resample and "
-        "applies the same resampled indices to every beta (the shared prompt manifest is reused "
-        "unmodified across the whole sweep), consistent with the paired-resampling convention used "
-        "throughout this script."
-    )
-
-    md_lines = [
-        f"# Attention-scaling intervention results{' -- beta sweep' if is_sweep else ''}",
-        "",
-        "## Primary table",
-        "",
-        "| " + " | ".join(header) + " |",
-        "|" + "|".join(["---"] * len(header)) + "|",
-    ]
-    md_lines.extend("| " + " | ".join(row) + " |" for row in rows)
-    md_lines.extend(
-        [
-            "",
-            primary_table_note,
-            "",
-            "### Predicted delta magnitudes (no-refit rollout, for context; direction is the pre-registered claim)",
-            "",
-            "| beta | Predicted Delta_prefix | Predicted Delta_recency |",
-            "|---:|---:|---:|",
-        ],
-    )
-    md_lines.extend(
-        f"| {beta} | {delta_prefix_predicted[beta]:+.4f} | {delta_recency_predicted[beta]:+.4f} |"
-        for beta in betas
-    )
-    md_lines.extend(
-        [
-            "",
-            "## Metric scale and baselines (beta=1.0 gradient profile vs. reference distributions)",
-            "",
-            "| Baseline | W1 |",
-            "|---|---:|",
-        ],
-    )
-    md_lines.extend(f"| {name} | {value:.4f} |" for name, value in baseline_w1.items())
-    md_lines.extend(
-        [
-            "",
-            baseline_note,
-            "",
-            "## Model-stability sanity check (diagnostic only -- not used to select or revise beta)",
-            "",
-            "| beta | Mean next-token KL vs. beta=1.0 | Fraction top-1 unchanged |",
-            "|---:|---:|---:|",
-        ],
-    )
-    md_lines.extend(
-        f"| {beta} | {stability[beta]['mean_kl']:.4f} | {stability[beta]['top1_unchanged_fraction']:.4f} |"
-        for beta in betas
-        if beta != 1.0
-    )
-    md_lines.extend(
-        [
-            "",
-            "## Full-profile trend statistics (all 256 positions, supplementary to the primary table)",
-            "",
-            "| beta | Sign agreement [95% CI] | Spearman rho (predicted vs. measured delta) [95% CI] |",
-            "|---:|---|---|",
-        ],
-    )
-    for beta in betas:
-        if beta == 1.0:
-            continue
-        stats = profile_trend[beta]
-        sign_lo, sign_hi = stats.sign_agreement_ci
-        rho_lo, rho_hi = stats.spearman_ci
-        md_lines.append(
-            f"| {beta} | {stats.sign_agreement:.4f} [{sign_lo:.4f}, {sign_hi:.4f}] "
-            f"| {stats.spearman:+.4f} [{rho_lo:+.4f}, {rho_hi:+.4f}] |",
-        )
-    md_lines.extend(["", profile_trend_note])
-    if beta_sweep_trend is not None:
-        prefix_lo, prefix_hi = beta_sweep_trend.prefix_trend_ci
-        recency_lo, recency_hi = beta_sweep_trend.recency_trend_ci
-        md_lines.extend(
-            [
-                "",
-                f"## Beta-sweep trend test (betas: {betas_str})",
-                "",
-                "| Mass | Spearman rho (predicted vs. measured delta, across betas) [95% CI] |",
-                "|---|---|",
-                f"| Prefix | {beta_sweep_trend.prefix_trend:+.4f} [{prefix_lo:+.4f}, {prefix_hi:+.4f}] |",
-                f"| Recency | {beta_sweep_trend.recency_trend:+.4f} [{recency_lo:+.4f}, {recency_hi:+.4f}] |",
-                "",
-                beta_sweep_note,
-            ],
-        )
-    md_lines.extend(
-        [
-            "",
-            "## Disclosures",
-            "",
-            f"- Betas fixed at {betas_str} before inspecting any results; not revised afterward.",
-            disclosure_prompts,
-            disclosure_no_refit,
-            disclosure_stability,
-        ],
-    )
-    (root / f"{stem}.md").write_text("\n".join(md_lines) + "\n")
 
 
 def _parse_betas(betas: str) -> tuple[float, ...]:
@@ -915,35 +680,7 @@ def main(
         else None
     )
 
-    header, rows = _build_table_rows(
-        w1,
-        delta_prefix_predicted,
-        delta_recency_predicted,
-        delta_prefix_measured,
-        beta_values,
-        delta_recency_measured=delta_recency_measured,
-        ci_prefix=ci_prefix,
-        ci_recency=ci_recency,
-    )
-
     root.mkdir(parents=True, exist_ok=True)
-    _write_csv(root, stem, header, rows)
-    _write_markdown(
-        root,
-        stem,
-        header,
-        rows,
-        delta_prefix_predicted,
-        betas=beta_values,
-        delta_recency_predicted=delta_recency_predicted,
-        baseline_w1=baseline_w1,
-        stability=stability,
-        profile_trend=profile_trend,
-        beta_sweep_trend=beta_sweep_trend,
-        bootstrap_samples=bootstrap_samples,
-        seed=seed,
-        num_prompts=raw[1.0].shape[0],
-    )
 
     metrics_out: dict[str, object] = {
         "betas": beta_values,
@@ -966,7 +703,7 @@ def main(
     if kernel_npz is not None:
         metrics_out["kernel_source"] = str(kernel_npz)
     (root / f"{stem}_metrics.json").write_text(json.dumps(metrics_out, indent=2), encoding="utf-8")
-    logger.info(f"Wrote {stem}.md/csv", root=str(root))
+    logger.info(f"Wrote {stem}_metrics.json", root=str(root))
 
 
 if __name__ == "__main__":

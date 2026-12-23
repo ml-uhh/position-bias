@@ -445,7 +445,6 @@ def main(  # noqa: C901, PLR0912, PLR0915
     if kernel_only:
         np.savez(
             stats_path,
-            allow_pickle=True,
             model_id=np.asarray(cfg.hf_model_config.model_id),
             sequence_length=np.asarray(sequence_length),
             num_layers=np.asarray(num_layers),
@@ -478,7 +477,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
     for name in ROLLOUT_VARIANT_NAMES:
         payload[f"input_profile_{name}"] = (profile_sums[name] / sample_count).numpy()
 
-    np.savez(stats_path, allow_pickle=True, **payload)
+    np.savez(stats_path, allow_pickle=False, **payload)
     _save_input_cache(cached_inputs, cache_path, input_signature)
     ckpt_path.unlink(missing_ok=True)
     logger.info(

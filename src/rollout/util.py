@@ -44,7 +44,7 @@ def plot_lambda_schedule(
 
     Args:
         lambdas: 1D array of lambda values indexed by layer.
-        save_dir: Optional directory to save the plot and CSV data.
+        save_dir: Optional directory to save the plot.
 
     """
     import matplotlib.pyplot as plt  # noqa: PLC0415
@@ -67,15 +67,6 @@ def plot_lambda_schedule(
     if save_dir is not None:
         save_dir.mkdir(parents=True, exist_ok=True)
         fig.savefig(save_dir / "lambda_schedule.pdf", bbox_inches="tight", dpi=400)
-
-        np.savetxt(
-            save_dir / "lambda_schedule.csv",
-            lambdas,
-            delimiter=",",
-            header="lambda",
-            comments="",
-        )
-
         plt.close(fig)
     else:
         plt.show()
@@ -93,7 +84,7 @@ def plot_last_row_distribution(
 
     Args:
         scores_product: 2D scores product matrix.
-        save_dir: Optional directory to save the plot and CSV data.
+        save_dir: Optional directory to save the plot.
 
     """
     import matplotlib.pyplot as plt  # noqa: PLC0415
@@ -114,16 +105,6 @@ def plot_last_row_distribution(
             bbox_inches="tight",
             dpi=400,
         )
-
-        data_to_save = np.column_stack((x, row))
-        np.savetxt(
-            save_dir / "last_row_distribution.csv",
-            data_to_save,
-            delimiter=",",
-            header="token_position,probability",
-            comments="",
-        )
-
         plt.close(fig)
     else:
         plt.show()

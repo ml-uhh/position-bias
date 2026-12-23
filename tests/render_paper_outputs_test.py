@@ -211,7 +211,7 @@ def test_render_paper_outputs_tables_and_figures(tmp_path: Path) -> None:
         "intervention",
     ):
         assert (output / "tables" / f"{stem}.csv").exists()
-        assert (output / "tables" / f"{stem}.tex").exists()
+        assert not (output / "tables" / f"{stem}.tex").exists()
 
     with (output / "tables" / "wasserstein_256.csv").open(encoding="utf-8", newline="") as stream:
         w256 = {row["model"]: row for row in csv.DictReader(stream)}
@@ -224,16 +224,15 @@ def test_render_paper_outputs_tables_and_figures(tmp_path: Path) -> None:
     assert float(mixing["qwen2.5-7b"]["relative_norm"]) == pytest.approx(0.19, abs=1e-4)
 
     for fig_path in (
-        output / "figures" / "profiles" / "falcon-rw-7b_fineweb-edu_256.png",
         output / "figures" / "profiles" / "falcon-rw-7b_fineweb-edu_256.pdf",
-        output / "figures" / "profiles" / "qwen2.5-7b_fineweb-edu_256.png",
         output / "figures" / "profiles" / "qwen2.5-7b_fineweb-edu_256.pdf",
-        output / "figures" / "lambda_alibi_fineweb-edu_256.png",
+        output / "figures" / "lambda_alibi_fineweb-edu_256.pdf",
         output / "figures" / "lambda_rope_fineweb-edu_256.pdf",
-        output / "figures" / "gradient_influence_alibi_wikipedia_2048.png",
+        output / "figures" / "gradient_influence_alibi_wikipedia_2048.pdf",
         output / "figures" / "gradient_influence_rope_wikipedia_2048.pdf",
     ):
         assert fig_path.exists()
+        assert not fig_path.with_suffix(".png").exists()
     assert not (output / "figures" / "profiles" / "qwen2.pdf").exists()
 
 
@@ -269,5 +268,5 @@ def test_render_paper_outputs_dotted_model_profile_filename(tmp_path: Path) -> N
     plt.close("all")
 
     assert (output / "figures" / "profiles" / "qwen2.5-7b_fineweb-edu_256.pdf").exists()
-    assert (output / "figures" / "profiles" / "qwen2.5-7b_fineweb-edu_256.png").exists()
+    assert not (output / "figures" / "profiles" / "qwen2.5-7b_fineweb-edu_256.png").exists()
     assert not (output / "figures" / "profiles" / "qwen2.pdf").exists()

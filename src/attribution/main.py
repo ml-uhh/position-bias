@@ -191,17 +191,9 @@ def main(  # noqa: C901, PLR0915
         raise RuntimeError("No valid samples were measured for one or more positions")
 
     attribution_mean = attribution_sum / attribution_count
-    torch.save(attribution_mean, output_dir / "output_prob_input_grad_l2_mean.pt")
     np.save(
         output_dir / "output_prob_input_grad_l2_mean.npy",
         attribution_mean.numpy(),
-    )
-    np.savetxt(
-        output_dir / "output_prob_input_grad_l2_mean.csv",
-        np.column_stack((np.arange(config.sequence_length), attribution_mean.numpy())),
-        delimiter=",",
-        header="token_position,attribution",
-        comments="",
     )
     logger.info(
         "Saved output attribution",

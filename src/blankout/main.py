@@ -91,7 +91,7 @@ def save_results(
     ]
     np.savez_compressed(
         output / "blankout_profiles.npz",
-        allow_pickle=True,
+        allow_pickle=False,
         blankout_raw=braw,
         probability_gradient_raw=graw,
         input_ids=np.stack(ids),

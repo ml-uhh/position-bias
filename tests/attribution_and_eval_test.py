@@ -103,18 +103,10 @@ def test_output_probability_attribution_and_resume(
             seed=42,
             checkpoint_every=2,
         )
-        mean_pt = torch.load(
-            default_dir / "output_prob_input_grad_l2_mean.pt",
-            map_location="cpu",
-            weights_only=True,
-        )
         mean_npy = np.load(default_dir / "output_prob_input_grad_l2_mean.npy")
-        mean_csv = np.loadtxt(
-            default_dir / "output_prob_input_grad_l2_mean.csv", delimiter=",", skiprows=1
-        )
-        assert mean_pt.shape == (seq_len,)
-        assert np.allclose(mean_pt.numpy(), mean_npy, atol=1e-12)
-        assert np.allclose(mean_csv[:, 1], mean_npy, atol=1e-12)
+        assert mean_npy.shape == (seq_len,)
+        assert not (default_dir / "output_prob_input_grad_l2_mean.pt").exists()
+        assert not (default_dir / "output_prob_input_grad_l2_mean.csv").exists()
         assert not (default_dir / "output_attribution_checkpoint.pt").exists()
 
         class InterruptAfterFirst:

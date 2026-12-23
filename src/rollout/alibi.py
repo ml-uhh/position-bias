@@ -1,7 +1,6 @@
 """Evaluate ALiBi rollouts on CPU from saved forward branch statistics."""
 
 import csv
-import json
 from pathlib import Path
 from typing import Annotated
 
@@ -48,34 +47,6 @@ def _load_rollout_attention(path: Path, sequence_length: int) -> torch.Tensor:
     return torch.from_numpy(np.stack(compute_attention_kernels(rollout_config))).double()
 
 
-def _write_lambda_schedule_csv(
-    path: Path,
-    schedules: dict[str, np.ndarray],
-    confidence_intervals: dict[str, np.ndarray],
-) -> None:
-    num_layers = schedules["norm_shapley"].size
-    np.savetxt(
-        path,
-        np.column_stack(
-            (
-                np.arange(num_layers),
-                schedules["relative_norm"],
-                schedules["relative_norm"] - confidence_intervals["relative_norm"],
-                schedules["relative_norm"] + confidence_intervals["relative_norm"],
-                schedules["norm_shapley"],
-                schedules["norm_shapley"] - confidence_intervals["norm_shapley"],
-                schedules["norm_shapley"] + confidence_intervals["norm_shapley"],
-            ),
-        ),
-        delimiter=",",
-        header=(
-            "layer,relative_norm_mean,relative_norm_ci95_lower,relative_norm_ci95_upper,"
-            "norm_shapley_mean,norm_shapley_ci95_lower,norm_shapley_ci95_upper"
-        ),
-        comments="",
-    )
-
-
 def _save_results(
     output_dir: Path,
     measured: np.ndarray,
@@ -89,7 +60,7 @@ def _save_results(
     output_dir.mkdir(parents=True, exist_ok=True)
     np.savez(
         output_dir / "rollout_results.npz",
-        allow_pickle=True,
+        allow_pickle=False,
         sample_count=np.asarray(sample_count),
         measured=measured,
         **{f"lambda_{name}": value for name, value in schedules.items()},
@@ -97,16 +68,6 @@ def _save_results(
         **{f"profile_{name}": value for name, value in profiles.items()},
         **{f"input_profile_{name}": input_profiles[name] for name in LAMBDA_VARIANT_NAMES},
     )
-    with (output_dir / "summary.json").open("w", encoding="utf-8") as stream:
-        json.dump(
-            {
-                "num_samples": sample_count,
-                "metrics": metrics,
-                "lambda_schedules": {name: values.tolist() for name, values in schedules.items()},
-            },
-            stream,
-            indent=2,
-        )
     with (output_dir / "metrics.csv").open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(
             stream,
@@ -115,7 +76,6 @@ def _save_results(
         writer.writeheader()
         for name, values in metrics.items():
             writer.writerow({"variant": name, **values})
-    _write_lambda_schedule_csv(output_dir / "lambda_schedule.csv", schedules, confidence_intervals)
 
     positions = np.arange(measured.size)
     fig, ax = plt.subplots(figsize=(8.0, 4.5), dpi=200)
@@ -134,7 +94,6 @@ def _save_results(
     ax.grid(alpha=0.2)
     ax.legend(frameon=False, fontsize=8)
     fig.tight_layout()
-    fig.savefig(output_dir / "profile_comparison.png", bbox_inches="tight")
     fig.savefig(output_dir / "profile_comparison.pdf", bbox_inches="tight")
     plt.close(fig)
 
@@ -154,7 +113,6 @@ def _save_results(
     ax.grid(alpha=0.2)
     ax.legend(frameon=False, fontsize=8)
     fig.tight_layout()
-    fig.savefig(output_dir / "lambda_schedule.png", bbox_inches="tight")
     fig.savefig(output_dir / "lambda_schedule.pdf", bbox_inches="tight")
     plt.close(fig)
 
@@ -315,7 +273,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
         output_dir.mkdir(parents=True, exist_ok=True)
         np.savez(
             output_dir / "approximation_results.npz",
-            allow_pickle=True,
+            allow_pickle=False,
             sample_count=np.asarray(sample_count),
             **{f"profile_{name}": profiles[name] for name in ROLLOUT_VARIANT_NAMES},
             **{f"input_profile_{name}": input_profiles[name] for name in LAMBDA_VARIANT_NAMES},
@@ -330,22 +288,6 @@ def main(  # noqa: C901, PLR0912, PLR0915
             writer = csv.DictWriter(stream, fieldnames=list(approximation_rows[0]))
             writer.writeheader()
             writer.writerows(approximation_rows)
-        with (output_dir / "approximation_summary.json").open("w", encoding="utf-8") as stream:
-            json.dump(
-                {
-                    "num_samples": sample_count,
-                    "metrics": {
-                        row["variant"]: {
-                            "cross_layer": row["cross_layer"],
-                            "within_layer": row["within_layer"],
-                            "combined": row["combined"],
-                        }
-                        for row in approximation_rows
-                    },
-                },
-                stream,
-                indent=2,
-            )
         for row in approximation_rows:
             logger.info("ALiBi approximation metric", **row)
         return

@@ -312,10 +312,11 @@ def test_rope_two_stage_forward_resume_and_cpu_rollout(  # noqa: C901, PLR0915
 
         with (paper_dir / "metrics.csv").open(encoding="utf-8", newline="") as stream:
             assert len(list(csv.DictReader(stream))) == 12  # 3 aggregations * 4 variants
-        lambda_csv = np.loadtxt(paper_dir / "lambda_schedule.csv", delimiter=",", skiprows=1)
-        assert lambda_csv.shape == (2, 7)
-        assert (paper_dir / "profile_comparison.png").exists()
-        assert (paper_dir / "lambda_schedule.png").exists()
+        assert (paper_dir / "profile_comparison.pdf").exists()
+        assert (paper_dir / "lambda_schedule.pdf").exists()
+        assert not (paper_dir / "lambda_schedule.csv").exists()
+        assert not (paper_dir / "profile_comparison.png").exists()
+        assert not (paper_dir / "lambda_schedule.png").exists()
 
         # Verify downstream CPU consumers work directly on unified outputs
         approx_rows = rope_approximations.compute(paper_dir)
