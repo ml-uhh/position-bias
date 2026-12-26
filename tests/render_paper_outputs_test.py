@@ -188,11 +188,22 @@ def test_render_paper_outputs_tables_and_figures(tmp_path: Path) -> None:
         },
     }
     _write_json(
-        results / "intervention" / "falcon-rw-7b" / "beta_results_metrics.json",
+        results
+        / "fineweb-edu"
+        / "256"
+        / "falcon-rw-7b"
+        / "intervention"
+        / "beta_results_metrics.json",
         intervention_payload,
     )
     _write_json(
-        results / "intervention" / "qwen2.5-7b" / "beta_results_metrics.json", intervention_payload
+        results
+        / "fineweb-edu"
+        / "256"
+        / "qwen2.5-7b"
+        / "intervention"
+        / "beta_results_metrics.json",
+        intervention_payload,
     )
 
     config_path = tmp_path / "render.yaml"

@@ -84,7 +84,8 @@ class ContentPriorConfig(pydantic.BaseModel):
 
 
 @lru_cache(maxsize=1)
-def _load_attention_heatmap(path: Path, sequence_length: int) -> NDArray[np.float64]:
+def load_attention_heatmap(path: Path, sequence_length: int) -> NDArray[np.float64]:
+    """Load and cache mean QK attention heatmaps for a sequence length."""
     heatmap: Float[torch.Tensor, "n_layers n_heads seq_len seq_len"] = torch.load(
         path / str(sequence_length) / "qk_mean.pt",
         map_location="cpu",
@@ -94,10 +95,11 @@ def _load_attention_heatmap(path: Path, sequence_length: int) -> NDArray[np.floa
 
 
 @lru_cache(maxsize=1)
-def _load_attention_probabilities(
+def load_attention_probabilities(
     path: Path,
     sequence_length: int,
 ) -> NDArray[np.float64]:
+    """Load and cache mean attention probabilities for a sequence length."""
     probabilities: Float[
         torch.Tensor,
         "n_layers n_heads seq_len seq_len",
@@ -119,7 +121,7 @@ def make_measured_attention(
     if config.attention_probs_path is None:
         return None
 
-    probabilities = _load_attention_probabilities(
+    probabilities = load_attention_probabilities(
         config.attention_probs_path,
         sequence_length,
     )[layer_idx]
@@ -132,14 +134,15 @@ def make_measured_attention(
     return probabilities
 
 
-def _make_content_prior_from_heatmap(
+def make_content_prior_from_heatmap(
     config: ContentPriorConfig,
     *,
     layer_idx: int,
     sequence_length: int,
 ) -> Float[NDArray, "num_heads sequence_length sequence_length"]:
+    """Extract one layer's content prior from a cached QK heatmap."""
     assert config.attention_heatmap_path is not None
-    heatmap = _load_attention_heatmap(config.attention_heatmap_path, sequence_length)
+    heatmap = load_attention_heatmap(config.attention_heatmap_path, sequence_length)
 
     return heatmap[layer_idx, :, :, :]
 
@@ -170,7 +173,7 @@ def make_content_prior(
             "and cannot be used as pre-softmax content scores.",
         )
     if config.attention_heatmap_path is not None:
-        content_priors = _make_content_prior_from_heatmap(
+        content_priors = make_content_prior_from_heatmap(
             config,
             layer_idx=layer_idx,
             sequence_length=sequence_length,

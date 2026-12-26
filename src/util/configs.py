@@ -6,6 +6,8 @@ import pydantic
 
 from src.dataset import DatasetConfig, FineWebEduConfig
 
+DEFAULT_INTERVENTION_CONFIG_PATH = Path("config/intervention.yaml")
+
 
 class HFModelConfig(pydantic.BaseModel):
     """Hugging Face model loading configuration."""
@@ -52,3 +54,28 @@ class EvalConfig(pydantic.BaseModel):
     run_name: str | None = None
 
     model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
+
+
+class InterventionConfig(pydantic.BaseModel):
+    """Configuration for attention-branch beta-scaling interventions."""
+
+    num_prompts: pydantic.PositiveInt = 1024
+    betas: tuple[pydantic.PositiveFloat, ...] = (0.8, 1.0, 1.2)
+    bootstrap_samples: pydantic.PositiveInt = 1000
+    tail_fraction: float = pydantic.Field(default=0.1, gt=0.0, le=0.5)
+    seed: int = 42
+
+    model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
+
+    @pydantic.model_validator(mode="after")
+    def validate_betas(self) -> "InterventionConfig":
+        """Ensure betas are sorted ascending, unique, and include 1.0."""
+        if len(set(self.betas)) != len(self.betas):
+            raise ValueError(f"betas must not contain duplicates, got {self.betas}")
+        if list(self.betas) != sorted(self.betas):
+            raise ValueError(f"betas must be sorted ascending, got {self.betas}")
+        if 1.0 not in self.betas:
+            raise ValueError(
+                f"betas must include 1.0 (the fixed reference point), got {self.betas}"
+            )
+        return self

@@ -1,0 +1,8 @@
+num_prompts: 1024
+betas:
+  - 0.8
+  - 1.0
+  - 1.2
+bootstrap_samples: 1000
+tail_fraction: 0.1
+seed: 42

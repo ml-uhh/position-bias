@@ -15,7 +15,7 @@ class SourceContributionAttention(Protocol):
     last_source_value_states: torch.Tensor | None
 
 
-def _project_values_by_head(
+def project_values_by_head(
     module: SourceContributionAttention,
     value_states: torch.Tensor,
 ) -> torch.Tensor:
@@ -91,7 +91,7 @@ def value_source_removal_scores(
     batch_size, _, query_count, key_count = attention_probs.shape
     # By linearity, project each head/value pair once instead of applying the
     # full output matrix separately to every query-source pair.
-    projected_values = _project_values_by_head(module, value_states)
+    projected_values = project_values_by_head(module, value_states)
     results = [
         torch.empty(
             batch_size,
@@ -166,7 +166,7 @@ def value_source_cancellation_sums(
     if attention_probs is None or value_states is None:
         raise RuntimeError("Source-projection state was not captured")
     batch_size, _, query_count, _ = attention_probs.shape
-    projected_values = _project_values_by_head(module, value_states)
+    projected_values = project_values_by_head(module, value_states)
     projected_value_norms = torch.linalg.vector_norm(
         projected_values.float(),
         ord=1,

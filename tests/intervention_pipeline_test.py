@@ -21,7 +21,7 @@ from src.rollout.attention import AttentionConfig
 from src.rollout.content_prior import ContentPriorConfig
 from src.rollout.lambda_schedule import CustomLambdaScheduleConfig
 from src.rollout.main import ModelConfig, compute_model_results
-from src.util.configs import EvalConfig, HFModelConfig
+from src.util.configs import EvalConfig, HFModelConfig, InterventionConfig
 from src.util.pydantic import load_config, save_config
 
 
@@ -183,7 +183,7 @@ def test_compute_baseline_w1_on_length_256() -> None:
         lambda_schedule_config=CustomLambdaScheduleConfig(lambdas_custom=[0.5, 0.5]),
     )
     grad_profile = np.full(256, 1.0 / 256.0)
-    baselines = beta_report._compute_baseline_w1(rollout_cfg, 2, grad_profile)
+    baselines = beta_report.compute_baseline_w1(rollout_cfg, 2, grad_profile)
     assert set(baselines) == {
         "First-token",
         "Identity/last-token",
@@ -325,3 +325,96 @@ def test_beta_report_multi_beta_sweep_mode(
         "recency_trend",
         "recency_trend_ci",
     }
+
+
+def test_intervention_default_save_path_and_resume_skip(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Run intervention CLIs via default <save_path>/intervention/ paths and InterventionConfig."""
+    seq_len = 8
+    num_prompts = 2
+    model = _tiny_bloom()
+    prompts = [
+        {
+            "input_ids": torch.tensor([1 + i, 2 + i, 3 + i, 4 + i, 5 + i, 6 + i, 7 + i, 8 + i]),
+            "attention_mask": torch.ones(seq_len, dtype=torch.long),
+            "sample_id": f"p{i}",
+        }
+        for i in range(num_prompts)
+    ]
+
+    run_dir = tmp_path / "fineweb-edu" / "256" / "tiny-bloom"
+    eval_cfg = EvalConfig(
+        batch_size=1,
+        num_batches=num_prompts,
+        sequence_length=seq_len,
+        save_path=run_dir,
+        hf_model_config=HFModelConfig(model_id="tiny/bloom"),
+    )
+    eval_path = tmp_path / "eval.yaml"
+    save_config(eval_path, eval_cfg)
+
+    icfg_path = tmp_path / "intervention.yaml"
+    save_config(
+        icfg_path,
+        InterventionConfig(
+            num_prompts=num_prompts,
+            betas=(0.8, 1.0, 1.2),
+            bootstrap_samples=20,
+            tail_fraction=0.25,
+            seed=7,
+        ),
+    )
+
+    rollout_cfg = ModelConfig(
+        sequence_length=seq_len,
+        num_layers=2,
+        attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25]]),
+        content_config=ContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+        lambda_schedule_config=CustomLambdaScheduleConfig(lambdas_custom=[0.5, 0.5]),
+    )
+    rollout_path = tmp_path / "rollout.yaml"
+    save_config(rollout_path, rollout_cfg)
+
+    load_calls = 0
+
+    def fake_loader(_cfg: EvalConfig) -> tuple[BloomForCausalLM, object]:
+        nonlocal load_calls
+        load_calls += 1
+        return model, object()
+
+    monkeypatch.setattr(make_manifest, "load_causal_model", fake_loader)
+    monkeypatch.setattr(make_manifest, "load_prompts", lambda _cfg, _tok, _n: prompts)
+    monkeypatch.setattr(shapley_baseline, "load_causal_model", fake_loader)
+    monkeypatch.setattr(beta_gradient, "load_causal_model", fake_loader)
+
+    intervention_dir = run_dir / "intervention"
+    make_manifest.main(config=eval_path, intervention_config=icfg_path)
+    assert (intervention_dir / "prompt_manifest.pt").exists()
+
+    shapley_baseline.main(config=eval_path)
+    assert (intervention_dir / "baseline_branch_stats.pt").exists()
+
+    loads_before_grad = load_calls
+    beta_gradient.main(config=eval_path, intervention_config=icfg_path)
+    assert load_calls == loads_before_grad + 1
+    for beta in (0.8, 1.0, 1.2):
+        assert (intervention_dir / f"beta_{beta}" / "gradient_profile.pt").exists()
+
+    # Re-running without --no-resume must skip loading the model entirely.
+    beta_gradient.main(config=eval_path, intervention_config=icfg_path)
+    assert load_calls == loads_before_grad + 1
+
+    beta_report.main(
+        root=intervention_dir,
+        intervention_config=icfg_path,
+        baseline_rollout_config=rollout_path,
+    )
+    report_path = intervention_dir / "beta_results_metrics.json"
+    assert report_path.exists()
+    metrics = json.loads(report_path.read_text(encoding="utf-8"))
+    assert metrics["bootstrap_samples"] == 20
+    assert metrics["tail_fraction"] == 0.25
+    assert metrics["seed"] == 7
+    assert metrics["betas"] == [0.8, 1.0, 1.2]

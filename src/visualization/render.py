@@ -282,7 +282,7 @@ def render_intervention_table(
     """Render the attention-branch intervention table (unified or legacy JSON names)."""
     rows: list[dict[str, Any]] = []
     for model in config.intervention_models:
-        root = results_dir / "intervention" / model
+        root = results_dir / "fineweb-edu" / "256" / model / "intervention"
         primary = root / "beta_results_metrics.json"
         legacy = root / "rope_beta_results_metrics.json"
         path = primary if primary.exists() else legacy

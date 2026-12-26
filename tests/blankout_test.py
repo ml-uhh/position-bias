@@ -12,7 +12,7 @@ import torch
 from transformers import Qwen2Config, Qwen2ForCausalLM
 
 from src.blankout import evaluate as blankout_evaluate, main as blankout_cli
-from src.blankout.blankout import _blank_positions, blankout_profile
+from src.blankout.blankout import blank_positions, blankout_profile
 from src.metrics.metrics import normalized_wasserstein_1
 from src.util.configs import EvalConfig, HFModelConfig
 from src.util.pydantic import save_config
@@ -91,9 +91,9 @@ def _setup_blankout_fixture(
 
 
 def test_blank_positions_zeros_single_row_without_mutation() -> None:
-    """Verify _blank_positions zeros one row per perturbed sample without mutating input."""
+    """Verify blank_positions zeros one row per perturbed sample without mutating input."""
     base = torch.ones(1, 7, 4)
-    changed = _blank_positions(base, torch.tensor([0, 3, 6]))
+    changed = blank_positions(base, torch.tensor([0, 3, 6]))
     assert torch.equal((changed == 0).all(-1).sum(-1), torch.ones(3, dtype=torch.long))
     assert bool((base == 1).all())
 

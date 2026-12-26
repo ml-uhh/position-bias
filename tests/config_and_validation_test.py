@@ -28,7 +28,7 @@ from src.rollout.lambda_schedule import CustomLambdaScheduleConfig, make_lambda_
 from src.rollout.main import ModelConfig, compute_attention_kernels, compute_model_results
 from src.rollout.mask import MaskConfig, make_mask
 from src.rollout.rope import RopeRolloutConfig
-from src.util.configs import EvalConfig
+from src.util.configs import EvalConfig, InterventionConfig
 from src.util.profiles import load_measured_profile, normalize_profile
 from src.util.pydantic import check_is_yaml, load_config, save_config
 from src.visualization.render import DEFAULT_PAPER_RENDER_CONFIG
@@ -43,7 +43,7 @@ def _assert_causal_row_stochastic(matrix: np.ndarray) -> None:
 
 
 def test_all_committed_configs_load_and_validate() -> None:  # noqa: PLR0915
-    """Validate all 60 committed YAML configs and assert legacy manifests are removed."""
+    """Validate all 61 committed YAML configs and assert legacy manifests are removed."""
     assert not Path("config/paper.json").exists()
     assert not Path("config/alibi_rollout").exists()
 
@@ -138,10 +138,20 @@ def test_all_committed_configs_load_and_validate() -> None:  # noqa: PLR0915
         assert cfg.model_id == rope_model_ids[model_name]
         validated.add(path)
 
+    # 4. Shared intervention config
+    intervention_cfg_path = Path("config/intervention.yaml")
+    icfg = load_config(intervention_cfg_path, InterventionConfig)
+    assert icfg.num_prompts == 1024
+    assert icfg.betas == (0.8, 1.0, 1.2)
+    assert icfg.bootstrap_samples == 1000
+    assert icfg.tail_fraction == 0.1
+    assert icfg.seed == 42
+    validated.add(intervention_cfg_path)
+
     # Zero unvalidated files anywhere under config/
     all_config_files = {p for p in Path("config").rglob("*") if p.is_file()}
     assert validated == all_config_files
-    assert len(validated) == 60
+    assert len(validated) == 61
 
 
 def test_shell_runner_scripts_syntax_and_referenced_configs() -> None:
@@ -171,6 +181,9 @@ def test_shell_runner_scripts_syntax_and_referenced_configs() -> None:
         elif script_name == "rollout.sh":
             assert refs == rollout_expected
             assert not any(ref.startswith("config/empirical/") for ref in refs)
+        elif script_name == "intervention.sh":
+            assert "config/intervention.yaml" in refs
+            assert "results/intervention" not in script.read_text(encoding="utf-8")
 
 
 def test_rollout_and_blankout_evaluate_are_pure_cpu() -> None:
@@ -279,6 +292,13 @@ def test_pydantic_yaml_and_rollout_config_validators(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="length num_layers"):
         make_lambda_schedule(CustomLambdaScheduleConfig(lambdas_custom=[0.5]), num_layers=2)
+
+    for bad_betas in ((1.2, 1.0, 0.8), (0.8, 0.8, 1.0), (0.8, 1.2)):
+        with pytest.raises(pydantic.ValidationError):
+            InterventionConfig(betas=bad_betas)
+    for bad_tail in (0.0, -0.1, 0.6):
+        with pytest.raises(pydantic.ValidationError):
+            InterventionConfig(tail_fraction=bad_tail)
 
 
 def test_metrics_and_profiles_edge_cases(tmp_path: Path) -> None:

@@ -7,8 +7,8 @@ import pydantic
 
 from src.rollout.positional_encoding import compute_alibi_scores
 
-_NEGATIVE_PROB_TOL = -1e-8
-_MASK_LEAK_TOL = 1e-6
+NEGATIVE_PROB_TOL = -1e-8
+MASK_LEAK_TOL = 1e-6
 
 
 class AttentionConfig(pydantic.BaseModel):
@@ -192,9 +192,9 @@ def aggregate_measured_attention(
 
     if not np.all(np.isfinite(head_attention)):
         raise ValueError("Measured attention contains non-finite values")
-    if np.any(head_attention < _NEGATIVE_PROB_TOL):
+    if np.any(head_attention < NEGATIVE_PROB_TOL):
         raise ValueError("Measured attention contains negative probabilities")
-    if np.any(np.abs(head_attention[:, ~mask]) > _MASK_LEAK_TOL):
+    if np.any(np.abs(head_attention[:, ~mask]) > MASK_LEAK_TOL):
         raise ValueError("Measured attention has mass outside the configured mask")
 
     row_sums = head_attention.sum(axis=-1)

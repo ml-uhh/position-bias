@@ -2,7 +2,7 @@
 
 import csv
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, get_args
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -11,8 +11,8 @@ import torch
 import typer
 
 from src.metrics.metrics import (
-    LAMBDA_VARIANT_NAMES,
-    ROLLOUT_VARIANT_NAMES,
+    LambdaVariant,
+    RolloutVariant,
     normalized_wasserstein_1,
     profile_distance_metrics,
 )
@@ -27,27 +27,26 @@ from src.util.pydantic import load_config
 
 logger = structlog.get_logger()
 
-_KERNEL_3D = 3
-_KERNEL_4D = 4
 
-
-def _load_attention(path: Path, sequence_length: int) -> torch.Tensor:
+def load_attention(path: Path, sequence_length: int) -> torch.Tensor:
+    """Load a saved 3D or 4D attention-kernel tensor and average heads if 4D."""
     loaded = torch.load(path, map_location="cpu").float()
-    if loaded.ndim == _KERNEL_4D:
+    if loaded.ndim == 4:
         loaded = loaded.mean(dim=1)
-    if loaded.ndim != _KERNEL_3D or loaded.shape[-2:] != (sequence_length, sequence_length):
+    if loaded.ndim != 3 or loaded.shape[-2:] != (sequence_length, sequence_length):
         raise ValueError(f"Unexpected attention-kernel shape: {tuple(loaded.shape)}")
     return loaded.double()
 
 
-def _load_rollout_attention(path: Path, sequence_length: int) -> torch.Tensor:
+def load_rollout_attention(path: Path, sequence_length: int) -> torch.Tensor:
+    """Compute layerwise attention kernels from an ALiBi ModelConfig YAML."""
     rollout_config = load_config(path, ModelConfig)
     if rollout_config.sequence_length != sequence_length:
         raise ValueError("Forward stats and rollout sequence lengths differ")
     return torch.from_numpy(np.stack(compute_attention_kernels(rollout_config))).double()
 
 
-def _save_results(
+def save_results(
     output_dir: Path,
     measured: np.ndarray,
     schedules: dict[str, np.ndarray],
@@ -57,6 +56,7 @@ def _save_results(
     metrics: dict[str, dict[str, float]],
     sample_count: int,
 ) -> None:
+    """Write ALiBi rollout NPZ bundle, metrics CSV, and comparison/schedule PDFs."""
     output_dir.mkdir(parents=True, exist_ok=True)
     np.savez(
         output_dir / "rollout_results.npz",
@@ -66,7 +66,7 @@ def _save_results(
         **{f"lambda_{name}": value for name, value in schedules.items()},
         **{f"lambda_ci95_{name}": value for name, value in confidence_intervals.items()},
         **{f"profile_{name}": value for name, value in profiles.items()},
-        **{f"input_profile_{name}": input_profiles[name] for name in LAMBDA_VARIANT_NAMES},
+        **{f"input_profile_{name}": input_profiles[name] for name in get_args(LambdaVariant)},
     )
     with (output_dir / "metrics.csv").open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(
@@ -205,14 +205,14 @@ def main(  # noqa: C901, PLR0912, PLR0915
         num_layers = int(archive["num_layers"])
         per_sample = {
             name: torch.from_numpy(np.asarray(archive[f"lambdas_{name}"], dtype=np.float64))
-            for name in LAMBDA_VARIANT_NAMES
+            for name in get_args(LambdaVariant)
         }
 
     if attention_kernel is not None:
-        attention = _load_attention(attention_kernel, sequence_length)
+        attention = load_attention(attention_kernel, sequence_length)
     else:
         assert rollout_config is not None
-        attention = _load_rollout_attention(rollout_config, sequence_length)
+        attention = load_rollout_attention(rollout_config, sequence_length)
     if attention.shape[0] != num_layers:
         raise ValueError(
             f"Attention has {attention.shape[0]} layers, forward stats have {num_layers}",
@@ -220,7 +220,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
 
     schedules: dict[str, np.ndarray] = {}
     confidence_intervals: dict[str, np.ndarray] = {}
-    for name in LAMBDA_VARIANT_NAMES:
+    for name in get_args(LambdaVariant):
         values = per_sample[name]
         if values.shape != (sample_count, num_layers):
             raise ValueError(
@@ -254,11 +254,11 @@ def main(  # noqa: C901, PLR0912, PLR0915
             name: normalize_profile(
                 rollout_last_rows(attention, per_sample[name]).mean(dim=0).numpy(),
             )
-            for name in LAMBDA_VARIANT_NAMES
+            for name in get_args(LambdaVariant)
         },
     }
     approximation_rows: list[dict[str, str | float]] = []
-    for variant in ROLLOUT_VARIANT_NAMES:
+    for variant in get_args(RolloutVariant):
         cross_layer = normalized_wasserstein_1(input_profiles[variant], profiles[variant])
         approximation_rows.append(
             {
@@ -275,8 +275,8 @@ def main(  # noqa: C901, PLR0912, PLR0915
             output_dir / "approximation_results.npz",
             allow_pickle=False,
             sample_count=np.asarray(sample_count),
-            **{f"profile_{name}": profiles[name] for name in ROLLOUT_VARIANT_NAMES},
-            **{f"input_profile_{name}": input_profiles[name] for name in LAMBDA_VARIANT_NAMES},
+            **{f"profile_{name}": profiles[name] for name in get_args(RolloutVariant)},
+            **{f"input_profile_{name}": input_profiles[name] for name in get_args(LambdaVariant)},
             **{f"lambda_{name}": value for name, value in schedules.items()},
             **{f"lambda_ci95_{name}": value for name, value in confidence_intervals.items()},
         )
@@ -296,7 +296,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
     metrics = {
         name: profile_distance_metrics(measured, profile) for name, profile in profiles.items()
     }
-    _save_results(
+    save_results(
         output_dir,
         measured,
         schedules,

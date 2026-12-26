@@ -10,9 +10,7 @@ Run, e.g.::
 
     CUDA_VISIBLE_DEVICES=0 uv run \
         -m src.intervention.make_manifest \
-        --config config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml \
-        --num-prompts 128 --seed 42 \
-        --output results/intervention/prompt_manifest.pt
+        --config config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml
 
 """
 
@@ -22,50 +20,68 @@ from typing import Annotated
 import structlog
 import torch
 from torch import nn
-from transformers import PreTrainedTokenizer
 import typer
 
-from src.dataset_wrapper import load_prompts as _shared_load_prompts
+from src.dataset_wrapper import load_prompts
 from src.intervention.intervention import load_causal_model
-from src.util.configs import EvalConfig
+from src.util.configs import DEFAULT_INTERVENTION_CONFIG_PATH, EvalConfig, InterventionConfig
 from src.util.pydantic import load_config
 
 logger = structlog.get_logger()
 
-DEFAULT_OUTPUT = Path("results/intervention/prompt_manifest.pt")
-
-
-def load_prompts(
-    eval_config: EvalConfig, tokenizer: PreTrainedTokenizer, num_prompts: int
-) -> list[dict[str, torch.Tensor]]:
-    """Load the first length-filtered prompts from the configured streaming dataset."""
-    return _shared_load_prompts(eval_config, tokenizer, num_prompts)
-
 
 def main(
-    config: Annotated[Path, typer.Option("--config", help="Path to an EvalConfig YAML (n=256).")],
-    num_prompts: int = 128,
-    seed: int = 42,
-    output: Path = DEFAULT_OUTPUT,
+    config: Annotated[Path, typer.Option("--config", help="Path to an EvalConfig YAML.")],
+    intervention_config: Annotated[
+        Path,
+        typer.Option("--intervention-config", help="Path to InterventionConfig YAML."),
+    ] = DEFAULT_INTERVENTION_CONFIG_PATH,
+    num_prompts: Annotated[
+        int | None,
+        typer.Option("--num-prompts", help="Override prompt count."),
+    ] = None,
+    seed: Annotated[
+        int | None,
+        typer.Option("--seed", help="Override random seed."),
+    ] = None,
+    output: Annotated[
+        Path | None,
+        typer.Option(
+            "--output",
+            help="Override manifest path (defaults to <save_path>/intervention/prompt_manifest.pt).",
+        ),
+    ] = None,
 ) -> None:
     """
     Build the shared prompt manifest: tokenized prompts plus each one's fixed baseline target y(x).
 
     Args:
         config: Path to an EvalConfig YAML (only ``hf_model_config``/``dataset_config``/
-            ``sequence_length`` are used).
-        num_prompts: Number of prompts to include.
-        seed: Random seed (recorded for reproducibility; prompt order itself comes from
-            ``load_prompts``'s deterministic dataset iteration).
-        output: Path to save the manifest ``.pt`` file to.
+            ``sequence_length``/``save_path`` are used).
+        intervention_config: Path to an ``InterventionConfig`` YAML providing defaults.
+        num_prompts: Optional override for the number of prompts to include.
+        seed: Optional override for the random seed (recorded for reproducibility; prompt order
+            itself comes from ``load_prompts``'s deterministic dataset iteration).
+        output: Optional override for the manifest ``.pt`` path.
 
     """
-    torch.manual_seed(seed)
-    output.parent.mkdir(parents=True, exist_ok=True)
-
     eval_config = load_config(config, EvalConfig)
+    icfg = load_config(intervention_config, InterventionConfig)
+    resolved_num_prompts = icfg.num_prompts if num_prompts is None else num_prompts
+    if resolved_num_prompts < 1:
+        raise ValueError("--num-prompts must be positive")
+    resolved_seed = icfg.seed if seed is None else seed
+    resolved_output = (
+        output
+        if output is not None
+        else eval_config.save_path / "intervention" / "prompt_manifest.pt"
+    )
+
+    torch.manual_seed(resolved_seed)
+    resolved_output.parent.mkdir(parents=True, exist_ok=True)
+
     model, tokenizer = load_causal_model(eval_config)
-    prompts = load_prompts(eval_config, tokenizer, num_prompts)
+    prompts = load_prompts(eval_config, tokenizer, resolved_num_prompts)
     logger.info(f"Loaded {len(prompts)} prompts")
 
     embed = model.get_input_embeddings()
@@ -101,10 +117,10 @@ def main(
         "attention_mask": torch.stack(attention_mask_list),
         "target_ids": torch.tensor(target_ids_list, dtype=torch.long),
         "prompt_ids": prompt_ids,
-        "seed": seed,
+        "seed": resolved_seed,
     }
-    torch.save(manifest, output)
-    logger.info("Wrote prompt manifest", path=str(output), num_prompts=len(prompts))
+    torch.save(manifest, resolved_output)
+    logger.info("Wrote prompt manifest", path=str(resolved_output), num_prompts=len(prompts))
 
 
 if __name__ == "__main__":

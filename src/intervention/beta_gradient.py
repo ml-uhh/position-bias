@@ -1,20 +1,19 @@
 r"""
 measured input-gradient attribution under a fixed attention-scaling intervention.
 
-For one beta condition, runs ``src.intervention.intervention.BetaScale(model, beta)`` around the
-paper's input-gradient attribution recipe (``src.attribution.main.output_probability_attribution``), but against the
-shared manifest's *fixed* target ``y(x)`` rather than a fresh argmax on the beta-modified model.
-When ``beta == 1.0``, additionally verifies that this pipeline reproduces the unmodified model's
-final-position logits (the doc's "beta=1 reproduces the unmodified model" acceptance criterion),
-so every real beta=1.0 run is self-checking rather than relying only on a separate smoke test.
+For each configured beta condition, runs ``src.intervention.intervention.BetaScale(model, beta)``
+around the paper's input-gradient attribution recipe
+(``src.attribution.main.output_probability_attribution``), but against the shared manifest's
+*fixed* target ``y(x)`` rather than a fresh argmax on the beta-modified model. When ``beta == 1.0``,
+additionally verifies that this pipeline reproduces the unmodified model's final-position logits
+(the "beta=1 reproduces the unmodified model" acceptance criterion), so every real beta=1.0 run is
+self-checking rather than relying only on a separate smoke test.
 
 Run, e.g.::
 
     CUDA_VISIBLE_DEVICES=1 uv run \
         -m src.intervention.beta_gradient \
-        --config config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml \
-        --manifest results/intervention/prompt_manifest.pt \
-        --beta 0.8 --output-dir results/intervention/beta_0.8
+        --config config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml
 
 """
 
@@ -24,7 +23,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import time
-from typing import Annotated
+from typing import Annotated, Any
 
 import structlog
 import torch
@@ -33,12 +32,11 @@ from transformers import PreTrainedModel
 import typer
 
 from src.intervention.intervention import BetaScale, load_causal_model
-from src.util.configs import EvalConfig
+from src.util.configs import DEFAULT_INTERVENTION_CONFIG_PATH, EvalConfig, InterventionConfig
 from src.util.pydantic import load_config
 
 logger = structlog.get_logger()
 
-DEFAULT_OUTPUT_DIR = Path("results/intervention/beta_1.0")
 # Two separate forward calls under bf16 can differ slightly due to kernel nondeterminism (e.g.
 # flash-attention); generous relative to logit magnitude, still tight enough to catch a real bug
 # in BetaScale (e.g. scaling something other than the attention branch).
@@ -46,7 +44,8 @@ BETA_ONE_LOGIT_RTOL = 1e-2
 BETA_ONE_LOGIT_ATOL = 1e-2
 
 
-def _git_commit() -> str | None:
+def git_commit() -> str | None:
+    """Return the current git HEAD commit hash, or ``None`` if unavailable."""
     git = shutil.which("git")
     if git is None:
         return None
@@ -63,7 +62,8 @@ def _git_commit() -> str | None:
     return result.stdout.strip()
 
 
-def _package_versions() -> dict[str, str]:
+def package_versions() -> dict[str, str]:
+    """Return installed versions of key numerical and ML packages."""
     packages = ["torch", "transformers", "numpy", "datasets"]
     versions = {}
     for name in packages:
@@ -74,7 +74,7 @@ def _package_versions() -> dict[str, str]:
     return versions
 
 
-def _process_prompt(
+def process_prompt(
     model: PreTrainedModel,
     beta: float,
     input_ids: torch.Tensor,
@@ -120,7 +120,7 @@ def _process_prompt(
     return score, final_logits.detach().cpu()
 
 
-def _verify_beta_one_matches_unmodified(
+def verify_beta_one_matches_unmodified(
     model: PreTrainedModel,
     input_ids: torch.Tensor,
     attention_mask: torch.Tensor,
@@ -155,40 +155,27 @@ def _verify_beta_one_matches_unmodified(
     )
 
 
-def main(
-    config: Annotated[Path, typer.Option("--config", help="Path to an EvalConfig YAML (n=256).")],
-    manifest: Annotated[Path, typer.Option("--manifest", help="Path to prompt_manifest.pt.")],
-    beta: float = 1.0,
-    output_dir: Path = DEFAULT_OUTPUT_DIR,
-    seed: int = 42,
+def run_beta_condition(
+    model: PreTrainedModel,
+    manifest_data: dict[str, Any],
+    *,
+    beta: float,
+    output_dir: Path,
+    model_id: str,
+    seed: int,
 ) -> None:
-    """
-    Compute measured input-gradient attribution under a fixed beta intervention, against fixed targets.
-
-    Args:
-        config: Path to an EvalConfig YAML (only ``hf_model_config``/``dataset_config`` are used).
-        manifest: Path to the shared ``prompt_manifest.pt`` (from ``src.intervention.make_manifest``).
-        beta: Attention-branch scale factor. If exactly ``1.0``, every prompt's beta-modified
-            output is additionally checked against an unmodified forward pass.
-        output_dir: Directory to save raw/aggregated gradient profiles, logits, and run metadata into.
-        seed: Recorded in ``run_meta.json`` (no additional randomness is introduced here).
-
-    """
+    """Compute and save gradient profiles, logits, and metadata for one beta condition."""
     output_dir.mkdir(parents=True, exist_ok=True)
+    if torch.cuda.is_available():
+        torch.cuda.reset_peak_memory_stats()
     start_time = time.time()
 
-    eval_config = load_config(config, EvalConfig)
-    model, _tokenizer = load_causal_model(eval_config)
-
-    # weights_only=False: the manifest is a self-produced artifact holding non-tensor fields
-    # (prompt_ids: list[str], seed: int), not untrusted input.
-    manifest_data = torch.load(manifest, map_location="cpu", weights_only=False)
     input_ids_all = manifest_data["input_ids"]
     attention_mask_all = manifest_data["attention_mask"]
     target_ids_all = manifest_data["target_ids"]
     prompt_ids = manifest_data["prompt_ids"]
     num_prompts = input_ids_all.shape[0]
-    logger.info(f"Loaded manifest with {num_prompts} prompts", beta=beta)
+    logger.info(f"Running beta={beta} across {num_prompts} prompts", output_dir=str(output_dir))
 
     scores = []
     logits = []
@@ -197,9 +184,9 @@ def main(
         attention_mask = attention_mask_all[idx].unsqueeze(0)
         target_id = int(target_ids_all[idx].item())
 
-        score, final_logits = _process_prompt(model, beta, input_ids, attention_mask, target_id)
+        score, final_logits = process_prompt(model, beta, input_ids, attention_mask, target_id)
         if beta == 1.0:
-            _verify_beta_one_matches_unmodified(model, input_ids, attention_mask, final_logits, idx)
+            verify_beta_one_matches_unmodified(model, input_ids, attention_mask, final_logits, idx)
 
         scores.append(score)
         logits.append(final_logits)
@@ -226,12 +213,12 @@ def main(
         "seed": seed,
         "num_prompts": num_prompts,
         "prompt_ids": prompt_ids,
-        "model_id": eval_config.hf_model_config.model_id,
+        "model_id": model_id,
         "model_revision": getattr(model.config, "_commit_hash", None),
-        "git_commit": _git_commit(),
+        "git_commit": git_commit(),
         "runtime_seconds": runtime_seconds,
         "peak_gpu_memory_bytes": peak_gpu_memory_bytes,
-        "package_versions": _package_versions(),
+        "package_versions": package_versions(),
     }
     (output_dir / "run_meta.json").write_text(json.dumps(run_meta, indent=2))
     logger.info(
@@ -240,6 +227,107 @@ def main(
         beta=beta,
         runtime_seconds=runtime_seconds,
     )
+
+
+def main(
+    config: Annotated[Path, typer.Option("--config", help="Path to an EvalConfig YAML.")],
+    intervention_config: Annotated[
+        Path,
+        typer.Option("--intervention-config", help="Path to InterventionConfig YAML."),
+    ] = DEFAULT_INTERVENTION_CONFIG_PATH,
+    manifest: Annotated[
+        Path | None,
+        typer.Option(
+            "--manifest",
+            help="Path to prompt_manifest.pt (defaults to <save_path>/intervention/prompt_manifest.pt).",
+        ),
+    ] = None,
+    beta: Annotated[
+        float | None,
+        typer.Option(
+            "--beta",
+            help="Single beta value to run (defaults to all betas in intervention_config).",
+        ),
+    ] = None,
+    output_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--output-dir",
+            help="Override output directory for a single --beta run (defaults to <save_path>/intervention/beta_<beta>).",
+        ),
+    ] = None,
+    seed: Annotated[
+        int | None,
+        typer.Option("--seed", help="Override random seed."),
+    ] = None,
+    no_resume: Annotated[
+        bool,
+        typer.Option(
+            "--no-resume",
+            help="Recompute all configured betas even if gradient_profile.pt exists.",
+        ),
+    ] = False,
+) -> None:
+    """
+    Compute measured input-gradient attribution under fixed beta interventions against fixed targets.
+
+    Args:
+        config: Path to an EvalConfig YAML (only ``hf_model_config``/``dataset_config``/
+            ``save_path`` are used).
+        intervention_config: Path to an ``InterventionConfig`` YAML providing defaults.
+        manifest: Optional override for ``prompt_manifest.pt``.
+        beta: Optional single attention-branch scale factor. If omitted, runs all configured betas
+            in a single model load, skipping any beta whose ``gradient_profile.pt`` already exists
+            unless ``no_resume`` is True.
+        output_dir: Optional override directory for a single ``--beta`` run.
+        seed: Optional override recorded in ``run_meta.json``.
+        no_resume: Recompute all configured betas even if outputs already exist.
+
+    """
+    if output_dir is not None and beta is None:
+        raise ValueError("--output-dir requires --beta")
+
+    eval_config = load_config(config, EvalConfig)
+    icfg = load_config(intervention_config, InterventionConfig)
+    intervention_dir = eval_config.save_path / "intervention"
+    resolved_manifest = (
+        manifest if manifest is not None else intervention_dir / "prompt_manifest.pt"
+    )
+    resolved_seed = icfg.seed if seed is None else seed
+
+    if beta is not None:
+        targets = [
+            (beta, output_dir if output_dir is not None else intervention_dir / f"beta_{beta}")
+        ]
+    else:
+        targets = [(value, intervention_dir / f"beta_{value}") for value in icfg.betas]
+        if not no_resume:
+            targets = [
+                (value, target_dir)
+                for value, target_dir in targets
+                if not (target_dir / "gradient_profile.pt").exists()
+            ]
+        if not targets:
+            logger.info(
+                "All configured beta gradient profiles already exist; skipping",
+                intervention_dir=str(intervention_dir),
+                betas=list(icfg.betas),
+            )
+            return
+
+    model, _tokenizer = load_causal_model(eval_config)
+    # weights_only=False: the manifest is a self-produced artifact holding non-tensor fields
+    # (prompt_ids: list[str], seed: int), not untrusted input.
+    manifest_data = torch.load(resolved_manifest, map_location="cpu", weights_only=False)
+    for beta_value, target_dir in targets:
+        run_beta_condition(
+            model,
+            manifest_data,
+            beta=beta_value,
+            output_dir=target_dir,
+            model_id=eval_config.hf_model_config.model_id,
+            seed=resolved_seed,
+        )
 
 
 if __name__ == "__main__":

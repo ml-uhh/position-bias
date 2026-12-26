@@ -15,6 +15,7 @@ import typer
 
 from src.dataset_wrapper import close_dataloader_iterator, setup_dataloader
 from src.models.architecture import load_causal_lm
+from src.util.checkpoint import atomic_torch_save
 from src.util.configs import EvalConfig
 from src.util.pydantic import load_config
 
@@ -101,8 +102,7 @@ def main(  # noqa: C901, PLR0915
         )
 
     def save_checkpoint() -> None:
-        temporary = checkpoint_path.with_suffix(".pt.tmp")
-        torch.save(
+        atomic_torch_save(
             {
                 "signature": signature,
                 "attribution_sum": attribution_sum,
@@ -111,9 +111,8 @@ def main(  # noqa: C901, PLR0915
                 "sample_count": sample_count,
                 "batches_processed": batches_processed,
             },
-            temporary,
+            checkpoint_path,
         )
-        temporary.replace(checkpoint_path)
 
     stop_requested = False
 

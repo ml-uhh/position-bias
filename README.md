@@ -90,6 +90,9 @@ Every experiment uses static, Pydantic-validated YAML configs under `config/`
   `num_heads`, `num_layers`, `mask_config`, `content_config`).
 - `config/rollout/rope/{256,2048}/<model>.yaml`: 10 dataset-agnostic
   `RopeRolloutConfig` files specifying depth and Hugging Face model ID.
+- `config/intervention.yaml`: shared `InterventionConfig` parameters for the
+  attention-branch beta-scaling interventions (`num_prompts`, `betas`,
+  `bootstrap_samples`, `tail_fraction`, `seed`).
 
 The main comparison uses normalized one-dimensional Wasserstein distance with
 ground metric `|i-j|/(n-1)`. The adaptive mixing coefficient is computed from
@@ -150,22 +153,16 @@ uv run -m src.rollout.monotonicity \
 uv run -m src.blankout.main config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml
 uv run -m src.blankout.evaluate results/fineweb-edu/256/qwen2.5-7b
 
-# Attention-branch beta intervention pipeline (repeat beta_gradient for 0.8, 1.0, 1.2)
+# Attention-branch beta intervention pipeline (uses config/intervention.yaml by default)
 uv run -m src.intervention.make_manifest \
-  --config config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml \
-  --num-prompts 1024 --seed 42 --output results/intervention/mpt-7b/prompt_manifest.pt
+  --config config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml
 uv run -m src.intervention.shapley_baseline \
-  --config config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml \
-  --manifest results/intervention/mpt-7b/prompt_manifest.pt \
-  --output results/intervention/mpt-7b/baseline_branch_stats.pt
+  --config config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml
 uv run -m src.intervention.beta_gradient \
-  --config config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml \
-  --manifest results/intervention/mpt-7b/prompt_manifest.pt \
-  --beta 0.8 --output-dir results/intervention/mpt-7b/beta_0.8 --seed 42
+  --config config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml
 uv run -m src.intervention.beta_report \
-  --root results/intervention/mpt-7b \
-  --baseline-rollout-config config/rollout/alibi/256/mpt-7b.yaml \
-  --branch-stats results/intervention/mpt-7b/baseline_branch_stats.pt
+  --root results/fineweb-edu/256/mpt-7b/intervention \
+  --baseline-rollout-config config/rollout/alibi/256/mpt-7b.yaml
 
 # Regenerate CSV tables and PDF figures (CPU)
 uv run -m src.visualization.render
@@ -194,10 +191,11 @@ Each model, corpus, and sequence length uses the directory
   `approximation_metrics.csv`;
 - `blankout/`: blank-out and matched gradient profiles and metrics;
 - `monotonicity/`: layerwise and aggregate monotonicity statistics
-  (`monotonicity.csv` for ALiBi, `samples-<N>/monotonicity.csv` for RoPE).
+  (`monotonicity.csv` for ALiBi, `samples-<N>/monotonicity.csv` for RoPE);
+- `intervention/`: prompt manifest, baseline branch statistics, per-beta
+  gradient profiles and logits, and `beta_results_metrics.json`.
 
-Intervention results are stored in `results/intervention/<model>/`. Generated
-paper assets are stored in `paper_outputs/tables/` and
+Generated paper assets are stored in `paper_outputs/tables/` and
 `paper_outputs/figures/`.
 
 ## Tests
@@ -210,7 +208,7 @@ uv run ty check src/ tests/
 
 The test suite checks source-contribution kernels, rollout normalization,
 blank-out evaluation, norm-Shapley calibration, attention-branch intervention
-semantics, all 60 committed YAML configs, and shell runner syntax without
+semantics, all 61 committed YAML configs, and shell runner syntax without
 downloading model weights.
 
 ## Contributing

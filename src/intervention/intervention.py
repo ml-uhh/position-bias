@@ -48,10 +48,7 @@ import torch
 from torch import nn
 from transformers import PreTrainedModel, PreTrainedTokenizer
 
-from src.models.architecture import (
-    architecture_layers as _shared_architecture_layers,
-    load_causal_lm,
-)
+from src.models.architecture import attention_branch_modules, load_causal_lm
 from src.util.configs import EvalConfig
 
 logger = structlog.get_logger()
@@ -60,21 +57,6 @@ logger = structlog.get_logger()
 def load_causal_model(eval_config: EvalConfig) -> tuple[PreTrainedModel, PreTrainedTokenizer]:
     """Load a causal LM for the Q3 beta intervention, validating architecture support."""
     return load_causal_lm(eval_config, validate_architecture=True)
-
-
-def _architecture_layers(model: PreTrainedModel) -> tuple[list[nn.Module], list[nn.Module]]:
-    """Return (decoder blocks, attention submodules) for every supported architecture."""
-    return _shared_architecture_layers(model)
-
-
-def _attention_modules(model: PreTrainedModel) -> list[nn.Module]:
-    """Return each layer's attention submodule, in the residual-external module path BetaScale requires."""
-    return _architecture_layers(model)[1]
-
-
-def _decoder_blocks(model: PreTrainedModel) -> list[nn.Module]:
-    """Return each layer's whole decoder-block module, in the same order as ``_attention_modules``."""
-    return _architecture_layers(model)[0]
 
 
 class BetaScale:
@@ -115,7 +97,7 @@ class BetaScale:
 
     def __enter__(self) -> Self:
         """Register the beta-scaling forward hook on every attention module."""
-        for attn in _attention_modules(self.model):
+        for attn in attention_branch_modules(self.model):
             self._handles.append(attn.register_forward_hook(self._make_hook()))  # pyright: ignore[reportAttributeAccessIssue]
         logger.info(f"BetaScale entered: beta={self.beta}, {len(self._handles)} hooks registered")
         return self

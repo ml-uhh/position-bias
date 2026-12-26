@@ -13,10 +13,9 @@ from src.util.pydantic import load_config
 
 logger = structlog.get_logger()
 
-_KERNEL_NDIM = 3
 
-
-def _measure_kernel(kernel: np.ndarray, threshold: float) -> dict[str, float | int]:
+def measure_kernel(kernel: np.ndarray, threshold: float) -> dict[str, float | int]:
+    """Count stochastic-monotonicity violations and gaps for one layer kernel."""
     cumulative = np.cumsum(kernel.astype(np.float64), axis=-1)
     triple_count = 0
     literal_count = 0
@@ -45,11 +44,12 @@ def _measure_kernel(kernel: np.ndarray, threshold: float) -> dict[str, float | i
     }
 
 
-def _finalize(
+def finalize(
     values: dict[str, float | int],
     *,
     layer: str | int,
 ) -> dict[str, float | int | str]:
+    """Convert raw violation counts and sums into rates and mean shortfalls."""
     triples = int(values["triple_count"])
     literal_count = int(values["literal_count"])
     threshold_count = int(values["threshold_count"])
@@ -105,10 +105,10 @@ def main(
         config = load_config(rollout_config, ModelConfig)
         kernels = np.stack(compute_attention_kernels(config))
 
-    if kernels.ndim != _KERNEL_NDIM or kernels.shape[-1] != kernels.shape[-2]:
+    if kernels.ndim != 3 or kernels.shape[-1] != kernels.shape[-2]:
         raise ValueError("Expected kernels with shape [layers, positions, positions]")
 
-    raw_rows = [_measure_kernel(kernel, threshold) for kernel in kernels]
+    raw_rows = [measure_kernel(kernel, threshold) for kernel in kernels]
     totals = {
         name: sum(float(row[name]) for row in raw_rows)
         for name in (
@@ -120,8 +120,8 @@ def main(
         )
     }
     totals["max_gap"] = max(float(row["max_gap"]) for row in raw_rows)
-    rows = [_finalize(row, layer=layer_index) for layer_index, row in enumerate(raw_rows)]
-    rows.append(_finalize(totals, layer="all"))
+    rows = [finalize(row, layer=layer_index) for layer_index, row in enumerate(raw_rows)]
+    rows.append(finalize(totals, layer="all"))
 
     if output is not None:
         output.parent.mkdir(parents=True, exist_ok=True)

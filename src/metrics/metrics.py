@@ -11,18 +11,10 @@ import torch
 logger = structlog.get_logger()
 
 NormType = Literal["frobenius", "spectral"]
-LAMBDA_VARIANT_NAMES: tuple[str, str] = (
-    "relative_norm",
-    "norm_shapley",
-)
-ROLLOUT_VARIANT_NAMES: tuple[str, str, str, str] = (
-    "attention_only",
-    "fixed_half",
-    "relative_norm",
-    "norm_shapley",
-)
-_MIN_PROFILE_LENGTH = 2
-_NORM_EPS = 1e-30
+LambdaVariant = Literal["relative_norm", "norm_shapley"]
+RolloutVariant = Literal["attention_only", "fixed_half", "relative_norm", "norm_shapley"]
+AggregationLevel = Literal["joint", "input_average", "mean_field"]
+NORM_EPS = 1e-30
 
 
 def normalized_wasserstein_1(left: np.ndarray, right: np.ndarray) -> float:
@@ -33,7 +25,7 @@ def normalized_wasserstein_1(left: np.ndarray, right: np.ndarray) -> float:
         raise ValueError(
             f"profiles must be same-length vectors, got {left.shape} and {right.shape}"
         )
-    if left.size < _MIN_PROFILE_LENGTH or left.sum() <= 0 or right.sum() <= 0:
+    if left.size < 2 or left.sum() <= 0 or right.sum() <= 0:
         raise ValueError("profiles must contain at least two positions and positive total mass")
     positions = np.arange(left.size, dtype=float)
     return float(
@@ -82,13 +74,13 @@ def compute_lambda_variants(
     combined_frobenius = torch.linalg.vector_norm(combined, dim=(-2, -1))
 
     relative_norm = attention_frobenius / (residual_frobenius + attention_frobenius).clamp_min(
-        _NORM_EPS
+        NORM_EPS
     )
     norm_shapley = (combined_frobenius + attention_frobenius - residual_frobenius) / (
         2.0 * combined_frobenius
-    ).clamp_min(_NORM_EPS)
+    ).clamp_min(NORM_EPS)
     norm_shapley = torch.where(
-        combined_frobenius > _NORM_EPS,
+        combined_frobenius > NORM_EPS,
         norm_shapley,
         torch.full_like(norm_shapley, 0.5),
     ).clamp(0.0, 1.0)
@@ -96,7 +88,7 @@ def compute_lambda_variants(
     return relative_norm, norm_shapley
 
 
-def _compute_norm(
+def compute_norm(
     tensor: Float[torch.Tensor, "batch_size sequence_length features"],
     norm_type: NormType,
 ) -> Float[torch.Tensor, "batch_size sequence_length"]:
@@ -136,8 +128,8 @@ def effective_attention_strength(
         The mean effective attention strength of the layer.
 
     """
-    residual_norm = _compute_norm(residual, norm_type)
-    attention_norm = _compute_norm(attention_output, norm_type)
+    residual_norm = compute_norm(residual, norm_type)
+    attention_norm = compute_norm(attention_output, norm_type)
 
     if torch.isnan(residual_norm).any():
         logger.warning("NaN values found in residual_norm")
@@ -193,8 +185,8 @@ def effective_residual_strength(
         The mean effective residual strength of the layer.
 
     """
-    residual_norm = _compute_norm(residual, norm_type)
-    attention_norm = _compute_norm(attention_output, norm_type)
+    residual_norm = compute_norm(residual, norm_type)
+    attention_norm = compute_norm(attention_output, norm_type)
 
     denominator = residual_norm + attention_norm
     denominator = denominator.clamp_min(1e-10)  # Prevent division by zero

@@ -5,8 +5,6 @@ from pathlib import Path
 import numpy as np
 import torch
 
-_PROFILE_2D = 2
-
 
 def normalize_profile(values: np.ndarray) -> np.ndarray:
     """Validate and normalize a non-negative 1D influence profile."""
@@ -26,7 +24,7 @@ def load_measured_profile(path: Path, layer: int) -> np.ndarray:
     else:
         loaded = torch.load(path, map_location="cpu")
         values = loaded.detach().float().numpy()
-    if values.ndim == _PROFILE_2D:
+    if values.ndim == 2:
         values = values[layer]
     if values.ndim != 1:
         raise ValueError(f"Expected 1D or layer-by-position profile, got {values.shape}")

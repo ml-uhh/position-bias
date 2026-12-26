@@ -125,7 +125,7 @@ def wrap_attention_layers(model: nn.Module, sequence_length: int) -> None:  # no
             )
 
 
-def _wrapped_attention_layers(model: nn.Module) -> list[nn.Module] | None:
+def wrapped_attention_layers(model: nn.Module) -> list[nn.Module] | None:
     """Return wrapped attention submodules for supported architectures."""
     match model:
         case BloomForCausalLM():
@@ -146,7 +146,7 @@ def save_wrapper_stats(
     sequence_length: int,
 ) -> None:
     """Save per-layer wrapper statistics (QK and optional attention probabilities)."""
-    attention_layers = _wrapped_attention_layers(model)
+    attention_layers = wrapped_attention_layers(model)
     if attention_layers is None:
         logger.warning(
             f"Model type {type(model)} not supported for saving wrapper statistics.",

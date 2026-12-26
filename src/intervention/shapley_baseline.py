@@ -18,20 +18,15 @@ from torch import nn
 from transformers import PreTrainedModel
 import typer
 
-from src.intervention.intervention import (
-    _attention_modules,
-    _decoder_blocks,
-    load_causal_model,
-)
+from src.intervention.intervention import load_causal_model
+from src.models.architecture import attention_branch_modules, decoder_blocks
 from src.util.configs import EvalConfig
 from src.util.pydantic import load_config
 
 logger = structlog.get_logger()
 
-_STAT_DIM = 3
 
-
-def _attention_tensor(output: torch.Tensor | tuple[torch.Tensor, ...]) -> torch.Tensor:
+def attention_tensor(output: torch.Tensor | tuple[torch.Tensor, ...]) -> torch.Tensor:
     """Return the pre-residual attention branch from a supported hook output."""
     if isinstance(output, tuple):
         return output[0]
@@ -44,8 +39,8 @@ def capture_branch_statistics(
     attention_mask: torch.Tensor,
 ) -> torch.Tensor:
     """Return per-layer ``[||r||^2, ||a||^2, <r,a>]`` for one prompt."""
-    blocks = _decoder_blocks(model)
-    attention_modules = _attention_modules(model)
+    blocks = decoder_blocks(model)
+    attention_modules = attention_branch_modules(model)
     residuals: dict[int, torch.Tensor] = {}
     statistics: dict[int, torch.Tensor] = {}
     handles: list[torch.utils.hooks.RemovableHandle] = []
@@ -65,7 +60,7 @@ def capture_branch_statistics(
             output: torch.Tensor | tuple[torch.Tensor, ...],
         ) -> None:
             residual = residuals.pop(layer).float()
-            attention = _attention_tensor(output).detach().float()
+            attention = attention_tensor(output).detach().float()
             if residual.shape != attention.shape:
                 raise ValueError(
                     f"layer {layer}: residual shape {tuple(residual.shape)} does not match "
@@ -110,7 +105,7 @@ def shapley_lambdas_from_statistics(statistics: torch.Tensor, beta: float) -> to
     """
     if beta <= 0:
         raise ValueError(f"beta must be positive, got {beta}")
-    if statistics.shape[-1] != _STAT_DIM:
+    if statistics.shape[-1] != 3:
         raise ValueError(f"statistics must have final dimension 3, got {statistics.shape}")
 
     r_sq, a_sq, dot = statistics.unbind(dim=-1)
@@ -127,22 +122,39 @@ def shapley_lambdas_from_statistics(statistics: torch.Tensor, beta: float) -> to
 
 def mean_shapley_schedule(statistics: torch.Tensor, beta: float) -> list[float]:
     """Average per-input norm-Shapley coefficients within each layer."""
-    if statistics.ndim != _STAT_DIM:
+    if statistics.ndim != 3:
         raise ValueError(f"expected [prompts,layers,3] statistics, got {statistics.shape}")
     return shapley_lambdas_from_statistics(statistics, beta).mean(dim=0).tolist()
 
 
 def main(
-    config: Annotated[Path, typer.Option("--config", help="Path to the n=256 EvalConfig YAML.")],
+    config: Annotated[Path, typer.Option("--config", help="Path to an EvalConfig YAML.")],
     manifest: Annotated[
-        Path, typer.Option("--manifest", help="Shared fixed-target prompt manifest.")
-    ],
-    output: Path = Path("results/intervention/baseline_branch_stats.pt"),
+        Path | None,
+        typer.Option(
+            "--manifest",
+            help="Prompt manifest path (defaults to <save_path>/intervention/prompt_manifest.pt).",
+        ),
+    ] = None,
+    output: Annotated[
+        Path | None,
+        typer.Option(
+            "--output",
+            help="Output branch-statistics path (defaults to <save_path>/intervention/baseline_branch_stats.pt).",
+        ),
+    ] = None,
 ) -> None:
     """Measure and save baseline branch statistics for all manifest prompts."""
     eval_config = load_config(config, EvalConfig)
+    intervention_dir = eval_config.save_path / "intervention"
+    resolved_manifest = (
+        manifest if manifest is not None else intervention_dir / "prompt_manifest.pt"
+    )
+    resolved_output = (
+        output if output is not None else intervention_dir / "baseline_branch_stats.pt"
+    )
     model, _tokenizer = load_causal_model(eval_config)
-    manifest_data = torch.load(manifest, map_location="cpu", weights_only=False)
+    manifest_data = torch.load(resolved_manifest, map_location="cpu", weights_only=False)
     input_ids_all = manifest_data["input_ids"]
     attention_mask_all = manifest_data["attention_mask"]
 
@@ -171,9 +183,13 @@ def main(
         "definition": "frobenius_norm_shapley",
         "columns": ["residual_squared_norm", "attention_squared_norm", "inner_product"],
     }
-    output.parent.mkdir(parents=True, exist_ok=True)
-    torch.save(payload, output)
-    logger.info("Wrote baseline branch statistics", path=str(output), prompts=len(all_statistics))
+    resolved_output.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(payload, resolved_output)
+    logger.info(
+        "Wrote baseline branch statistics",
+        path=str(resolved_output),
+        prompts=len(all_statistics),
+    )
 
 
 if __name__ == "__main__":

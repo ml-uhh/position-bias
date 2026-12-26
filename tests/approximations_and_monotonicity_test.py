@@ -2,10 +2,12 @@
 
 import csv
 from pathlib import Path
+from typing import get_args
 
 import numpy as np
 import pytest
 
+from src.metrics.metrics import AggregationLevel
 from src.rollout import (
     approximations as compute_approximation_ladder,
     monotonicity as analyze_kernel_monotonicity,
@@ -14,7 +16,6 @@ from src.rollout.attention import AttentionConfig
 from src.rollout.content_prior import ContentPriorConfig
 from src.rollout.lambda_schedule import ConstantLambdaScheduleConfig
 from src.rollout.main import ModelConfig
-from src.rollout.rope import AGGREGATION_LEVELS
 from src.util.pydantic import save_config
 
 
@@ -23,7 +24,7 @@ def test_compute_approximation_ladder_exact_values(tmp_path: Path) -> None:
     variants = ("relative_norm", "norm_shapley")
     metrics_rows = [
         {"aggregation": aggregation, "variant": variant, "wasserstein_normalized": "0.0"}
-        for aggregation in AGGREGATION_LEVELS
+        for aggregation in get_args(AggregationLevel)
         for variant in variants
     ]
     with (tmp_path / "metrics.csv").open("w", encoding="utf-8", newline="") as stream:
@@ -65,7 +66,7 @@ def test_compute_approximation_ladder_cli(tmp_path: Path) -> None:
             stream, fieldnames=["aggregation", "variant", "wasserstein_normalized"]
         )
         writer.writeheader()
-        for agg in AGGREGATION_LEVELS:
+        for agg in get_args(AggregationLevel):
             writer.writerow(
                 {"aggregation": agg, "variant": "norm_shapley", "wasserstein_normalized": "0.0"}
             )

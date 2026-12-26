@@ -67,9 +67,12 @@ ignore = [
     "COM812",  # missing-trailing-comma - managed by ruff-format
 ]
 
+[tool.ruff.lint.pylint]
+allow-magic-value-types = ["str", "bytes", "int"]
+
 [tool.ruff.lint.per-file-ignores]
 "*.ipynb" = ["T201"]
-"tests/*" = ["INP001", "PLR2004", "S105", "SLF001"]
+"tests/*" = ["INP001", "PLR2004", "S105"]
 
 [tool.ruff.lint.isort]
 known-third-party = [

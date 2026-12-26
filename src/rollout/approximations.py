@@ -2,14 +2,13 @@
 
 import csv
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, get_args
 
 import numpy as np
 import structlog
 import typer
 
-from src.metrics.metrics import normalized_wasserstein_1
-from src.rollout.rope import AGGREGATION_LEVELS
+from src.metrics.metrics import AggregationLevel, normalized_wasserstein_1
 from src.util.profiles import normalize_profile
 
 logger = structlog.get_logger()
@@ -20,24 +19,25 @@ def compute(result_dir: Path) -> list[dict[str, str | float]]:
     with (result_dir / "metrics.csv").open(encoding="utf-8", newline="") as stream:
         metric_rows = list(csv.DictReader(stream))
 
+    aggregation_levels: tuple[str, ...] = get_args(AggregationLevel)
     aggregations = list(dict.fromkeys(row["aggregation"] for row in metric_rows))
-    required = set(AGGREGATION_LEVELS)
+    required = set(aggregation_levels)
     if not required.issubset(aggregations):
         missing = ", ".join(sorted(required.difference(aggregations)))
         raise ValueError(f"{result_dir}: missing aggregation levels: {missing}")
 
     variants = {
         aggregation: [row["variant"] for row in metric_rows if row["aggregation"] == aggregation]
-        for aggregation in AGGREGATION_LEVELS
+        for aggregation in aggregation_levels
     }
-    common = set(variants[AGGREGATION_LEVELS[0]])
-    for aggregation in AGGREGATION_LEVELS[1:]:
+    common = set(variants[aggregation_levels[0]])
+    for aggregation in aggregation_levels[1:]:
         common &= set(variants[aggregation])
 
     with np.load(result_dir / "rollout_results.npz") as bundle:
         profiles: dict[tuple[str, str], np.ndarray] = {
             (aggregation, variant): normalize_profile(bundle[f"profile_{aggregation}_{variant}"])
-            for aggregation in AGGREGATION_LEVELS
+            for aggregation in aggregation_levels
             for variant in variants[aggregation]
             if variant in common
         }

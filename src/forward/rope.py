@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import signal
 from types import FrameType
-from typing import Annotated, Any, Protocol, cast
+from typing import Annotated, Any, Protocol, cast, get_args
 
 import numpy as np
 import structlog
@@ -16,13 +16,14 @@ import typer
 
 from src.dataset_wrapper import close_dataloader_iterator, setup_dataloader
 from src.metrics.metrics import (
-    LAMBDA_VARIANT_NAMES,
-    ROLLOUT_VARIANT_NAMES,
+    LambdaVariant,
+    RolloutVariant,
     compute_lambda_variants,
 )
 from src.models.architecture import architecture_layers, load_causal_lm
 from src.models.source_contributions import SourceContributionAttention
 from src.rollout.main import rollout_last_rows
+from src.util.checkpoint import atomic_torch_save
 from src.util.configs import EvalConfig
 from src.util.pydantic import load_config
 
@@ -47,24 +48,16 @@ class ForwardSourceAttention(SourceContributionAttention, Protocol):
 
 HookOutput = torch.Tensor | tuple[torch.Tensor, ...]
 
-_NORMALIZATION_EPSILON = 1e-30
+NORMALIZATION_EPSILON = 1e-30
 
 
-def _atomic_torch_save(payload: dict[str, Any], path: Path) -> None:
-    """Write a restart checkpoint without exposing a partially written file."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(f"{path.suffix}.tmp")
-    torch.save(payload, temporary)
-    temporary.replace(path)
-
-
-def _save_input_cache(
+def save_input_cache(
     batches: list[dict[str, torch.Tensor]],
     path: Path,
     signature: dict[str, Any],
 ) -> None:
     """Persist tokenized inputs so subsequent passes do not tokenize raw documents."""
-    _atomic_torch_save(
+    atomic_torch_save(
         {
             "signature": signature,
             "batches": [
@@ -75,7 +68,7 @@ def _save_input_cache(
     )
 
 
-def _load_input_cache(
+def load_input_cache(
     path: Path,
     signature: dict[str, Any],
 ) -> list[dict[str, torch.Tensor]]:
@@ -88,10 +81,11 @@ def _load_input_cache(
     return saved["batches"]
 
 
-def _row_normalize_with_identity(scores: torch.Tensor) -> torch.Tensor:
+def row_normalize_with_identity(scores: torch.Tensor) -> torch.Tensor:
+    """Row-normalize nonnegative scores, falling back to the identity row on zero sums."""
     denominator = scores.sum(dim=-1, keepdim=True)
-    normalized = scores / denominator.clamp_min(_NORMALIZATION_EPSILON)
-    zero_rows = denominator.squeeze(-1) <= _NORMALIZATION_EPSILON
+    normalized = scores / denominator.clamp_min(NORMALIZATION_EPSILON)
+    zero_rows = denominator.squeeze(-1) <= NORMALIZATION_EPSILON
     if torch.any(zero_rows):
         batch_indices, query_indices = zero_rows.nonzero(as_tuple=True)
         normalized[batch_indices, query_indices] = 0.0
@@ -99,7 +93,7 @@ def _row_normalize_with_identity(scores: torch.Tensor) -> torch.Tensor:
     return normalized
 
 
-def _accumulate_mixed_kernel_sum(
+def accumulate_mixed_kernel_sum(
     target: torch.Tensor,
     attention: torch.Tensor,
     lambdas: torch.Tensor,
@@ -212,7 +206,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
         "sequence_length": sequence_length,
         "skip_batches": skip_batches,
     }
-    cached_inputs = _load_input_cache(cache_path, input_signature)
+    cached_inputs = load_input_cache(cache_path, input_signature)
 
     residual_inputs: list[torch.Tensor | None] = [None] * num_layers
     attention_outputs: list[torch.Tensor | None] = [None] * num_layers
@@ -260,7 +254,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
                 [(None, attention_output.float())],
                 query_chunk_size=query_chunk_size,
             )
-            transport_scores[index] = _row_normalize_with_identity(attention_raw).detach()
+            transport_scores[index] = row_normalize_with_identity(attention_raw).detach()
             layer_wrapper.clear_source_projection_state()
 
         handles.append(layer.register_forward_pre_hook(capture_residual))
@@ -268,15 +262,17 @@ def main(  # noqa: C901, PLR0912, PLR0915
 
     mixed_kernel_sums = {
         name: torch.zeros(num_layers, sequence_length, sequence_length, dtype=torch.float64)
-        for name in LAMBDA_VARIANT_NAMES
+        for name in get_args(LambdaVariant)
     }
     profile_sums = {
-        name: torch.zeros(sequence_length, dtype=torch.float64) for name in ROLLOUT_VARIANT_NAMES
+        name: torch.zeros(sequence_length, dtype=torch.float64) for name in get_args(RolloutVariant)
     }
     transport_kernel_sum = torch.zeros(
         num_layers, sequence_length, sequence_length, dtype=torch.float64
     )
-    per_sample_lambdas: dict[str, list[torch.Tensor]] = {name: [] for name in LAMBDA_VARIANT_NAMES}
+    per_sample_lambdas: dict[str, list[torch.Tensor]] = {
+        name: [] for name in get_args(LambdaVariant)
+    }
     sample_count = 0
     batches_processed = 0
 
@@ -298,7 +294,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
         )
 
     def save_checkpoint() -> None:
-        _atomic_torch_save(
+        atomic_torch_save(
             {
                 "signature": run_signature,
                 "mixed_kernel_sums": mixed_kernel_sums,
@@ -310,7 +306,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
             },
             ckpt_path,
         )
-        _save_input_cache(cached_inputs, cache_path, input_signature)
+        save_input_cache(cached_inputs, cache_path, input_signature)
 
     stop_requested = False
 
@@ -392,11 +388,11 @@ def main(  # noqa: C901, PLR0912, PLR0915
 
                 stacked_lambdas = {
                     name: torch.stack(values, dim=1)
-                    for name, values in zip(LAMBDA_VARIANT_NAMES, lambda_layers, strict=True)
+                    for name, values in zip(get_args(LambdaVariant), lambda_layers, strict=True)
                 }
                 for name, batch_lambda in stacked_lambdas.items():
                     per_sample_lambdas[name].append(batch_lambda.detach().cpu().double())
-                    _accumulate_mixed_kernel_sum(
+                    accumulate_mixed_kernel_sum(
                         mixed_kernel_sums[name],
                         transport_kernels,
                         batch_lambda,
@@ -453,7 +449,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
             kernel_only=np.asarray(kernel_only),
             mean_transport_kernel=(transport_kernel_sum / sample_count).float().numpy(),
         )
-        _save_input_cache(cached_inputs, cache_path, input_signature)
+        save_input_cache(cached_inputs, cache_path, input_signature)
         ckpt_path.unlink(missing_ok=True)
         logger.info(
             "Saved corpus-averaged unmixed RoPE transport kernels",
@@ -471,14 +467,14 @@ def main(  # noqa: C901, PLR0912, PLR0915
         "kernel_only": np.asarray(kernel_only),
         "mean_transport_kernel": (transport_kernel_sum / sample_count).float().numpy(),
     }
-    for name in LAMBDA_VARIANT_NAMES:
+    for name in get_args(LambdaVariant):
         payload[f"lambdas_{name}"] = torch.cat(per_sample_lambdas[name], dim=0).numpy()
         payload[f"mixed_kernel_{name}"] = (mixed_kernel_sums[name] / sample_count).float().numpy()
-    for name in ROLLOUT_VARIANT_NAMES:
+    for name in get_args(RolloutVariant):
         payload[f"input_profile_{name}"] = (profile_sums[name] / sample_count).numpy()
 
     np.savez(stats_path, allow_pickle=False, **payload)
-    _save_input_cache(cached_inputs, cache_path, input_signature)
+    save_input_cache(cached_inputs, cache_path, input_signature)
     ckpt_path.unlink(missing_ok=True)
     logger.info(
         "Saved RoPE forward statistics",

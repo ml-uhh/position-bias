@@ -302,11 +302,11 @@ def test_rope_two_stage_forward_resume_and_cpu_rollout(  # noqa: C901, PLR0915
             atol=1e-12,
         )
 
-        mixed = rope_rollout._mix_raw_attention(
+        mixed = rope_rollout.mix_raw_attention(
             torch.from_numpy(fwd_arrays["mean_transport_kernel"]).unsqueeze(0),
             torch.from_numpy(paper_arrays["lambda_norm_shapley"]).unsqueeze(0).float(),
         )
-        expected_sep_adaptive = rope_rollout._rollout(mixed)[0].numpy()
+        expected_sep_adaptive = rope_rollout.rollout(mixed)[0].numpy()
         expected_sep_adaptive /= expected_sep_adaptive.sum()
         assert np.allclose(paper_arrays["profile_norm_shapley"], expected_sep_adaptive, atol=1e-6)
 
@@ -509,7 +509,7 @@ def test_row_normalize_with_identity_and_load_eager_model(
 ) -> None:
     """Verify zero-row identity fallback and mocked _load_eager_model configuration."""
     raw = torch.tensor([[[1.0, 3.0, 0.0], [0.0, 0.0, 0.0], [0.0, 2.0, 2.0]]])
-    normalized = rope_forward._row_normalize_with_identity(raw)
+    normalized = rope_forward.row_normalize_with_identity(raw)
     torch.testing.assert_close(
         normalized,
         torch.tensor([[[0.25, 0.75, 0.0], [0.0, 1.0, 0.0], [0.0, 0.5, 0.5]]]),

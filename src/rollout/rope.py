@@ -2,7 +2,7 @@
 
 import csv
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, get_args
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -12,16 +12,15 @@ import torch
 import typer
 
 from src.metrics.metrics import (
-    LAMBDA_VARIANT_NAMES,
-    ROLLOUT_VARIANT_NAMES,
+    AggregationLevel,
+    LambdaVariant,
+    RolloutVariant,
     profile_distance_metrics,
 )
 from src.util.profiles import load_measured_profile, normalize_profile
 from src.util.pydantic import load_config
 
 logger = structlog.get_logger()
-
-AGGREGATION_LEVELS: tuple[str, str, str] = ("joint", "input_average", "mean_field")
 
 
 class RopeRolloutConfig(pydantic.BaseModel):
@@ -40,7 +39,8 @@ class RopeRolloutConfig(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
 
 
-def _rollout(kernels: torch.Tensor) -> torch.Tensor:
+def rollout(kernels: torch.Tensor) -> torch.Tensor:
+    """Propagate the final-token unit mass backward through batched layer kernels."""
     batch_size, _, sequence_length, _ = kernels.shape
     profile = torch.zeros(
         batch_size,
@@ -57,10 +57,11 @@ def _rollout(kernels: torch.Tensor) -> torch.Tensor:
     return profile / profile.sum(dim=-1, keepdim=True).clamp_min(1e-300)
 
 
-def _mix_raw_attention(
+def mix_raw_attention(
     attention: torch.Tensor,
     lambdas: torch.Tensor,
 ) -> torch.Tensor:
+    """Form residual-mixed transition kernels ``(1 - lambda) I + lambda A``."""
     sequence_length = attention.shape[-1]
     identity = torch.eye(
         sequence_length,
@@ -70,7 +71,8 @@ def _mix_raw_attention(
     return (1.0 - lambdas[:, :, None, None]) * identity + lambdas[:, :, None, None] * attention
 
 
-def _mean_and_ci95(values: torch.Tensor, sample_count: int) -> tuple[torch.Tensor, torch.Tensor]:
+def mean_and_ci95(values: torch.Tensor, sample_count: int) -> tuple[torch.Tensor, torch.Tensor]:
+    """Return the sample mean and normal-approximation 95% confidence half-width."""
     mean = values.mean(dim=0)
     variance = (values.square().mean(dim=0) - mean.square()).clamp_min(0.0)
     ci95 = 1.96 * torch.sqrt(variance / sample_count)
@@ -162,7 +164,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
 
         per_sample = {
             name: torch.from_numpy(np.asarray(archive[f"lambdas_{name}"], dtype=np.float64))
-            for name in LAMBDA_VARIANT_NAMES
+            for name in get_args(LambdaVariant)
         }
         mean_transport_kernel = torch.from_numpy(
             np.asarray(archive["mean_transport_kernel"], dtype=np.float32),
@@ -182,26 +184,26 @@ def main(  # noqa: C901, PLR0912, PLR0915
             name: normalize_profile(
                 np.asarray(archive[f"input_profile_{name}"], dtype=np.float64),
             )
-            for name in ROLLOUT_VARIANT_NAMES
+            for name in get_args(RolloutVariant)
         }
 
     mean_schedules: dict[str, torch.Tensor] = {}
     ci95_schedules: dict[str, torch.Tensor] = {}
-    for name in LAMBDA_VARIANT_NAMES:
-        mean_schedules[name], ci95_schedules[name] = _mean_and_ci95(per_sample[name], sample_count)
+    for name in get_args(LambdaVariant):
+        mean_schedules[name], ci95_schedules[name] = mean_and_ci95(per_sample[name], sample_count)
 
     reference = mean_schedules["norm_shapley"].unsqueeze(0)
     mean_field_kernels = {
         "attention_only": mean_transport_kernel,
-        "fixed_half": _mix_raw_attention(
+        "fixed_half": mix_raw_attention(
             mean_transport_kernel.unsqueeze(0),
             torch.full_like(reference, 0.5).float(),
         )[0],
-        "relative_norm": _mix_raw_attention(
+        "relative_norm": mix_raw_attention(
             mean_transport_kernel.unsqueeze(0),
             mean_schedules["relative_norm"].unsqueeze(0).float(),
         )[0],
-        "norm_shapley": _mix_raw_attention(
+        "norm_shapley": mix_raw_attention(
             mean_transport_kernel.unsqueeze(0),
             mean_schedules["norm_shapley"].unsqueeze(0).float(),
         )[0],
@@ -209,15 +211,19 @@ def main(  # noqa: C901, PLR0912, PLR0915
 
     profiles: dict[str, dict[str, np.ndarray]] = {
         "joint": {
-            name: normalize_profile(_rollout(joint_kernels[name].unsqueeze(0))[0].numpy())
-            for name in ROLLOUT_VARIANT_NAMES
+            name: normalize_profile(rollout(joint_kernels[name].unsqueeze(0))[0].numpy())
+            for name in get_args(RolloutVariant)
         },
         "input_average": input_profiles,
         "mean_field": {
-            name: normalize_profile(_rollout(mean_field_kernels[name].unsqueeze(0))[0].numpy())
-            for name in ROLLOUT_VARIANT_NAMES
+            name: normalize_profile(rollout(mean_field_kernels[name].unsqueeze(0))[0].numpy())
+            for name in get_args(RolloutVariant)
         },
     }
+
+    aggregation_levels: tuple[str, ...] = get_args(AggregationLevel)
+    rollout_variants: tuple[str, ...] = get_args(RolloutVariant)
+    lambda_variants: tuple[str, ...] = get_args(LambdaVariant)
 
     measured = load_measured_profile(measured_profile, layer)
     results: list[dict[str, str | float]] = [
@@ -226,8 +232,8 @@ def main(  # noqa: C901, PLR0912, PLR0915
             "variant": name,
             **profile_distance_metrics(measured, profiles[aggregation][name]),
         }
-        for aggregation in AGGREGATION_LEVELS
-        for name in ROLLOUT_VARIANT_NAMES
+        for aggregation in aggregation_levels
+        for name in rollout_variants
     ]
 
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -237,18 +243,18 @@ def main(  # noqa: C901, PLR0912, PLR0915
         writer.writerows(results)
     np.savez(
         output_dir / "rollout_results.npz",
-        variant_names=np.asarray(ROLLOUT_VARIANT_NAMES),
-        aggregation_levels=np.asarray(AGGREGATION_LEVELS),
+        variant_names=np.asarray(rollout_variants),
+        aggregation_levels=np.asarray(aggregation_levels),
         sample_count=np.asarray(sample_count),
         batches_processed=np.asarray(batches_processed),
         measured=measured,
-        **{f"lambda_{name}": mean_schedules[name].numpy() for name in LAMBDA_VARIANT_NAMES},
-        **{f"lambda_ci95_{name}": ci95_schedules[name].numpy() for name in LAMBDA_VARIANT_NAMES},
-        **{f"profile_{name}": profiles["mean_field"][name] for name in ROLLOUT_VARIANT_NAMES},
+        **{f"lambda_{name}": mean_schedules[name].numpy() for name in lambda_variants},
+        **{f"lambda_ci95_{name}": ci95_schedules[name].numpy() for name in lambda_variants},
+        **{f"profile_{name}": profiles["mean_field"][name] for name in rollout_variants},
         **{
             f"profile_{aggregation}_{name}": profiles[aggregation][name]
-            for aggregation in AGGREGATION_LEVELS
-            for name in ROLLOUT_VARIANT_NAMES
+            for aggregation in aggregation_levels
+            for name in rollout_variants
         },
     )
 
@@ -259,10 +265,10 @@ def main(  # noqa: C901, PLR0912, PLR0915
         "input_average": "Mean of per-sample rollouts",
         "mean_field": "Separate means",
     }
-    fig, axes = plt.subplots(1, len(AGGREGATION_LEVELS), figsize=(17.25, 4.1), dpi=200, sharey=True)
-    for ax, aggregation in zip(axes, AGGREGATION_LEVELS, strict=True):
+    fig, axes = plt.subplots(1, len(aggregation_levels), figsize=(17.25, 4.1), dpi=200, sharey=True)
+    for ax, aggregation in zip(axes, aggregation_levels, strict=True):
         ax.plot(positions, measured, color="black", linewidth=2.3, label="Measured")
-        for color, name in zip(colors, ROLLOUT_VARIANT_NAMES, strict=True):
+        for color, name in zip(colors, rollout_variants, strict=True):
             profile = profiles[aggregation][name]
             metric = profile_distance_metrics(measured, profile)["wasserstein_normalized"]
             ax.plot(

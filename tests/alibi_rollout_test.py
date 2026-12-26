@@ -18,15 +18,15 @@ from transformers import (
 )
 
 from src.forward import alibi as alibi_forward
-from src.intervention.beta_report import _load_base_config
+from src.intervention.beta_report import load_base_config
 from src.metrics.metrics import compute_lambda_variants, normalized_wasserstein_1
 from src.models.architecture import architecture_layers
 from src.rollout import alibi as alibi_rollout
 from src.rollout.attention import AttentionConfig, aggregate_measured_attention
 from src.rollout.content_prior import (
     ContentPriorConfig,
-    _load_attention_heatmap,
-    _load_attention_probabilities,
+    load_attention_heatmap,
+    load_attention_probabilities,
     make_content_prior,
     make_measured_attention,
 )
@@ -214,8 +214,8 @@ def test_lambda_schedules_content_priors_and_rollout_cli(tmp_path: Path) -> None
         )
         _assert_causal_row_stochastic(agg)
     finally:
-        _load_attention_heatmap.cache_clear()
-        _load_attention_probabilities.cache_clear()
+        load_attention_heatmap.cache_clear()
+        load_attention_probabilities.cache_clear()
 
     save_dir = tmp_path / "rollout_out"
     config_path = tmp_path / "rollout.yaml"
@@ -292,7 +292,7 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
     """Test ALiBi hook capture, checkpoint resume, and pure-CPU rollout modes."""
     for model in (_tiny_bloom(), _tiny_falcon(), _tiny_mpt()):
         layers, attn_modules = architecture_layers(model)
-        handles, residuals, attn_outputs = alibi_forward._register_hooks(layers, attn_modules)
+        handles, residuals, attn_outputs = alibi_forward.register_hooks(layers, attn_modules)
         try:
             with torch.inference_mode():
                 model(
@@ -459,7 +459,7 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
     assert not (approx_dir / "approximation_summary.json").exists()
 
     # Verify beta_report loads committed dataset-agnostic ALiBi rollout configs cleanly
-    loaded_mpt = _load_base_config(Path("config/rollout/alibi/256/mpt-7b.yaml"))
+    loaded_mpt = load_base_config(Path("config/rollout/alibi/256/mpt-7b.yaml"))
     assert loaded_mpt.num_layers == 32
 
 
@@ -494,7 +494,7 @@ def test_compute_model_results_with_measured_probs_head_weights_and_temperature(
         assert np.allclose(results.attention_scores_list[0], expected_layer, atol=1e-6)
         _assert_causal_row_stochastic(results.scores_product)
     finally:
-        _load_attention_probabilities.cache_clear()
+        load_attention_probabilities.cache_clear()
 
     scalar_cfg = ModelConfig(
         sequence_length=seq_len,
@@ -523,7 +523,7 @@ def test_alibi_rollout_attention_kernel_pt_and_model_id_override(
     kernel_4d = base.unsqueeze(0).unsqueeze(0).repeat(3, 2, 1, 1)
     kernel_path = tmp_path / "kernel.pt"
     torch.save(kernel_4d, kernel_path)
-    loaded_3d = alibi_rollout._load_attention(kernel_path, seq_len)
+    loaded_3d = alibi_rollout.load_attention(kernel_path, seq_len)
     assert loaded_3d.shape == (3, seq_len, seq_len)
 
     eval_cfg = EvalConfig(

@@ -5,7 +5,7 @@ from itertools import islice
 from pathlib import Path
 import signal
 from types import FrameType
-from typing import Annotated, Any
+from typing import Annotated, get_args
 
 import numpy as np
 import structlog
@@ -16,23 +16,16 @@ from transformers import enable_full_determinism
 import typer
 
 from src.dataset_wrapper import close_dataloader_iterator, setup_dataloader
-from src.metrics.metrics import LAMBDA_VARIANT_NAMES, compute_lambda_variants
+from src.metrics.metrics import LambdaVariant, compute_lambda_variants
 from src.models.architecture import architecture_layers, load_causal_lm
+from src.util.checkpoint import atomic_torch_save
 from src.util.configs import EvalConfig
 from src.util.pydantic import load_config
 
 logger = structlog.get_logger()
 
 
-def _atomic_torch_save(payload: dict[str, Any], path: Path) -> None:
-    """Write a restart checkpoint without exposing a partially written file."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(f"{path.suffix}.tmp")
-    torch.save(payload, temporary)
-    temporary.replace(path)
-
-
-def _register_hooks(
+def register_hooks(
     layers: list[nn.Module],
     attention_modules: list[nn.Module],
 ) -> tuple[
@@ -131,7 +124,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
         "seed": seed,
     }
 
-    per_sample: dict[str, list[torch.Tensor]] = {name: [] for name in LAMBDA_VARIANT_NAMES}
+    per_sample: dict[str, list[torch.Tensor]] = {name: [] for name in get_args(LambdaVariant)}
     sample_count = 0
     batches_processed = 0
 
@@ -150,7 +143,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
         )
 
     def save_checkpoint() -> None:
-        _atomic_torch_save(
+        atomic_torch_save(
             {
                 "signature": signature,
                 "per_sample": per_sample,
@@ -174,7 +167,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
     dataloader = setup_dataloader(cfg, tokenizer)
     layers, attention_modules = architecture_layers(model)
     num_layers = len(layers)
-    handles, residuals, attention_outputs = _register_hooks(layers, attention_modules)
+    handles, residuals, attention_outputs = register_hooks(layers, attention_modules)
     data_iterator = iter(dataloader)
     try:
         for _ in islice(data_iterator, batches_processed):
@@ -209,7 +202,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
                 ):
                     values.append(value.detach().cpu().double())
             batch_size = batch_values[0][0].shape[0]
-            for name, values in zip(LAMBDA_VARIANT_NAMES, batch_values, strict=True):
+            for name, values in zip(get_args(LambdaVariant), batch_values, strict=True):
                 per_sample[name].append(torch.stack(values, dim=1))
             sample_count += batch_size
             batches_processed = batch_index + 1
@@ -239,7 +232,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
     if batches_processed < batch_limit:
         raise RuntimeError(f"Dataset ended after {batches_processed} of {batch_limit} batches")
 
-    stacked = {name: torch.cat(per_sample[name], dim=0).numpy() for name in LAMBDA_VARIANT_NAMES}
+    stacked = {name: torch.cat(per_sample[name], dim=0).numpy() for name in get_args(LambdaVariant)}
     stats_path = output_dir / "forward_stats.npz"
     np.savez(
         stats_path,

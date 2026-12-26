@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from transformers import PreTrainedModel
 
 
-def _blank_positions(
+def blank_positions(
     base_embeds: torch.Tensor,
     positions: torch.Tensor,
 ) -> torch.Tensor:
@@ -65,7 +65,7 @@ def blankout_profile(
             min(start + position_batch_size, seq_len),
             device=device,
         )
-        perturbed = _blank_positions(base_embeds, positions)
+        perturbed = blank_positions(base_embeds, positions)
         mask = attention_mask.unsqueeze(0).expand(positions.shape[0], seq_len)
         # Target token y is held fixed across every perturbation.
         logits = (

@@ -15,7 +15,8 @@ from transformers import (
     Qwen2ForCausalLM,
 )
 
-from src.intervention.intervention import BetaScale, _attention_modules
+from src.intervention.intervention import BetaScale
+from src.models.architecture import attention_branch_modules
 
 # Tiny, offline, randomly-initialized -- no network access, no pretrained weights. Mirrors
 # falcon-rw-7b's architecture flags (alibi, non-parallel, non-new-decoder) at toy dimensions, so
@@ -195,7 +196,7 @@ def test_hooks_removed_after_exit() -> None:
     after_exit = model(x)
     assert torch.equal(baseline, after_exit)
     for block in model.transformer.blocks:
-        assert len(block.attn._forward_hooks) == 0
+        assert len(block.attn._forward_hooks) == 0  # noqa: SLF001
 
 
 def _tiny_falcon_model() -> FalconForCausalLM:
@@ -205,10 +206,10 @@ def _tiny_falcon_model() -> FalconForCausalLM:
 
 
 def test_falcon_rw_style_attention_modules_dispatch() -> None:
-    """_attention_modules resolves one real FalconAttention submodule per layer, in layer order."""
+    """attention_branch_modules resolves one real FalconAttention submodule per layer, in layer order."""
     model = _tiny_falcon_model()
 
-    modules = _attention_modules(model)
+    modules = attention_branch_modules(model)
 
     assert len(modules) == _TINY_FALCON_RW_CONFIG.num_hidden_layers
     assert modules == [layer.self_attention for layer in model.transformer.h]
@@ -251,13 +252,13 @@ def test_falcon_parallel_attn_variant_rejected() -> None:
     model = FalconForCausalLM(config).eval()
 
     with pytest.raises(NotImplementedError):
-        _attention_modules(model)
+        attention_branch_modules(model)
 
 
 def test_unsupported_model_type_rejected() -> None:
     """An architecture with no dispatch case (and no MPT-shaped duck-typed attributes) raises TypeError."""
     with pytest.raises(TypeError):
-        _attention_modules(cast("Any", nn.Linear(2, 2)))
+        attention_branch_modules(cast("Any", nn.Linear(2, 2)))
 
 
 def _tiny_bloom_model() -> BloomForCausalLM:
@@ -267,10 +268,10 @@ def _tiny_bloom_model() -> BloomForCausalLM:
 
 
 def test_bloom_attention_modules_dispatch_targets_dense_not_self_attention() -> None:
-    """_attention_modules resolves self_attention.dense (not self_attention itself) per layer for Bloom."""
+    """attention_branch_modules resolves self_attention.dense (not self_attention itself) per layer for Bloom."""
     model = _tiny_bloom_model()
 
-    modules = _attention_modules(model)
+    modules = attention_branch_modules(model)
 
     assert len(modules) == _TINY_BLOOM_CONFIG.n_layer
     assert modules == [cast("Any", layer.self_attention).dense for layer in model.transformer.h]
@@ -364,14 +365,14 @@ def test_bloom_slow_but_exact_tensor_parallel_path_rejected() -> None:
     model = BloomForCausalLM(config).eval()
 
     with pytest.raises(NotImplementedError):
-        _attention_modules(model)
+        attention_branch_modules(model)
 
 
 def test_qwen2_attention_modules_and_beta_one() -> None:
     """Qwen2 is hooked at self_attn, before the decoder layer's external residual addition."""
     model = Qwen2ForCausalLM(_TINY_QWEN2_CONFIG).eval()
     model.requires_grad_(requires_grad=False)
-    modules = _attention_modules(model)
+    modules = attention_branch_modules(model)
     assert modules == [layer.self_attn for layer in model.model.layers]
 
     input_ids = torch.randint(0, _TINY_QWEN2_CONFIG.vocab_size, (1, 6))

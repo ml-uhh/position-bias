@@ -110,7 +110,7 @@ class MptAttentionWrapper(MptAttention):  # type: ignore[misc]
         self.qk_count += 1
 
         if position_bias is not None:
-            if len(position_bias.shape) != 3:  # noqa: PLR2004
+            if len(position_bias.shape) != 3:
                 raise ValueError(
                     f"Expecting position_bias shape to be 3 dimensions, got {len(position_bias.shape)}",
                 )

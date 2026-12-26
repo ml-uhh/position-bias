@@ -1,11 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Run beta-scaling attention-branch interventions on FineWeb-Edu (n=256,
-# 1024 prompts, betas in {0.8, 1.0, 1.2}) across the 6 intervention models.
+# Run beta-scaling attention-branch interventions on FineWeb-Edu (n=256)
+# across the 6 intervention models using config/intervention.yaml.
+#
+# Each empirical YAML sets save_path: ./results/<dataset>/<length>/<model>;
+# intervention outputs are written under <save_path>/intervention/.
 #
 # RoPE report generation expects the corresponding forward stats bundle from
 # empirical.sh at results/fineweb-edu/256/<model>/forward/forward_stats.npz.
+
+INTERVENTION_CONFIG="config/intervention.yaml"
+
+run_dir_from_config() {
+  local rel="${1#config/empirical/*/}"
+  echo "results/${rel%.yaml}"
+}
 
 run_intervention_common() {
   local eval_config="$1"
@@ -16,57 +26,57 @@ run_intervention_common() {
   if [[ ! -f "${manifest}" ]]; then
     uv run -m src.intervention.make_manifest \
       --config "${eval_config}" \
-      --num-prompts 1024 \
-      --seed 42 \
-      --output "${manifest}"
+      --intervention-config "${INTERVENTION_CONFIG}"
   fi
   if [[ ! -f "${branch_stats}" ]]; then
     uv run -m src.intervention.shapley_baseline \
-      --config "${eval_config}" \
-      --manifest "${manifest}" \
-      --output "${branch_stats}"
+      --config "${eval_config}"
   fi
-  for beta in 0.8 1.0 1.2; do
-    local beta_dir="${root}/beta_${beta}"
-    if [[ ! -f "${beta_dir}/gradient_profile.pt" ]]; then
-      uv run -m src.intervention.beta_gradient \
-        --config "${eval_config}" \
-        --manifest "${manifest}" \
-        --beta "${beta}" \
-        --output-dir "${beta_dir}" \
-        --seed 42
-    fi
-  done
+  uv run -m src.intervention.beta_gradient \
+    --config "${eval_config}" \
+    --intervention-config "${INTERVENTION_CONFIG}"
 }
 
 run_alibi_intervention() {
   local eval_config="$1"
   local rollout_config="$2"
-  local root="$3"
+  local run_dir
+  run_dir="$(run_dir_from_config "${eval_config}")"
+  local root="${run_dir}/intervention"
   run_intervention_common "${eval_config}" "${root}"
+  if [[ -f "${root}/beta_results_metrics.json" ]]; then
+    echo "Skipping existing ALiBi intervention report: ${root}/beta_results_metrics.json"
+    return 0
+  fi
   uv run -m src.intervention.beta_report \
     --root "${root}" \
     --baseline-rollout-config "${rollout_config}" \
-    --branch-stats "${root}/baseline_branch_stats.pt"
+    --intervention-config "${INTERVENTION_CONFIG}"
 }
 
 run_rope_intervention() {
   local eval_config="$1"
-  local kernel_npz="$2"
-  local root="$3"
+  local run_dir
+  run_dir="$(run_dir_from_config "${eval_config}")"
+  local root="${run_dir}/intervention"
+  local kernel_npz="${run_dir}/forward/forward_stats.npz"
   run_intervention_common "${eval_config}" "${root}"
+  if [[ -f "${root}/beta_results_metrics.json" ]]; then
+    echo "Skipping existing RoPE intervention report: ${root}/beta_results_metrics.json"
+    return 0
+  fi
   uv run -m src.intervention.beta_report \
     --root "${root}" \
     --kernel-npz "${kernel_npz}" \
-    --branch-stats "${root}/baseline_branch_stats.pt"
+    --intervention-config "${INTERVENTION_CONFIG}"
 }
 
 # ALiBi models
-run_alibi_intervention config/empirical/alibi/fineweb-edu/256/bloom-7b1.yaml config/rollout/alibi/256/bloom-7b1.yaml results/intervention/bloom-7b1
-run_alibi_intervention config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml config/rollout/alibi/256/mpt-7b.yaml results/intervention/mpt-7b
-run_alibi_intervention config/empirical/alibi/fineweb-edu/256/falcon-rw-7b.yaml config/rollout/alibi/256/falcon-rw-7b.yaml results/intervention/falcon-rw-7b
+run_alibi_intervention config/empirical/alibi/fineweb-edu/256/bloom-7b1.yaml config/rollout/alibi/256/bloom-7b1.yaml
+run_alibi_intervention config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml config/rollout/alibi/256/mpt-7b.yaml
+run_alibi_intervention config/empirical/alibi/fineweb-edu/256/falcon-rw-7b.yaml config/rollout/alibi/256/falcon-rw-7b.yaml
 
 # RoPE models
-run_rope_intervention config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml results/fineweb-edu/256/qwen2.5-7b/forward/forward_stats.npz results/intervention/qwen2.5-7b
-run_rope_intervention config/empirical/rope/fineweb-edu/256/qwen3-8b-base.yaml results/fineweb-edu/256/qwen3-8b-base/forward/forward_stats.npz results/intervention/qwen3-8b-base
-run_rope_intervention config/empirical/rope/fineweb-edu/256/smollm3-3b-base.yaml results/fineweb-edu/256/smollm3-3b-base/forward/forward_stats.npz results/intervention/smollm3-3b-base
+run_rope_intervention config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml
+run_rope_intervention config/empirical/rope/fineweb-edu/256/qwen3-8b-base.yaml
+run_rope_intervention config/empirical/rope/fineweb-edu/256/smollm3-3b-base.yaml
