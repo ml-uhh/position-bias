@@ -1,14 +1,11 @@
 """
-Measure baseline branch geometry for a no-refit norm-Shapley beta intervention.
+Measure baseline branch geometry for a forward norm-Shapley beta intervention.
 
-The script uses only forward activations of the unmodified model.  For every
-prompt and layer it records the three scalar sufficient statistics
-``||r||^2``, ``||a||^2``, and ``<r,a>``.  They determine the norm-Shapley
-coefficient after a hypothetical attention-branch scaling ``a -> beta*a``
-without consulting an intervened influence profile.
+The script uses forward activations of the unmodified model.
+For every prompt and layer it records the three scalar sufficient statistics `||r||^2`, `||a||^2`, and `<r, a>`.
+These statistics determine the norm-Shapley coefficient after attention-branch scaling `a -> beta * a` from the unmodified model alone.
 """
 
-from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated
 
@@ -19,18 +16,11 @@ from transformers import PreTrainedModel
 import typer
 
 from src.intervention.intervention import load_causal_model
-from src.models.architecture import attention_branch_modules, decoder_blocks
 from src.util.configs import EvalConfig
+from src.util.hooks import BranchActivationCapture
 from src.util.pydantic import load_config
 
 logger = structlog.get_logger()
-
-
-def attention_tensor(output: torch.Tensor | tuple[torch.Tensor, ...]) -> torch.Tensor:
-    """Return the pre-residual attention branch from a supported hook output."""
-    if isinstance(output, tuple):
-        return output[0]
-    return output
 
 
 def capture_branch_statistics(
@@ -38,70 +28,21 @@ def capture_branch_statistics(
     input_ids: torch.Tensor,
     attention_mask: torch.Tensor,
 ) -> torch.Tensor:
-    """Return per-layer ``[||r||^2, ||a||^2, <r,a>]`` for one prompt."""
-    blocks = decoder_blocks(model)
-    attention_modules = attention_branch_modules(model)
-    residuals: dict[int, torch.Tensor] = {}
-    statistics: dict[int, torch.Tensor] = {}
-    handles: list[torch.utils.hooks.RemovableHandle] = []
-
-    def residual_hook(layer: int) -> Callable[[nn.Module, tuple[torch.Tensor, ...]], None]:
-        def hook(_module: nn.Module, inputs: tuple[torch.Tensor, ...]) -> None:
-            residuals[layer] = inputs[0].detach()
-
-        return hook
-
-    def attention_hook(
-        layer: int,
-    ) -> Callable[[nn.Module, object, torch.Tensor | tuple[torch.Tensor, ...]], None]:
-        def hook(
-            _module: nn.Module,
-            _inputs: object,
-            output: torch.Tensor | tuple[torch.Tensor, ...],
-        ) -> None:
-            residual = residuals.pop(layer).float()
-            attention = attention_tensor(output).detach().float()
-            if residual.shape != attention.shape:
-                raise ValueError(
-                    f"layer {layer}: residual shape {tuple(residual.shape)} does not match "
-                    f"attention shape {tuple(attention.shape)}",
-                )
-            statistics[layer] = torch.stack(
-                (
-                    torch.sum(residual * residual),
-                    torch.sum(attention * attention),
-                    torch.sum(residual * attention),
-                ),
-            ).cpu()
-
-        return hook
-
-    for layer, block in enumerate(blocks):
-        handles.append(block.register_forward_pre_hook(residual_hook(layer)))
-    for layer, attention_module in enumerate(attention_modules):
-        handles.append(attention_module.register_forward_hook(attention_hook(layer)))
-
-    try:
-        with torch.no_grad():
-            model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False)
-    finally:
-        for handle in handles:
-            handle.remove()
-
-    if residuals:
-        raise RuntimeError(
-            f"attention hooks did not consume residuals for layers {sorted(residuals)}"
-        )
-    return torch.stack([statistics[layer] for layer in range(len(blocks))]).to(torch.float64)
+    """Return per-layer `[||r||^2, ||a||^2, <r, a>]` for one prompt."""
+    with BranchActivationCapture.from_model(model) as capture, torch.no_grad():
+        model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False)
+        inner_products = capture.branch_inner_products()
+    if inner_products.shape[0] != 1:
+        raise ValueError(f"Expected single-prompt batch size 1, got {inner_products.shape[0]}.")
+    return inner_products[0]
 
 
 def shapley_lambdas_from_statistics(statistics: torch.Tensor, beta: float) -> torch.Tensor:
     """
-    Compute per-prompt, per-layer norm-Shapley coefficients at ``beta``.
+    Compute per-prompt, per-layer norm-Shapley coefficients at `beta`.
 
-    ``statistics`` has final dimension ``[r_sq, a_sq, dot]``.  The original
-    residual and attention directions are held fixed, making this a baseline
-    forward prediction rather than a recalibration on the intervened model.
+    The final dimension of `statistics` stores `[r_sq, a_sq, dot]`.
+    The original residual and attention directions remain fixed to compute the baseline forward prediction.
     """
     if beta <= 0:
         raise ValueError(f"beta must be positive, got {beta}")

@@ -4,12 +4,11 @@ import os
 from pathlib import Path
 import signal
 from types import FrameType
-from typing import Annotated, Any, Protocol, cast, get_args
+from typing import Annotated, Any, get_args
 
 import numpy as np
 import structlog
 import torch
-from torch import nn
 from tqdm import tqdm
 from transformers import enable_full_determinism
 import typer
@@ -20,35 +19,22 @@ from src.metrics.metrics import (
     RolloutVariant,
     compute_lambda_variants,
 )
-from src.models.architecture import architecture_layers, load_causal_lm
-from src.models.source_contributions import SourceContributionAttention
+from src.models.architecture import decoder_blocks, load_causal_lm
 from src.rollout.engine import rollout_last_rows
 from src.util.checkpoint import atomic_torch_save
 from src.util.configs import EvalConfig
+from src.util.hooks import TransportActivationCapture, row_normalize_with_identity
 from src.util.pydantic import load_config
 
 logger = structlog.get_logger()
 
-
-class ForwardSourceAttention(SourceContributionAttention, Protocol):
-    """Attention-wrapper interface needed by RoPE forward source measurement."""
-
-    def clear_source_projection_state(self) -> None:
-        """Release source vectors captured for the current sample."""
-        ...
-
-    def value_source_removal_scores(
-        self,
-        decompositions: list[tuple[torch.Tensor | None, torch.Tensor]],
-        query_chunk_size: int = 16,
-    ) -> list[torch.Tensor]:
-        """Calculate forward removal scores for each decomposition."""
-        ...
-
-
-HookOutput = torch.Tensor | tuple[torch.Tensor, ...]
-
-NORMALIZATION_EPSILON = 1e-30
+__all__ = [
+    "accumulate_mixed_kernel_sum",
+    "load_input_cache",
+    "main",
+    "row_normalize_with_identity",
+    "save_input_cache",
+]
 
 
 def save_input_cache(
@@ -79,18 +65,6 @@ def load_input_cache(
     if saved.get("signature") != signature:
         raise ValueError(f"Input cache does not match this run: {path}")
     return saved["batches"]
-
-
-def row_normalize_with_identity(scores: torch.Tensor) -> torch.Tensor:
-    """Row-normalize nonnegative scores, falling back to the identity row on zero sums."""
-    denominator = scores.sum(dim=-1, keepdim=True)
-    normalized = scores / denominator.clamp_min(NORMALIZATION_EPSILON)
-    zero_rows = denominator.squeeze(-1) <= NORMALIZATION_EPSILON
-    if torch.any(zero_rows):
-        batch_indices, query_indices = zero_rows.nonzero(as_tuple=True)
-        normalized[batch_indices, query_indices] = 0.0
-        normalized[batch_indices, query_indices, query_indices] = 1.0
-    return normalized
 
 
 def accumulate_mixed_kernel_sum(
@@ -187,8 +161,7 @@ def main(  # noqa: C901, PLR0912, PLR0915
     cache_path = input_cache or (output_dir / "tokenized_inputs.pt")
 
     model, tokenizer = load_causal_lm(cfg, eager_attention=True, wrap_attention=True)
-    layers, attention_modules = architecture_layers(model)
-    num_layers = len(layers)
+    num_layers = len(decoder_blocks(model))
     sequence_length = cfg.sequence_length
 
     run_signature = {
@@ -207,58 +180,6 @@ def main(  # noqa: C901, PLR0912, PLR0915
         "skip_batches": skip_batches,
     }
     cached_inputs = load_input_cache(cache_path, input_signature)
-
-    residual_inputs: list[torch.Tensor | None] = [None] * num_layers
-    attention_outputs: list[torch.Tensor | None] = [None] * num_layers
-    transport_scores: list[torch.Tensor | None] = [None] * num_layers
-    handles: list[torch.utils.hooks.RemovableHandle] = []
-
-    for layer_idx, (layer, attn_module) in enumerate(zip(layers, attention_modules, strict=True)):
-        wrapper = cast("ForwardSourceAttention", attn_module)
-        required = (
-            "capture_source_projection_state",
-            "value_source_removal_scores",
-            "clear_source_projection_state",
-        )
-        if not all(hasattr(wrapper, name) for name in required):
-            raise TypeError(
-                f"{type(wrapper).__name__} does not support forward source attribution",
-            )
-        wrapper.capture_source_projection_state = True
-
-        def capture_residual(
-            _module: nn.Module,
-            hook_args: tuple[Any, ...],
-            *,
-            index: int = layer_idx,
-        ) -> None:
-            residual_inputs[index] = hook_args[0]
-
-        def capture_attention_output(
-            _module: nn.Module,
-            _hook_args: tuple[Any, ...],
-            output: HookOutput,
-            *,
-            index: int = layer_idx,
-        ) -> None:
-            attention_output = output[0] if isinstance(output, tuple) else output
-            residual = residual_inputs[index]
-            if residual is None:
-                raise RuntimeError(f"Layer {index} residual was not captured")
-            residual_inputs[index] = residual.to(
-                attention_output.device, dtype=torch.float32
-            ).detach()
-            attention_outputs[index] = attention_output.detach()
-            layer_wrapper = cast("ForwardSourceAttention", attention_modules[index])
-            (attention_raw,) = layer_wrapper.value_source_removal_scores(
-                [(None, attention_output.float())],
-                query_chunk_size=query_chunk_size,
-            )
-            transport_scores[index] = row_normalize_with_identity(attention_raw).detach()
-            layer_wrapper.clear_source_projection_state()
-
-        handles.append(layer.register_forward_pre_hook(capture_residual))
-        handles.append(attn_module.register_forward_hook(capture_attention_output))
 
     mixed_kernel_sums = {
         name: torch.zeros(num_layers, sequence_length, sequence_length, dtype=torch.float64)
@@ -320,109 +241,99 @@ def main(  # noqa: C901, PLR0912, PLR0915
 
     source_iterator = None
     try:
-        if len(cached_inputs) < num_batches:
-            source_iterator = iter(setup_dataloader(cfg, tokenizer))
-            source_skip = skip_batches + len(cached_inputs)
-            for _ in tqdm(range(source_skip), desc="Skipping cached corpus samples"):
-                try:
-                    next(source_iterator)
-                except StopIteration:
-                    source_iterator = None
-                    break
-        progress = tqdm(
-            range(batches_processed, num_batches),
-            initial=batches_processed,
-            total=num_batches,
-            desc="Corpus samples",
-        )
-        for batch_index in progress:
-            if batch_index < len(cached_inputs):
-                inputs = cached_inputs[batch_index]
-            else:
-                if source_iterator is None:
-                    break
-                try:
-                    inputs = next(source_iterator)
-                except StopIteration:
-                    break
-                cached_inputs.append(
-                    {key: value.detach().cpu() for key, value in inputs.items()},
-                )
-            residual_inputs[:] = [None] * num_layers
-            attention_outputs[:] = [None] * num_layers
-            transport_scores[:] = [None] * num_layers
-            with torch.inference_mode():
-                model(
-                    input_ids=inputs["input_ids"].to(model.device),
-                    attention_mask=inputs["attention_mask"].to(model.device),
-                    use_cache=False,
-                )
-
-            score_values = [value for value in transport_scores if value is not None]
-            if len(score_values) != num_layers:
-                raise RuntimeError("Not all projected attention kernels were captured")
-            rollout_device = score_values[0].device
-            transport_kernels = torch.stack(
-                [value.to(rollout_device) for value in score_values],
-                dim=1,
-            ).float()
-            batch_size = transport_kernels.shape[0]
-            transport_kernel_sum += transport_kernels.detach().cpu().double().sum(dim=0)
-
-            if not kernel_only:
-                lambda_layers: list[list[torch.Tensor]] = [[], []]
-                for residual, attention_output in zip(
-                    residual_inputs, attention_outputs, strict=True
-                ):
-                    if residual is None or attention_output is None:
-                        raise RuntimeError("Layer state missing while computing lambda")
-                    for values, value in zip(
-                        lambda_layers,
-                        compute_lambda_variants(
-                            residual.to(rollout_device),
-                            attention_output.to(rollout_device),
-                        ),
-                        strict=True,
-                    ):
-                        values.append(value)
-
-                stacked_lambdas = {
-                    name: torch.stack(values, dim=1)
-                    for name, values in zip(get_args(LambdaVariant), lambda_layers, strict=True)
-                }
-                for name, batch_lambda in stacked_lambdas.items():
-                    per_sample_lambdas[name].append(batch_lambda.detach().cpu().double())
-                    accumulate_mixed_kernel_sum(
-                        mixed_kernel_sums[name],
-                        transport_kernels,
-                        batch_lambda,
+        with TransportActivationCapture.from_model(
+            model,
+            query_chunk_size=query_chunk_size,
+        ) as capture:
+            if len(cached_inputs) < num_batches:
+                source_iterator = iter(setup_dataloader(cfg, tokenizer))
+                source_skip = skip_batches + len(cached_inputs)
+                for _ in tqdm(range(source_skip), desc="Skipping cached corpus samples"):
+                    try:
+                        next(source_iterator)
+                    except StopIteration:
+                        source_iterator = None
+                        break
+            progress = tqdm(
+                range(batches_processed, num_batches),
+                initial=batches_processed,
+                total=num_batches,
+                desc="Corpus samples",
+            )
+            for batch_index in progress:
+                if batch_index < len(cached_inputs):
+                    inputs = cached_inputs[batch_index]
+                else:
+                    if source_iterator is None:
+                        break
+                    try:
+                        inputs = next(source_iterator)
+                    except StopIteration:
+                        break
+                    cached_inputs.append(
+                        {key: value.detach().cpu() for key, value in inputs.items()},
+                    )
+                capture.clear()
+                with torch.inference_mode():
+                    model(
+                        input_ids=inputs["input_ids"].to(model.device),
+                        attention_mask=inputs["attention_mask"].to(model.device),
+                        use_cache=False,
                     )
 
-                reference_lambda = stacked_lambdas["norm_shapley"]
-                variant_lambdas = {
-                    "attention_only": torch.ones_like(reference_lambda),
-                    "fixed_half": torch.full_like(reference_lambda, 0.5),
-                    **stacked_lambdas,
-                }
-                cpu_transport_kernels = transport_kernels.detach().cpu().double().numpy()
-                for name, batch_lambda in variant_lambdas.items():
-                    cpu_profiles = rollout_last_rows(
-                        cpu_transport_kernels,
-                        lambdas=batch_lambda.detach().cpu().double().numpy(),
-                    )
-                    profile_sums[name] += torch.from_numpy(cpu_profiles.sum(axis=0))
+                transport_kernels = capture.transport_kernels()
+                rollout_device = transport_kernels.device
+                batch_size = transport_kernels.shape[0]
+                transport_kernel_sum += transport_kernels.detach().cpu().double().sum(dim=0)
 
-            sample_count += batch_size
-            batches_processed += 1
-            if checkpoint_every and batches_processed % checkpoint_every == 0:
-                save_checkpoint()
-            if stop_requested:
-                save_checkpoint()
-                break
+                if not kernel_only:
+                    lambda_layers: list[list[torch.Tensor]] = [[], []]
+                    for residual, attention_output in capture.layer_pairs():
+                        for values, value in zip(
+                            lambda_layers,
+                            compute_lambda_variants(
+                                residual.to(rollout_device),
+                                attention_output.to(rollout_device),
+                            ),
+                            strict=True,
+                        ):
+                            values.append(value)
+
+                    stacked_lambdas = {
+                        name: torch.stack(values, dim=1)
+                        for name, values in zip(get_args(LambdaVariant), lambda_layers, strict=True)
+                    }
+                    for name, batch_lambda in stacked_lambdas.items():
+                        per_sample_lambdas[name].append(batch_lambda.detach().cpu().double())
+                        accumulate_mixed_kernel_sum(
+                            mixed_kernel_sums[name],
+                            transport_kernels,
+                            batch_lambda,
+                        )
+
+                    reference_lambda = stacked_lambdas["norm_shapley"]
+                    variant_lambdas = {
+                        "attention_only": torch.ones_like(reference_lambda),
+                        "fixed_half": torch.full_like(reference_lambda, 0.5),
+                        **stacked_lambdas,
+                    }
+                    cpu_transport_kernels = transport_kernels.detach().cpu().double().numpy()
+                    for name, batch_lambda in variant_lambdas.items():
+                        cpu_profiles = rollout_last_rows(
+                            cpu_transport_kernels,
+                            lambdas=batch_lambda.detach().cpu().double().numpy(),
+                        )
+                        profile_sums[name] += torch.from_numpy(cpu_profiles.sum(axis=0))
+
+                sample_count += batch_size
+                batches_processed += 1
+                if checkpoint_every and batches_processed % checkpoint_every == 0:
+                    save_checkpoint()
+                if stop_requested:
+                    save_checkpoint()
+                    break
     finally:
         close_dataloader_iterator(source_iterator)
-        for handle in handles:
-            handle.remove()
 
     if stop_requested:
         logger.info(

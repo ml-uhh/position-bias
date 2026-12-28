@@ -19,7 +19,6 @@ from transformers import (
 
 from src.forward import alibi as alibi_forward
 from src.metrics.metrics import compute_lambda_variants, normalized_wasserstein_1
-from src.models.architecture import architecture_layers
 from src.rollout import approximations, main as rollout_cli
 from src.rollout.attention import (
     AttentionConfig,
@@ -57,6 +56,7 @@ from src.rollout.mask import (
 )
 from src.rollout.positional_encoding import compute_alibi_scores
 from src.util.configs import EvalConfig, HFModelConfig
+from src.util.hooks import BranchActivationCapture
 from src.util.profiles import load_measured_profile, normalize_profile
 from src.util.pydantic import load_config, save_config
 
@@ -316,19 +316,14 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
 ) -> None:
     """Test ALiBi hook capture, checkpoint resume, and pure-CPU rollout modes."""
     for model in (_tiny_bloom(), _tiny_falcon(), _tiny_mpt()):
-        layers, attn_modules = architecture_layers(model)
-        handles, residuals, attn_outputs = alibi_forward.register_hooks(layers, attn_modules)
-        try:
+        with BranchActivationCapture.from_model(model) as capture:
             with torch.inference_mode():
                 model(
                     input_ids=torch.tensor([[1, 2, 3, 4]]),
                     attention_mask=torch.ones(1, 4, dtype=torch.long),
                 )
-            assert all(t is not None for t in residuals)
-            assert all(t is not None for t in attn_outputs)
-        finally:
-            for handle in handles:
-                handle.remove()
+            pairs = capture.layer_pairs()
+            assert len(pairs) == capture.num_layers
 
     run_dir = tmp_path / "alibi_run"
     model = _tiny_bloom()

@@ -1,6 +1,7 @@
 """Shared transformer architecture dispatch and causal LM loading helpers."""
 
-from typing import TYPE_CHECKING, Any, cast
+from collections.abc import Callable, Iterable
+from typing import TYPE_CHECKING
 
 import structlog
 import torch
@@ -11,10 +12,22 @@ from transformers import (
     PreTrainedModel,
     PreTrainedTokenizer,
 )
-from transformers.models.bloom.modeling_bloom import BloomForCausalLM
-from transformers.models.falcon.modeling_falcon import FalconForCausalLM
-from transformers.models.mpt.modeling_mpt import MptForCausalLM
+from transformers.models.bloom.modeling_bloom import BloomBlock, BloomForCausalLM
+from transformers.models.falcon.modeling_falcon import (
+    FalconDecoderLayer,
+    FalconForCausalLM,
+)
+from transformers.models.mpt.modeling_mpt import MptBlock, MptForCausalLM
+from transformers.models.qwen2.modeling_qwen2 import Qwen2DecoderLayer, Qwen2ForCausalLM
+from transformers.models.qwen3.modeling_qwen3 import Qwen3DecoderLayer, Qwen3ForCausalLM
+from transformers.models.smollm3.modeling_smollm3 import (
+    SmolLM3DecoderLayer,
+    SmolLM3ForCausalLM,
+)
 
+from src.models.qwen2 import Qwen2AttentionWrapper
+from src.models.qwen3 import Qwen3AttentionWrapper
+from src.models.smollm3 import SmolLM3AttentionWrapper
 from src.models.wrap import wrap_attention_layers
 from src.util.causal_mask import disable_causal_mask
 
@@ -23,62 +36,115 @@ if TYPE_CHECKING:
 
 logger = structlog.get_logger()
 
+RopeAttentionWrapper = Qwen2AttentionWrapper | Qwen3AttentionWrapper | SmolLM3AttentionWrapper
+
+
+def _collect_layers[BlockT: nn.Module](
+    raw_blocks: Iterable[nn.Module],
+    block_type: type[BlockT],
+    extract_attention: Callable[[BlockT], nn.Module],
+) -> tuple[list[nn.Module], list[nn.Module]]:
+    blocks: list[nn.Module] = []
+    attention_modules: list[nn.Module] = []
+    for block in raw_blocks:
+        assert isinstance(block, block_type)
+        blocks.append(block)
+        attention_modules.append(extract_attention(block))
+    return blocks, attention_modules
+
 
 def architecture_layers(model: nn.Module) -> tuple[list[nn.Module], list[nn.Module]]:
     """
-    Return ``(decoder_blocks, attention_branch_modules)`` for supported architectures.
+    Return `(decoder_blocks, attention_branch_modules)` for supported architectures.
 
-    Each returned attention module outputs the pre-residual attention branch tensor
-    immediately before the residual addition (e.g., ``self_attention.dense`` for
-    Bloom, where the parent ``BloomAttention`` adds the residual internally).
+    Each returned attention module outputs the pre-residual attention branch tensor immediately before the residual addition (for Bloom, `self_attention.dense` runs before `BloomAttention` adds the residual internally).
     """
     match model:
         case MptForCausalLM():
-            blocks = list(model.transformer.blocks)
-            return blocks, [cast("nn.Module", getattr(block, "attn")) for block in blocks]  # noqa: B009
+            return _collect_layers(model.transformer.blocks, MptBlock, lambda block: block.attn)
         case FalconForCausalLM():
             if model.config.new_decoder_architecture or model.config.parallel_attn:
                 raise NotImplementedError(
-                    "This module only supports Falcon's non-parallel, non-new-decoder-architecture "
-                    "variant (e.g. falcon-rw-7b), where the residual add happens outside "
-                    "self_attention; got new_decoder_architecture="
-                    f"{model.config.new_decoder_architecture}, parallel_attn={model.config.parallel_attn}.",
+                    f"Only Falcon's non-parallel, standard-decoder architecture variant (such as falcon-rw-7b) is supported; got new_decoder_architecture={model.config.new_decoder_architecture}, parallel_attn={model.config.parallel_attn}."
                 )
-            blocks = list(model.transformer.h)
-            return blocks, [
-                cast("nn.Module", getattr(layer, "self_attention"))  # noqa: B009
-                for layer in blocks
-            ]
+            return _collect_layers(
+                model.transformer.h,
+                FalconDecoderLayer,
+                lambda layer: layer.self_attention,
+            )
         case BloomForCausalLM():
             if model.config.pretraining_tp > 1 and model.config.slow_but_exact:
                 raise NotImplementedError(
-                    "Only Bloom's default dense-projection path is supported; "
-                    "pretraining_tp>1 with slow_but_exact bypasses self_attention.dense with a "
-                    "manual tensor-parallel sum.",
+                    "Only Bloom's default dense-projection path is supported; pretraining_tp > 1 with slow_but_exact bypasses self_attention.dense."
                 )
-            blocks = list(model.transformer.h)
-            return blocks, [
-                cast("nn.Module", getattr(block, "self_attention").dense)  # noqa: B009
-                for block in blocks
-            ]
-        case _ if hasattr(model, "model") and hasattr(model.model, "layers"):
-            blocks = cast("list[nn.Module]", list(cast("Any", model.model).layers))
-            if not blocks or not all(hasattr(block, "self_attn") for block in blocks):
-                raise TypeError(
-                    f"{type(model)} exposes model.layers but not one self_attn module per layer",
-                )
-            return blocks, [
-                cast("nn.Module", getattr(block, "self_attn"))  # noqa: B009
-                for block in blocks
-            ]
-        case _ if hasattr(model, "transformer") and hasattr(model.transformer, "blocks"):
-            blocks = cast("list[nn.Module]", list(cast("Any", model.transformer).blocks))
-            return blocks, [
-                cast("nn.Module", getattr(block, "attn"))  # noqa: B009
-                for block in blocks
-            ]
+            return _collect_layers(
+                model.transformer.h,
+                BloomBlock,
+                lambda block: block.self_attention.dense,
+            )
+        case Qwen2ForCausalLM():
+            return _collect_layers(
+                model.model.layers,
+                Qwen2DecoderLayer,
+                lambda layer: layer.self_attn,
+            )
+        case Qwen3ForCausalLM():
+            return _collect_layers(
+                model.model.layers,
+                Qwen3DecoderLayer,
+                lambda layer: layer.self_attn,
+            )
+        case SmolLM3ForCausalLM():
+            return _collect_layers(
+                model.model.layers,
+                SmolLM3DecoderLayer,
+                lambda layer: layer.self_attn,
+            )
         case _:
-            raise TypeError(f"This module does not support {type(model)}")
+            raise TypeError(f"Unsupported model architecture: {type(model).__name__}.")
+
+
+def source_attention_wrappers(
+    model: nn.Module,
+) -> tuple[list[nn.Module], list[RopeAttentionWrapper]]:
+    """Return `(decoder_blocks, attention_wrappers)` for wrapped RoPE models."""
+    blocks: list[nn.Module] = []
+    wrappers: list[RopeAttentionWrapper] = []
+    match model:
+        case Qwen2ForCausalLM():
+            for layer in model.model.layers:
+                assert isinstance(layer, Qwen2DecoderLayer)
+                if not isinstance(layer.self_attn, Qwen2AttentionWrapper):
+                    raise TypeError(
+                        f"Expected Qwen2AttentionWrapper on Qwen2DecoderLayer, got {type(layer.self_attn).__name__}."
+                    )
+                blocks.append(layer)
+                wrappers.append(layer.self_attn)
+            return blocks, wrappers
+        case Qwen3ForCausalLM():
+            for layer in model.model.layers:
+                assert isinstance(layer, Qwen3DecoderLayer)
+                if not isinstance(layer.self_attn, Qwen3AttentionWrapper):
+                    raise TypeError(
+                        f"Expected Qwen3AttentionWrapper on Qwen3DecoderLayer, got {type(layer.self_attn).__name__}."
+                    )
+                blocks.append(layer)
+                wrappers.append(layer.self_attn)
+            return blocks, wrappers
+        case SmolLM3ForCausalLM():
+            for layer in model.model.layers:
+                assert isinstance(layer, SmolLM3DecoderLayer)
+                if not isinstance(layer.self_attn, SmolLM3AttentionWrapper):
+                    raise TypeError(
+                        f"Expected SmolLM3AttentionWrapper on SmolLM3DecoderLayer, got {type(layer.self_attn).__name__}."
+                    )
+                blocks.append(layer)
+                wrappers.append(layer.self_attn)
+            return blocks, wrappers
+        case _:
+            raise TypeError(
+                f"{type(model).__name__} does not support wrapped source-projection capture."
+            )
 
 
 def decoder_blocks(model: nn.Module) -> list[nn.Module]:
@@ -98,7 +164,7 @@ def load_causal_lm(
     wrap_attention: bool = False,
     validate_architecture: bool = False,
 ) -> tuple[PreTrainedModel, PreTrainedTokenizer]:
-    """Load an eval-mode causal LM and tokenizer from an ``EvalConfig``."""
+    """Load an eval-mode causal LM and tokenizer from an `EvalConfig`."""
     model_config = eval_config.hf_model_config
     logger.info("Loading model and tokenizer", model_id=model_config.model_id)
     tokenizer = AutoTokenizer.from_pretrained(

@@ -1,0 +1,383 @@
+"""Centralized typed forward hooks for activation capture, transport kernels, and branch scaling."""
+
+from collections.abc import Sequence
+from types import TracebackType
+from typing import Self
+
+import einops
+from jaxtyping import Float
+import torch
+from torch import Tensor, nn
+
+from src.models.architecture import (
+    RopeAttentionWrapper,
+    architecture_layers,
+    attention_branch_modules,
+    source_attention_wrappers,
+)
+
+NORMALIZATION_EPSILON = 1e-30
+HookOutput = Tensor | tuple[Tensor, ...]
+
+
+def extract_attention_tensor(output: HookOutput) -> Float[Tensor, "batch seq hidden"]:
+    """Return the pre-residual attention branch tensor from a hook output."""
+    if isinstance(output, tuple):
+        return output[0]
+    return output
+
+
+def row_normalize_with_identity(
+    scores: Float[Tensor, "batch query key"],
+) -> Float[Tensor, "batch query key"]:
+    """Normalize nonnegative score rows and assign identity rows where a row sums near zero."""
+    denominator = einops.reduce(scores, "batch query key -> batch query 1", "sum")
+    normalized = scores / denominator.clamp_min(NORMALIZATION_EPSILON)
+    zero_rows = (
+        einops.rearrange(denominator, "batch query 1 -> batch query") <= NORMALIZATION_EPSILON
+    )
+    if torch.any(zero_rows):
+        batch_indices, query_indices = zero_rows.nonzero(as_tuple=True)
+        normalized[batch_indices, query_indices] = 0.0
+        normalized[batch_indices, query_indices, query_indices] = 1.0
+    return normalized
+
+
+class BranchActivationCapture:
+    """Capture per-layer pre-residual inputs and attention-branch outputs via forward hooks."""
+
+    def __init__(
+        self,
+        *,
+        decoder_layers: Sequence[nn.Module],
+        attention_modules: Sequence[nn.Module],
+    ) -> None:
+        """Store matched decoder layers and attention-branch submodules for hook registration."""
+        if not decoder_layers:
+            raise ValueError("decoder_layers must be non-empty.")
+        if len(decoder_layers) != len(attention_modules):
+            raise ValueError(
+                f"Expected equal numbers of decoder layers and attention modules, got {len(decoder_layers)} and {len(attention_modules)}."
+            )
+        self._decoder_layers = list(decoder_layers)
+        self._attention_modules = list(attention_modules)
+        self._handles: list[torch.utils.hooks.RemovableHandle] = []
+        self._residuals: list[Float[Tensor, "batch seq hidden"] | None] = [None] * len(
+            self._decoder_layers
+        )
+        self._attention_outputs: list[Float[Tensor, "batch seq hidden"] | None] = [None] * len(
+            self._decoder_layers
+        )
+
+    @classmethod
+    def from_model(cls, model: nn.Module) -> Self:
+        """Create a branch capture context resolved from a supported causal LM."""
+        decoder_layers, attention_modules = architecture_layers(model)
+        return cls(decoder_layers=decoder_layers, attention_modules=attention_modules)
+
+    @property
+    def num_layers(self) -> int:
+        """Return the number of hooked decoder layers."""
+        return len(self._decoder_layers)
+
+    def clear(self) -> None:
+        """Release all captured tensors for the current batch."""
+        self._residuals = [None] * self.num_layers
+        self._attention_outputs = [None] * self.num_layers
+
+    def open(self) -> Self:
+        """Register pre-hooks on decoder layers and forward hooks on attention submodules."""
+        if self._handles:
+            raise RuntimeError("BranchActivationCapture hooks are already registered.")
+        self.clear()
+        for layer_idx, (layer, attention_module) in enumerate(
+            zip(self._decoder_layers, self._attention_modules, strict=True),
+        ):
+
+            def capture_residual(
+                _module: nn.Module,
+                args: tuple[object, ...],
+                *,
+                index: int = layer_idx,
+            ) -> None:
+                residual = args[0]
+                if not isinstance(residual, Tensor):
+                    raise TypeError(
+                        f"Layer {index} decoder input must be a Tensor, got {type(residual).__name__}."
+                    )
+                self._residuals[index] = residual.detach()
+
+            def capture_attention(
+                _module: nn.Module,
+                _args: tuple[object, ...],
+                output: HookOutput,
+                *,
+                index: int = layer_idx,
+            ) -> None:
+                self._attention_outputs[index] = extract_attention_tensor(output).detach()
+
+            self._handles.append(layer.register_forward_pre_hook(capture_residual))
+            self._handles.append(attention_module.register_forward_hook(capture_attention))
+        return self
+
+    def close(self) -> None:
+        """Remove all registered hooks and release captured tensors."""
+        for handle in self._handles:
+            handle.remove()
+        self._handles.clear()
+        self.clear()
+
+    def layer_pairs(
+        self,
+    ) -> list[tuple[Float[Tensor, "batch seq hidden"], Float[Tensor, "batch seq hidden"]]]:
+        """Return validated `(residual, attention_output)` pairs in layer order."""
+        pairs: list[tuple[Float[Tensor, "batch seq hidden"], Float[Tensor, "batch seq hidden"]]] = []
+        for layer_idx, (residual, attention_output) in enumerate(
+            zip(self._residuals, self._attention_outputs, strict=True),
+        ):
+            if residual is None or attention_output is None:
+                raise RuntimeError(f"Layer {layer_idx} activation pair was not captured.")
+            if residual.shape != attention_output.shape:
+                raise ValueError(
+                    f"Layer {layer_idx} residual shape {tuple(residual.shape)} differs from attention shape {tuple(attention_output.shape)}."
+                )
+            pairs.append((residual, attention_output))
+        return pairs
+
+    def branch_inner_products(self) -> Float[Tensor, "batch layers 3"]:
+        """Return per-sample, per-layer `[||r||^2, ||a||^2, <r, a>]` in CPU float64."""
+        per_layer: list[Float[Tensor, "batch 3"]] = []
+        for residual, attention_output in self.layer_pairs():
+            residual_f32 = residual.to(device=attention_output.device, dtype=torch.float32)
+            attention_f32 = attention_output.to(dtype=torch.float32)
+            r_sq = einops.reduce(residual_f32 * residual_f32, "batch seq hidden -> batch", "sum")
+            a_sq = einops.reduce(attention_f32 * attention_f32, "batch seq hidden -> batch", "sum")
+            dot = einops.reduce(residual_f32 * attention_f32, "batch seq hidden -> batch", "sum")
+            per_layer.append(torch.stack((r_sq, a_sq, dot), dim=-1).cpu())
+        return torch.stack(per_layer, dim=1).to(dtype=torch.float64)
+
+    def __enter__(self) -> Self:
+        """Register hooks for the duration of the context."""
+        return self.open()
+
+    def __exit__(
+        self,
+        _exc_type: type[BaseException] | None,
+        _exc_value: BaseException | None,
+        _traceback: TracebackType | None,
+    ) -> None:
+        """Remove hooks and clear captured tensors when exiting the context."""
+        self.close()
+
+
+class TransportActivationCapture:
+    """Capture branch activations and projected RoPE transport kernels via forward hooks."""
+
+    def __init__(
+        self,
+        *,
+        decoder_layers: Sequence[nn.Module],
+        attention_wrappers: Sequence[RopeAttentionWrapper],
+        query_chunk_size: int,
+    ) -> None:
+        """Store matched decoder layers, RoPE wrappers, and chunk size for transport capture."""
+        if query_chunk_size < 1:
+            raise ValueError(f"query_chunk_size must be positive, got {query_chunk_size}.")
+        if not decoder_layers:
+            raise ValueError("decoder_layers must be non-empty.")
+        if len(decoder_layers) != len(attention_wrappers):
+            raise ValueError(
+                f"Expected equal numbers of decoder layers and attention wrappers, got {len(decoder_layers)} and {len(attention_wrappers)}."
+            )
+        self._decoder_layers = list(decoder_layers)
+        self._attention_wrappers = list(attention_wrappers)
+        self._query_chunk_size = query_chunk_size
+        self._handles: list[torch.utils.hooks.RemovableHandle] = []
+        self._residuals: list[Float[Tensor, "batch seq hidden"] | None] = [None] * len(
+            self._decoder_layers
+        )
+        self._attention_outputs: list[Float[Tensor, "batch seq hidden"] | None] = [None] * len(
+            self._decoder_layers
+        )
+        self._transport_scores: list[Float[Tensor, "batch seq seq"] | None] = [None] * len(
+            self._decoder_layers
+        )
+
+    @classmethod
+    def from_model(cls, model: nn.Module, *, query_chunk_size: int) -> Self:
+        """Create a transport capture context resolved from a wrapped RoPE model."""
+        decoder_layers, attention_wrappers = source_attention_wrappers(model)
+        return cls(
+            decoder_layers=decoder_layers,
+            attention_wrappers=attention_wrappers,
+            query_chunk_size=query_chunk_size,
+        )
+
+    @property
+    def num_layers(self) -> int:
+        """Return the number of hooked decoder layers."""
+        return len(self._decoder_layers)
+
+    def clear(self) -> None:
+        """Release all captured tensors for the current batch."""
+        self._residuals = [None] * self.num_layers
+        self._attention_outputs = [None] * self.num_layers
+        self._transport_scores = [None] * self.num_layers
+
+    def open(self) -> Self:
+        """Enable wrapper source-projection capture and register layer hooks."""
+        if self._handles:
+            raise RuntimeError("TransportActivationCapture hooks are already registered.")
+        self.clear()
+        for layer_idx, (layer, wrapper) in enumerate(
+            zip(self._decoder_layers, self._attention_wrappers, strict=True),
+        ):
+            wrapper.capture_source_projection_state = True
+
+            def capture_residual(
+                _module: nn.Module,
+                args: tuple[object, ...],
+                *,
+                index: int = layer_idx,
+            ) -> None:
+                residual = args[0]
+                if not isinstance(residual, Tensor):
+                    raise TypeError(
+                        f"Layer {index} decoder input must be a Tensor, got {type(residual).__name__}."
+                    )
+                self._residuals[index] = residual.detach()
+
+            def capture_transport(
+                _module: nn.Module,
+                _args: tuple[object, ...],
+                output: HookOutput,
+                *,
+                index: int = layer_idx,
+                layer_wrapper: RopeAttentionWrapper = wrapper,
+            ) -> None:
+                attention_output = extract_attention_tensor(output)
+                residual = self._residuals[index]
+                if residual is None:
+                    raise RuntimeError(f"Layer {index} residual was not captured.")
+                try:
+                    self._residuals[index] = residual.to(
+                        device=attention_output.device,
+                        dtype=torch.float32,
+                    ).detach()
+                    self._attention_outputs[index] = attention_output.detach()
+                    (attention_raw,) = layer_wrapper.value_source_removal_scores(
+                        [(None, attention_output.float())],
+                        query_chunk_size=self._query_chunk_size,
+                    )
+                    self._transport_scores[index] = row_normalize_with_identity(
+                        attention_raw
+                    ).detach()
+                finally:
+                    layer_wrapper.clear_source_projection_state()
+
+            self._handles.append(layer.register_forward_pre_hook(capture_residual))
+            self._handles.append(wrapper.register_forward_hook(capture_transport))
+        return self
+
+    def close(self) -> None:
+        """Remove hooks, disable wrapper projection capture, and release all transient tensors."""
+        for handle in self._handles:
+            handle.remove()
+        self._handles.clear()
+        for wrapper in self._attention_wrappers:
+            wrapper.capture_source_projection_state = False
+            wrapper.clear_source_projection_state()
+        self.clear()
+
+    def layer_pairs(
+        self,
+    ) -> list[tuple[Float[Tensor, "batch seq hidden"], Float[Tensor, "batch seq hidden"]]]:
+        """Return validated `(residual, attention_output)` pairs in layer order."""
+        pairs: list[tuple[Float[Tensor, "batch seq hidden"], Float[Tensor, "batch seq hidden"]]] = []
+        for layer_idx, (residual, attention_output) in enumerate(
+            zip(self._residuals, self._attention_outputs, strict=True),
+        ):
+            if residual is None or attention_output is None:
+                raise RuntimeError(f"Layer {layer_idx} activation pair was not captured.")
+            pairs.append((residual, attention_output))
+        return pairs
+
+    def transport_kernels(self) -> Float[Tensor, "batch layers seq seq"]:
+        """Return stacked row-normalized transport kernels across all layers."""
+        score_values = [value for value in self._transport_scores if value is not None]
+        if len(score_values) != self.num_layers:
+            raise RuntimeError("Projected attention kernels are missing for one or more layers.")
+        target_device = score_values[0].device
+        return torch.stack([value.to(target_device) for value in score_values], dim=1).float()
+
+    def __enter__(self) -> Self:
+        """Enable projection capture and register hooks for the duration of the context."""
+        return self.open()
+
+    def __exit__(
+        self,
+        _exc_type: type[BaseException] | None,
+        _exc_value: BaseException | None,
+        _traceback: TracebackType | None,
+    ) -> None:
+        """Disable projection capture, remove hooks, and clear transient tensors."""
+        self.close()
+
+
+class AttentionScaleHook:
+    """Scale each hooked attention module's pre-residual output tensor differentiably by `beta`."""
+
+    def __init__(
+        self,
+        *,
+        attention_modules: Sequence[nn.Module],
+        beta: float,
+    ) -> None:
+        """Store attention submodules and scale factor for hook registration."""
+        if not attention_modules:
+            raise ValueError("attention_modules must be non-empty.")
+        self._attention_modules = list(attention_modules)
+        self.beta = beta
+        self._handles: list[torch.utils.hooks.RemovableHandle] = []
+
+    @classmethod
+    def from_model(cls, model: nn.Module, *, beta: float) -> Self:
+        """Create a scaling hook context resolved from a supported causal LM."""
+        return cls(attention_modules=attention_branch_modules(model), beta=beta)
+
+    def _scale_output(
+        self,
+        _module: nn.Module,
+        _input_data: tuple[object, ...],
+        output: HookOutput,
+    ) -> HookOutput:
+        if isinstance(output, tuple):
+            return (self.beta * output[0], *output[1:])
+        return self.beta * output
+
+    def open(self) -> Self:
+        """Register scaling forward hooks on every target attention module."""
+        if self._handles:
+            raise RuntimeError("AttentionScaleHook hooks are already registered.")
+        for attention_module in self._attention_modules:
+            self._handles.append(attention_module.register_forward_hook(self._scale_output))
+        return self
+
+    def close(self) -> None:
+        """Remove all registered scaling hooks."""
+        for handle in self._handles:
+            handle.remove()
+        self._handles.clear()
+
+    def __enter__(self) -> Self:
+        """Register scaling hooks for the duration of the context."""
+        return self.open()
+
+    def __exit__(
+        self,
+        _exc_type: type[BaseException] | None,
+        _exc_value: BaseException | None,
+        _traceback: TracebackType | None,
+    ) -> None:
+        """Remove scaling hooks when exiting the context."""
+        self.close()

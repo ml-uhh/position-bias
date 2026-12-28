@@ -10,58 +10,19 @@ from typing import Annotated, get_args
 import numpy as np
 import structlog
 import torch
-from torch import nn
 from tqdm import tqdm
 from transformers import enable_full_determinism
 import typer
 
 from src.dataset_wrapper import close_dataloader_iterator, setup_dataloader
 from src.metrics.metrics import LambdaVariant, compute_lambda_variants
-from src.models.architecture import architecture_layers, load_causal_lm
+from src.models.architecture import load_causal_lm
 from src.util.checkpoint import atomic_torch_save
 from src.util.configs import EvalConfig
+from src.util.hooks import BranchActivationCapture
 from src.util.pydantic import load_config
 
 logger = structlog.get_logger()
-
-
-def register_hooks(
-    layers: list[nn.Module],
-    attention_modules: list[nn.Module],
-) -> tuple[
-    list[torch.utils.hooks.RemovableHandle],
-    list[torch.Tensor | None],
-    list[torch.Tensor | None],
-]:
-    """Attach forward hooks capturing each layer's residual input and attention output."""
-    residuals: list[torch.Tensor | None] = [None] * len(layers)
-    attention_outputs: list[torch.Tensor | None] = [None] * len(layers)
-    handles: list[torch.utils.hooks.RemovableHandle] = []
-
-    for layer_idx, (layer, attention_module) in enumerate(
-        zip(layers, attention_modules, strict=True),
-    ):
-
-        def capture_residual(
-            _module: nn.Module,
-            args: tuple[torch.Tensor, ...],
-            *,
-            index: int = layer_idx,
-        ) -> None:
-            residuals[index] = args[0]
-
-        def capture_attention(
-            _module: nn.Module,
-            _args: tuple[object, ...],
-            output: torch.Tensor | tuple[torch.Tensor, ...],
-            *,
-            index: int = layer_idx,
-        ) -> None:
-            attention_outputs[index] = output[0] if isinstance(output, tuple) else output
-
-        handles.append(layer.register_forward_pre_hook(capture_residual))
-        handles.append(attention_module.register_forward_hook(capture_attention))
-    return handles, residuals, attention_outputs
 
 
 def main(  # noqa: C901, PLR0912, PLR0915
@@ -165,63 +126,55 @@ def main(  # noqa: C901, PLR0912, PLR0915
 
     model, tokenizer = load_causal_lm(cfg)
     dataloader = setup_dataloader(cfg, tokenizer)
-    layers, attention_modules = architecture_layers(model)
-    num_layers = len(layers)
-    handles, residuals, attention_outputs = register_hooks(layers, attention_modules)
     data_iterator = iter(dataloader)
     try:
-        for _ in islice(data_iterator, batches_processed):
-            pass
+        with BranchActivationCapture.from_model(model) as capture:
+            num_layers = capture.num_layers
+            for _ in islice(data_iterator, batches_processed):
+                pass
 
-        for batch_index in tqdm(
-            range(batches_processed, batch_limit),
-            initial=batches_processed,
-            total=batch_limit,
-            desc="ALiBi forward stats",
-        ):
-            try:
-                inputs = next(data_iterator)
-            except StopIteration:
-                break
-            with torch.inference_mode():
-                model(
-                    input_ids=inputs["input_ids"].to(model.device),
-                    attention_mask=inputs["attention_mask"].to(model.device),
-                    use_cache=False,
-                )
-            if any(value is None for value in residuals + attention_outputs):
-                raise RuntimeError("Not all layer activations were captured")
-            batch_values: list[list[torch.Tensor]] = [[], []]
-            for residual, attention_output in zip(residuals, attention_outputs, strict=True):
-                assert residual is not None
-                assert attention_output is not None
-                for values, value in zip(
-                    batch_values,
-                    compute_lambda_variants(residual, attention_output),
-                    strict=True,
-                ):
-                    values.append(value.detach().cpu().double())
-            batch_size = batch_values[0][0].shape[0]
-            for name, values in zip(get_args(LambdaVariant), batch_values, strict=True):
-                per_sample[name].append(torch.stack(values, dim=1))
-            sample_count += batch_size
-            batches_processed = batch_index + 1
-            residuals[:] = [None] * num_layers
-            attention_outputs[:] = [None] * num_layers
-            if checkpoint_every and batches_processed % checkpoint_every == 0:
-                save_checkpoint()
-            if stop_requested:
-                save_checkpoint()
-                logger.info(
-                    "Stopped ALiBi forward measurement; resume state saved",
-                    batches_processed=batches_processed,
-                    sample_count=sample_count,
-                    checkpoint=str(ckpt_path),
-                )
-                return
+            for batch_index in tqdm(
+                range(batches_processed, batch_limit),
+                initial=batches_processed,
+                total=batch_limit,
+                desc="ALiBi forward stats",
+            ):
+                try:
+                    inputs = next(data_iterator)
+                except StopIteration:
+                    break
+                capture.clear()
+                with torch.inference_mode():
+                    model(
+                        input_ids=inputs["input_ids"].to(model.device),
+                        attention_mask=inputs["attention_mask"].to(model.device),
+                        use_cache=False,
+                    )
+                batch_values: list[list[torch.Tensor]] = [[], []]
+                for residual, attention_output in capture.layer_pairs():
+                    for values, value in zip(
+                        batch_values,
+                        compute_lambda_variants(residual, attention_output),
+                        strict=True,
+                    ):
+                        values.append(value.detach().cpu().double())
+                batch_size = batch_values[0][0].shape[0]
+                for name, values in zip(get_args(LambdaVariant), batch_values, strict=True):
+                    per_sample[name].append(torch.stack(values, dim=1))
+                sample_count += batch_size
+                batches_processed = batch_index + 1
+                if checkpoint_every and batches_processed % checkpoint_every == 0:
+                    save_checkpoint()
+                if stop_requested:
+                    save_checkpoint()
+                    logger.info(
+                        "Stopped ALiBi forward measurement; resume state saved",
+                        batches_processed=batches_processed,
+                        sample_count=sample_count,
+                        checkpoint=str(ckpt_path),
+                    )
+                    return
     finally:
-        for handle in handles:
-            handle.remove()
         close_dataloader_iterator(data_iterator)
         del data_iterator
         del dataloader
