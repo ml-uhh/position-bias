@@ -15,14 +15,16 @@ Run, e.g.::
 
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from functools import partial
 import json
 import math
 from pathlib import Path
 from typing import Annotated, NamedTuple
 
+from jaxtyping import Float
 import numpy as np
+from numpy.typing import NDArray
 from scipy.stats import spearmanr
 import structlog
 import torch
@@ -30,8 +32,9 @@ import typer
 
 from src.intervention.shapley_baseline import mean_shapley_schedule
 from src.metrics.metrics import normalized_wasserstein_1
-from src.rollout.lambda_schedule import CustomLambdaScheduleConfig
-from src.rollout.main import ModelConfig, compute_model_results, rollout_last_row
+from src.rollout.engine import rollout_last_row, validate_causal_stochastic_matrix
+from src.rollout.kernel import load_kernel_file
+from src.rollout.main import RolloutConfig, compute_attention_kernels
 from src.util.configs import DEFAULT_INTERVENTION_CONFIG_PATH, InterventionConfig
 from src.util.pydantic import load_config
 
@@ -65,19 +68,8 @@ def uniform_causal_baseline(n: int) -> np.ndarray:
 
 
 def validate_rollout(matrix: np.ndarray, name: str) -> None:
-    """Check nonnegativity, causality, and row normalization."""
-    future = np.triu(np.ones(matrix.shape, dtype=bool), k=1)
-    causal_leak = float(np.abs(matrix[future]).max()) if future.any() else 0.0
-    row_error = float(np.abs(matrix.sum(axis=1) - 1.0).max())
-    if (
-        matrix.min() < NEGATIVE_ENTRY_TOL
-        or causal_leak > CAUSAL_LEAK_TOL
-        or row_error > ROW_STOCHASTIC_TOL
-    ):
-        raise ValueError(
-            f"{name} is not a causal stochastic rollout: min={matrix.min():.3e}, "
-            f"leak={causal_leak:.3e}, row_error={row_error:.3e}",
-        )
+    """Validate non-negativity, causality, and unit row sums for a rollout matrix."""
+    validate_causal_stochastic_matrix(np.asarray(matrix, dtype=np.float64), name=name)
 
 
 def final_row(scores_product: np.ndarray) -> np.ndarray:
@@ -105,27 +97,51 @@ def load_shapley_schedules(
     return schedules
 
 
-def build_final_row(base_config: ModelConfig, lambdas: list[float], *, label: str) -> np.ndarray:
-    """Compute and validate the predicted final-row rollout for a lambda schedule."""
-    config = base_config.model_copy(
-        update={"lambda_schedule_config": CustomLambdaScheduleConfig(lambdas_custom=lambdas)},
-    )
-    results = compute_model_results(config)
-    validate_rollout(results.scores_product, label)
-    return final_row(results.scores_product)
+def predict_beta_profile(
+    attention_kernels: Float[NDArray, "num_layers sequence_length sequence_length"],
+    *,
+    schedule: Sequence[float],
+) -> Float[NDArray, " sequence_length"]:
+    """Compute the normalized final-row rollout prediction for one mixing schedule."""
+    lambdas = np.asarray(schedule, dtype=np.float64)
+    return rollout_last_row(attention_kernels, lambdas=lambdas)
 
 
-def predicted_profile(
-    base_config: ModelConfig,
-    transformed_schedule: list[float],
-    beta: float,
-) -> np.ndarray:
-    """Build a prediction from the supplied norm-Shapley schedule."""
-    return build_final_row(
-        base_config,
-        transformed_schedule,
-        label=f"predicted P(beta={beta})",
-    )
+def resolve_baseline_kernels(
+    *,
+    baseline_rollout_config: Path | None,
+    kernel_npz: Path | None,
+    kernel_key: str,
+    default_forward_stats: Path | None,
+) -> Float[NDArray, "num_layers sequence_length sequence_length"]:
+    """Load validated unmixed layerwise kernels from a ``RolloutConfig`` or kernel archive."""
+    if baseline_rollout_config is not None:
+        config = load_config(baseline_rollout_config, RolloutConfig)
+        archive: dict[str, NDArray[np.float64]] | None = None
+        if kernel_npz is not None:
+            with np.load(kernel_npz, allow_pickle=False) as loaded:
+                archive = {key: np.asarray(loaded[key]) for key in loaded.files}
+        elif default_forward_stats is not None and default_forward_stats.exists():
+            with np.load(default_forward_stats, allow_pickle=False) as loaded:
+                archive = {key: np.asarray(loaded[key]) for key in loaded.files}
+        kernels = compute_attention_kernels(config, archive=archive)
+    elif kernel_npz is not None:
+        with np.load(kernel_npz, allow_pickle=False) as loaded:
+            if kernel_key not in loaded:
+                available = ", ".join(loaded.files)
+                raise KeyError(f"{kernel_key!r} not found in {kernel_npz}; available: {available}")
+            sequence_length = int(loaded[kernel_key].shape[-1])
+        kernels = load_kernel_file(
+            kernel_npz,
+            kernel_key=kernel_key,
+            sequence_length=sequence_length,
+        )
+    else:
+        raise ValueError("Provide --baseline-rollout-config or --kernel-npz")
+
+    for layer_idx, kernel in enumerate(kernels):
+        validate_causal_stochastic_matrix(kernel, name=f"baseline_kernel[{layer_idx}]")
+    return kernels
 
 
 def normalize(profile: np.ndarray) -> np.ndarray:
@@ -177,14 +193,10 @@ def kl_divergence(logits_beta: torch.Tensor, logits_one: torch.Tensor) -> float:
     return float(kl.mean())
 
 
-def load_base_config(baseline_rollout_config: Path) -> ModelConfig:
-    """Load an ALiBi ``ModelConfig`` YAML used as the baseline rollout specification."""
-    return load_config(baseline_rollout_config, ModelConfig)
-
-
 def load_beta_outputs(
     root: Path,
-    base_config: ModelConfig,
+    *,
+    attention_kernels: Float[NDArray, "num_layers sequence_length sequence_length"],
     betas: tuple[float, ...],
     shapley_schedules: dict[float, list[float]],
 ) -> tuple[
@@ -193,7 +205,7 @@ def load_beta_outputs(
     dict[float, torch.Tensor],
     dict[float, np.ndarray],
 ]:
-    """Load raw/aggregated gradient tensors per beta, and compute each beta's predicted profile."""
+    """Load saved per-beta gradient tensors and predict each beta rollout profile."""
     raw: dict[float, np.ndarray] = {}
     grad_profile: dict[float, np.ndarray] = {}
     final_logits: dict[float, torch.Tensor] = {}
@@ -201,7 +213,9 @@ def load_beta_outputs(
     for beta in betas:
         beta_dir = root / f"beta_{beta}"
         raw[beta] = torch.load(
-            beta_dir / "raw_gradient_profiles.pt", map_location="cpu", weights_only=True
+            beta_dir / "raw_gradient_profiles.pt",
+            map_location="cpu",
+            weights_only=True,
         ).numpy()
         grad_profile[beta] = torch.load(
             beta_dir / "gradient_profile.pt",
@@ -209,12 +223,13 @@ def load_beta_outputs(
             weights_only=True,
         ).numpy()
         final_logits[beta] = torch.load(
-            beta_dir / "final_logits.pt", map_location="cpu", weights_only=True
+            beta_dir / "final_logits.pt",
+            map_location="cpu",
+            weights_only=True,
         )
-        predicted[beta] = predicted_profile(
-            base_config,
-            shapley_schedules[beta],
-            beta,
+        predicted[beta] = predict_beta_profile(
+            attention_kernels,
+            schedule=shapley_schedules[beta],
         )
     return raw, grad_profile, final_logits, predicted
 
@@ -485,84 +500,40 @@ def compute_beta_sweep_trend(
 
 def load_kernel_array(kernel_npz: Path, kernel_key: str) -> np.ndarray:
     """Load and validate unmixed layerwise transport kernels from an NPZ archive."""
-    with np.load(kernel_npz) as artifact:
+    with np.load(kernel_npz, allow_pickle=False) as artifact:
         if kernel_key not in artifact:
             available = ", ".join(artifact.files)
             raise KeyError(f"{kernel_key!r} not found in {kernel_npz}; available: {available}")
-        attention = np.asarray(artifact[kernel_key], dtype=np.float64)
-    if attention.ndim != 3 or attention.shape[-1] != attention.shape[-2]:
-        raise ValueError(f"Expected [layers, n, n] transport kernels, got {attention.shape}")
-    for layer_idx, kernel in enumerate(attention):
-        validate_rollout(kernel, f"{kernel_key}[{layer_idx}]")
-    return attention
-
-
-def load_beta_outputs_from_kernels(
-    root: Path,
-    attention: np.ndarray,
-    betas: tuple[float, ...],
-    shapley_schedules: dict[float, list[float]],
-) -> tuple[
-    dict[float, np.ndarray],
-    dict[float, np.ndarray],
-    dict[float, torch.Tensor],
-    dict[float, np.ndarray],
-]:
-    """Load raw/aggregated gradient tensors per beta, and predict profiles from saved kernels."""
-    raw: dict[float, np.ndarray] = {}
-    grad_profile: dict[float, np.ndarray] = {}
-    final_logits: dict[float, torch.Tensor] = {}
-    predicted: dict[float, np.ndarray] = {}
-    attention_tensor = torch.from_numpy(attention)
-    for beta in betas:
-        beta_dir = root / f"beta_{beta}"
-        raw[beta] = torch.load(
-            beta_dir / "raw_gradient_profiles.pt", map_location="cpu", weights_only=True
-        ).numpy()
-        grad_profile[beta] = torch.load(
-            beta_dir / "gradient_profile.pt",
-            map_location="cpu",
-            weights_only=True,
-        ).numpy()
-        final_logits[beta] = torch.load(
-            beta_dir / "final_logits.pt", map_location="cpu", weights_only=True
-        )
-        schedule_tensor = torch.tensor(shapley_schedules[beta], dtype=torch.float64)
-        predicted[beta] = rollout_last_row(attention_tensor, schedule_tensor).numpy()
-    return raw, grad_profile, final_logits, predicted
+        sequence_length = int(artifact[kernel_key].shape[-1])
+    return load_kernel_file(
+        kernel_npz,
+        kernel_key=kernel_key,
+        sequence_length=sequence_length,
+    )
 
 
 def compute_baseline_w1(
-    base_config: ModelConfig | None,
-    num_layers: int,
-    grad_profile_beta_one: np.ndarray,
+    attention_kernels: Float[NDArray, "num_layers sequence_length sequence_length"],
     *,
-    attention_kernels: np.ndarray | None = None,
+    grad_profile_beta_one: np.ndarray,
 ) -> dict[str, float]:
     """Compute normalized W1 distances from baseline rollouts to the ``beta=1.0`` profile."""
+    num_layers = int(attention_kernels.shape[0])
     seq_len = int(grad_profile_beta_one.shape[0])
     identity_profile = identity_baseline(seq_len)[-1]
     first_token_profile = first_token_baseline(seq_len)[-1]
     uniform_profile = uniform_causal_baseline(seq_len)[-1]
-    if base_config is not None:
-        attention_only_profile = build_final_row(
-            base_config,
-            [1.0] * num_layers,
-            label="attention-only (lambda=1) baseline",
-        )
-    elif attention_kernels is not None:
-        attention_only_profile = rollout_last_row(
-            torch.from_numpy(attention_kernels),
-            torch.ones(num_layers, dtype=torch.float64),
-        ).numpy()
-    else:
-        raise ValueError("Provide either base_config or attention_kernels")
+    attention_only_profile = predict_beta_profile(
+        attention_kernels,
+        schedule=[1.0] * num_layers,
+    )
     return {
         "First-token": normalized_wasserstein_1(first_token_profile, grad_profile_beta_one),
         "Identity/last-token": normalized_wasserstein_1(identity_profile, grad_profile_beta_one),
         "Uniform": normalized_wasserstein_1(uniform_profile, grad_profile_beta_one),
         "Attention-only (lambda_t=1)": normalized_wasserstein_1(
-            attention_only_profile, grad_profile_beta_one
+            attention_only_profile,
+            grad_profile_beta_one,
         ),
     }
 
@@ -662,27 +633,18 @@ def main(
 
     shapley_schedules = load_shapley_schedules(resolved_branch_stats, beta_values)
     calibration = "norm_shapley"
-    base_config: ModelConfig | None = None
-    attention_kernels: np.ndarray | None = None
-    if baseline_rollout_config is not None:
-        base_config = load_base_config(baseline_rollout_config)
-        num_layers = base_config.num_layers
-        raw, grad_profile, final_logits, predicted = load_beta_outputs(
-            root,
-            base_config,
-            beta_values,
-            shapley_schedules,
-        )
-    else:
-        assert kernel_npz is not None
-        attention_kernels = load_kernel_array(kernel_npz, kernel_key)
-        num_layers = int(attention_kernels.shape[0])
-        raw, grad_profile, final_logits, predicted = load_beta_outputs_from_kernels(
-            root,
-            attention_kernels,
-            beta_values,
-            shapley_schedules,
-        )
+    attention_kernels = resolve_baseline_kernels(
+        baseline_rollout_config=baseline_rollout_config,
+        kernel_npz=kernel_npz,
+        kernel_key=kernel_key,
+        default_forward_stats=root.parent / "forward" / "forward_stats.npz",
+    )
+    raw, grad_profile, final_logits, predicted = load_beta_outputs(
+        root,
+        attention_kernels=attention_kernels,
+        betas=beta_values,
+        shapley_schedules=shapley_schedules,
+    )
 
     w1 = {
         beta: normalized_wasserstein_1(predicted[beta], grad_profile[beta]) for beta in beta_values
@@ -706,10 +668,8 @@ def main(
         tail_fraction=resolved_tail_fraction,
     )
     baseline_w1 = compute_baseline_w1(
-        base_config,
-        num_layers,
-        grad_profile[1.0],
-        attention_kernels=attention_kernels,
+        attention_kernels,
+        grad_profile_beta_one=grad_profile[1.0],
     )
     stability = compute_stability(final_logits, beta_values)
     profile_trend = compute_profile_trend(

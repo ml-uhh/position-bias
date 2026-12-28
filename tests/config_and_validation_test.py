@@ -22,12 +22,13 @@ from src.rollout.attention import (
     AttentionConfig,
     aggregate_measured_attention,
     make_multihead_attention,
+    normalize_head_weights,
 )
-from src.rollout.content_prior import ContentPriorConfig, make_content_prior
+from src.rollout.content_prior import ScalarContentPriorConfig, make_content_priors
+from src.rollout.kernel import AlibiKernelConfig, EmpiricalTransportKernelConfig
 from src.rollout.lambda_schedule import CustomLambdaScheduleConfig, make_lambda_schedule
-from src.rollout.main import ModelConfig, compute_attention_kernels, compute_model_results
-from src.rollout.mask import MaskConfig, make_mask
-from src.rollout.rope import RopeRolloutConfig
+from src.rollout.main import RolloutConfig, compute_attention_kernels, compute_model_results
+from src.rollout.mask import CausalMaskConfig, SlidingWindowMaskConfig, make_mask
 from src.util.configs import EvalConfig, InterventionConfig
 from src.util.profiles import load_measured_profile, normalize_profile
 from src.util.pydantic import check_is_yaml, load_config, save_config
@@ -71,7 +72,6 @@ def test_all_committed_configs_load_and_validate() -> None:  # noqa: PLR0915
             rope_model_ids[model_name] = cfg.hf_model_config.model_id
         validated.add(path)
 
-    # 2. 10 ALiBi rollout configs (dataset-agnostic, path-free)
     alibi_paths = sorted(Path("config/rollout/alibi").rglob("*.yaml"))
     assert len(alibi_paths) == 10
     for path in alibi_paths:
@@ -79,8 +79,9 @@ def test_all_committed_configs_load_and_validate() -> None:  # noqa: PLR0915
         assert "lambda_schedule_config" not in raw_text
         assert "lambdas_custom" not in raw_text
         assert "save_dir" not in raw_text
-        cfg = load_config(path, ModelConfig)
+        cfg = load_config(path, RolloutConfig)
         assert cfg.save_dir is None
+        assert isinstance(cfg.kernel_config, AlibiKernelConfig)
         length_str = path.parts[3]
         assert length_str in ("256", "2048")
         model_name = path.stem
@@ -89,28 +90,28 @@ def test_all_committed_configs_load_and_validate() -> None:  # noqa: PLR0915
         assert paper_models[model_name].family == "alibi"
         assert cfg.sequence_length == expected_len
         assert cfg.num_layers == paper_models[model_name].depth
-        lambdas = make_lambda_schedule(cfg.lambda_schedule_config, cfg.num_layers)
+        lambdas = make_lambda_schedule(cfg.lambda_schedule_config, num_layers=cfg.num_layers)
         assert lambdas.shape == (cfg.num_layers,)
         assert np.all((lambdas >= 0.0) & (lambdas <= 1.0))
 
         if expected_len == 256:
             sliced = cfg.model_copy(update={"num_layers": 2})
-            kernels = compute_attention_kernels(sliced)
-            assert len(kernels) == 2
+            kernels = compute_attention_kernels(sliced, archive=None)
+            assert kernels.shape[0] == 2
             for kernel in kernels:
                 _assert_causal_row_stochastic(kernel)
             results = compute_model_results(sliced)
             _assert_causal_row_stochastic(results.scores_product)
         else:
-            mask = make_mask(cfg.mask_config, expected_len)
-            content = make_content_prior(
-                cfg.content_config,
+            mask = make_mask(cfg.kernel_config.mask_config, sequence_length=expected_len)
+            content = make_content_priors(
+                cfg.kernel_config.content_config,
                 sequence_length=expected_len,
-                layer_idx=0,
-                num_heads=cfg.attention_config.num_heads,
-            )
+                num_layers=1,
+                num_heads=cfg.kernel_config.attention_config.num_heads,
+            )[0]
             layer0 = make_multihead_attention(
-                cfg.attention_config,
+                cfg.kernel_config.attention_config,
                 mask=mask,
                 content_scores=content,
                 layer_index=0,
@@ -119,14 +120,14 @@ def test_all_committed_configs_load_and_validate() -> None:  # noqa: PLR0915
             _assert_causal_row_stochastic(layer0)
         validated.add(path)
 
-    # 3. 10 RoPE rollout configs (dataset-agnostic, path-free)
     rope_paths = sorted(Path("config/rollout/rope").rglob("*.yaml"))
     assert len(rope_paths) == 10
     for path in rope_paths:
         raw_text = path.read_text(encoding="utf-8")
         assert "save_dir" not in raw_text
         assert "variant_set" not in raw_text
-        cfg = load_config(path, RopeRolloutConfig)
+        cfg = load_config(path, RolloutConfig)
+        assert isinstance(cfg.kernel_config, EmpiricalTransportKernelConfig)
         length_str = path.parts[3]
         assert length_str in ("256", "2048")
         model_name = path.stem
@@ -187,11 +188,13 @@ def test_shell_runner_scripts_syntax_and_referenced_configs() -> None:
 
 
 def test_rollout_and_blankout_evaluate_are_pure_cpu() -> None:
-    """Assert pure-CPU rollout and blank-out evaluator modules do not import model/data loaders."""
-    forbidden_roots = ("transformers", "datasets", "src.models", "src.dataset_wrapper")
-    files = [*sorted(Path("src/rollout").rglob("*.py")), Path("src/blankout/evaluate.py")]
+    """Assert pure-CPU rollout modules exclude torch, model, and data loaders."""
+    base_forbidden = ("transformers", "datasets", "src.models", "src.dataset_wrapper")
+    rollout_files = sorted(Path("src/rollout").rglob("*.py"))
+    files = [*rollout_files, Path("src/blankout/evaluate.py")]
     assert files
     for path in files:
+        forbidden_roots = (*base_forbidden, "torch") if path in rollout_files else base_forbidden
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -222,25 +225,22 @@ def test_pydantic_yaml_and_rollout_config_validators(tmp_path: Path) -> None:
     bad_yaml = tmp_path / "bad.yaml"
     bad_yaml.write_text("sequence_length: not-an-int\n", encoding="utf-8")
     with pytest.raises(RuntimeError, match="Failed to load config"):
-        load_config(bad_yaml, ModelConfig)
+        load_config(bad_yaml, RolloutConfig)
 
-    good_cfg = ModelConfig(
+    good_cfg = RolloutConfig(
         sequence_length=4,
         num_layers=2,
-        attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25]]),
-        content_config=ContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+        kernel_config=AlibiKernelConfig(
+            attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25]]),
+            content_config=ScalarContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+        ),
         lambda_schedule_config=CustomLambdaScheduleConfig(lambdas_custom=[0.5, 0.5]),
     )
     with pytest.raises(ValueError, match=r"\.yaml"):
         save_config(json_path, good_cfg)
 
     with pytest.raises(pydantic.ValidationError):
-        MaskConfig(mask_type="sliding_window", window_size=None)
-
-    with pytest.raises(ValueError, match="Unknown mask_type"):
-        make_mask(
-            MaskConfig.model_construct(mask_type="invalid", window_size=None), sequence_length=4
-        )
+        SlidingWindowMaskConfig(window_size=0)
 
     bad_attn_dicts: tuple[dict[str, Any], ...] = (
         {"num_heads": 2, "alibi_slopes": []},
@@ -254,8 +254,8 @@ def test_pydantic_yaml_and_rollout_config_validators(tmp_path: Path) -> None:
         with pytest.raises(pydantic.ValidationError):
             AttentionConfig(**bad_attn_kwargs)
 
-    causal = make_mask(MaskConfig(mask_type="causal"), sequence_length=2)
-    attn_cfg = AttentionConfig(num_heads=1, alibi_slopes=[[0.5]])
+    causal = make_mask(CausalMaskConfig(), sequence_length=2)
+    uniform_weights = normalize_head_weights(None, num_heads=1, layer_index=0)
     for bad_probs in (
         np.array([[[np.nan, 0.0], [0.5, 0.5]]]),
         np.array([[[1.0, 0.0], [-0.1, 1.1]]]),
@@ -264,14 +264,12 @@ def test_pydantic_yaml_and_rollout_config_validators(tmp_path: Path) -> None:
     ):
         with pytest.raises(ValueError, match="Measured attention"):
             aggregate_measured_attention(
-                attn_cfg, head_attention=bad_probs, mask=causal, layer_index=0
+                head_attention=bad_probs,
+                mask=causal,
+                head_weights=uniform_weights,
             )
 
-    heatmap_dir = tmp_path / "hm"
-    heatmap_dir.mkdir()
     bad_content_dicts: tuple[dict[str, Any], ...] = (
-        {"attention_heatmap_path": heatmap_dir, "diagonal_scores": [[0.0]], "base_scores": [[0.0]]},
-        {},
         {"diagonal_scores": [[0.0]], "base_scores": [[0.0], [0.0]]},
         {"diagonal_scores": [], "base_scores": []},
         {"diagonal_scores": [[]], "base_scores": [[]]},
@@ -279,14 +277,22 @@ def test_pydantic_yaml_and_rollout_config_validators(tmp_path: Path) -> None:
     )
     for bad_content_kwargs in bad_content_dicts:
         with pytest.raises(pydantic.ValidationError):
-            ContentPriorConfig(**bad_content_kwargs)
+            ScalarContentPriorConfig(**bad_content_kwargs)
 
     with pytest.raises(pydantic.ValidationError):
-        ModelConfig(
+        RolloutConfig(
             sequence_length=4,
             num_layers=3,
-            attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25], [0.5, 0.25]]),
-            content_config=ContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+            kernel_config=AlibiKernelConfig(
+                attention_config=AttentionConfig(
+                    num_heads=2,
+                    alibi_slopes=[[0.5, 0.25], [0.5, 0.25]],
+                ),
+                content_config=ScalarContentPriorConfig(
+                    diagonal_scores=[[0.0]],
+                    base_scores=[[0.0]],
+                ),
+            ),
             lambda_schedule_config=CustomLambdaScheduleConfig(lambdas_custom=[0.5, 0.5, 0.5]),
         )
 

@@ -84,9 +84,7 @@ def read_csv(path: Path) -> list[dict[str, str]]:
 def rollout_metrics(directory: Path) -> dict[str, float]:
     """Extract normalized W1 metrics for all four rollout schedules from metrics.csv."""
     rows = read_csv(directory / "metrics.csv")
-    by_name = {
-        row["variant"]: row for row in rows if row.get("aggregation", "mean_field") == "mean_field"
-    }
+    by_name = {row["variant"]: row for row in rows if row["aggregation"] == "mean_field"}
     return {
         key: float(by_name[key]["wasserstein_normalized"])
         for key in ("attention_only", "fixed_half", "relative_norm", "norm_shapley")

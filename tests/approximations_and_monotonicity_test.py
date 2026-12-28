@@ -9,13 +9,14 @@ import pytest
 
 from src.metrics.metrics import AggregationLevel
 from src.rollout import (
-    approximations as compute_approximation_ladder,
-    monotonicity as analyze_kernel_monotonicity,
+    approximations,
+    main as rollout_cli,
 )
 from src.rollout.attention import AttentionConfig
-from src.rollout.content_prior import ContentPriorConfig
+from src.rollout.content_prior import ScalarContentPriorConfig
+from src.rollout.kernel import AlibiKernelConfig
 from src.rollout.lambda_schedule import ConstantLambdaScheduleConfig
-from src.rollout.main import ModelConfig
+from src.rollout.main import RolloutConfig
 from src.util.pydantic import save_config
 
 
@@ -29,24 +30,23 @@ def test_compute_approximation_ladder_exact_values(tmp_path: Path) -> None:
     ]
     with (tmp_path / "metrics.csv").open("w", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(
-            stream, fieldnames=["aggregation", "variant", "wasserstein_normalized"]
+            stream,
+            fieldnames=["aggregation", "variant", "wasserstein_normalized"],
         )
         writer.writeheader()
         writer.writerows(metrics_rows)
 
     np.savez(
         tmp_path / "rollout_results.npz",
-        # relative_norm: joint=[0,1,0,0], input_average=[1,0,0,0], mean_field=[0,0,0,1]
         profile_joint_relative_norm=np.array([0.0, 1.0, 0.0, 0.0]),
         profile_input_average_relative_norm=np.array([1.0, 0.0, 0.0, 0.0]),
         profile_mean_field_relative_norm=np.array([0.0, 0.0, 0.0, 1.0]),
-        # norm_shapley: identical distributions -> all errors 0
         profile_joint_norm_shapley=np.array([0.25, 0.25, 0.25, 0.25]),
         profile_input_average_norm_shapley=np.array([0.25, 0.25, 0.25, 0.25]),
         profile_mean_field_norm_shapley=np.array([0.25, 0.25, 0.25, 0.25]),
     )
 
-    rows = compute_approximation_ladder.compute(tmp_path)
+    rows = approximations.write_approximation_metrics(tmp_path)
     assert len(rows) == 2
     with (tmp_path / "approximation_metrics.csv").open(encoding="utf-8", newline="") as stream:
         saved = {row["variant"]: row for row in csv.DictReader(stream)}
@@ -59,16 +59,17 @@ def test_compute_approximation_ladder_exact_values(tmp_path: Path) -> None:
     assert float(saved["norm_shapley"]["combined"]) == pytest.approx(0.0, abs=1e-12)
 
 
-def test_compute_approximation_ladder_cli(tmp_path: Path) -> None:
-    """Verify the CLI entrypoint invokes compute() and writes approximation_metrics.csv."""
+def test_write_approximation_metrics_single_variant(tmp_path: Path) -> None:
+    """Verify write_approximation_metrics handles single-variant canonical directories."""
     with (tmp_path / "metrics.csv").open("w", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(
-            stream, fieldnames=["aggregation", "variant", "wasserstein_normalized"]
+            stream,
+            fieldnames=["aggregation", "variant", "wasserstein_normalized"],
         )
         writer.writeheader()
         for agg in get_args(AggregationLevel):
             writer.writerow(
-                {"aggregation": agg, "variant": "norm_shapley", "wasserstein_normalized": "0.0"}
+                {"aggregation": agg, "variant": "norm_shapley", "wasserstein_normalized": "0.0"},
             )
     np.savez(
         tmp_path / "rollout_results.npz",
@@ -76,27 +77,29 @@ def test_compute_approximation_ladder_cli(tmp_path: Path) -> None:
         profile_input_average_norm_shapley=np.array([1.0, 0.0, 0.0, 0.0]),
         profile_mean_field_norm_shapley=np.array([0.0, 0.0, 1.0, 0.0]),
     )
-    compute_approximation_ladder.main(result_dirs=[tmp_path])
+    approximations.write_approximation_metrics(tmp_path)
     with (tmp_path / "approximation_metrics.csv").open(encoding="utf-8", newline="") as stream:
         rows = list(csv.DictReader(stream))
     assert len(rows) == 1
     assert float(rows[0]["combined"]) == pytest.approx(2.0 / 3.0, abs=1e-12)
 
 
-def test_analyze_kernel_monotonicity_monotone_and_violating(tmp_path: Path) -> None:
+def test_monotonicity_command_monotone_and_violating(tmp_path: Path) -> None:
     """Verify exact zero violations for pure ALiBi and exact counts for a crafted violation."""
-    rollout_cfg = ModelConfig(
+    rollout_cfg = RolloutConfig(
         sequence_length=8,
         num_layers=2,
-        attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25]]),
-        content_config=ContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+        kernel_config=AlibiKernelConfig(
+            attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25]]),
+            content_config=ScalarContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+        ),
         lambda_schedule_config=ConstantLambdaScheduleConfig(lambda_const=0.5),
     )
     rollout_path = tmp_path / "alibi.yaml"
     alibi_csv = tmp_path / "alibi_mono.csv"
     save_config(rollout_path, rollout_cfg)
 
-    analyze_kernel_monotonicity.main(rollout_config=rollout_path, output=alibi_csv)
+    rollout_cli.monotonicity_command(rollout_config=rollout_path, output=alibi_csv)
     with alibi_csv.open(encoding="utf-8", newline="") as stream:
         alibi_rows = list(csv.DictReader(stream))
     assert alibi_rows[-1]["layer"] == "all"
@@ -104,7 +107,6 @@ def test_analyze_kernel_monotonicity_monotone_and_violating(tmp_path: Path) -> N
     assert float(alibi_rows[-1]["threshold_violation_rate"]) == 0.0
     assert float(alibi_rows[-1]["max_gap"]) == 0.0
 
-    # Layer 0: monotone. Layer 1: cumsum row 2 col 0 (0.5) > row 1 col 0 (0.2) -> single gap 0.3.
     kernels = np.array(
         [
             [
@@ -124,7 +126,7 @@ def test_analyze_kernel_monotonicity_monotone_and_violating(tmp_path: Path) -> N
     out_csv = tmp_path / "mono.csv"
     np.savez(npz_path, mean_transport_kernel=kernels)
 
-    analyze_kernel_monotonicity.main(
+    rollout_cli.monotonicity_command(
         profiles=npz_path,
         kernel_key="mean_transport_kernel",
         threshold=1e-6,
@@ -133,7 +135,6 @@ def test_analyze_kernel_monotonicity_monotone_and_violating(tmp_path: Path) -> N
     with out_csv.open(encoding="utf-8", newline="") as stream:
         rows = {row["layer"]: row for row in csv.DictReader(stream)}
 
-    # For n=3, row pairs are (0,1), (0,2), (1,2) across 3 columns -> 9 triples per layer.
     assert int(rows["0"]["triple_count"]) == 9
     assert float(rows["0"]["literal_violation_rate"]) == 0.0
     assert int(rows["1"]["triple_count"]) == 9

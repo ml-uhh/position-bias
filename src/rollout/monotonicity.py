@@ -1,55 +1,76 @@
-"""Report stochastic-monotonicity violations for layer transport kernels."""
+"""Stochastic-monotonicity violation diagnostics for layer transport kernels."""
 
+from collections.abc import Mapping, Sequence
 import csv
 from pathlib import Path
-from typing import Annotated
 
+import einops
+from jaxtyping import Float
 import numpy as np
-import structlog
-import typer
-
-from src.rollout.main import ModelConfig, compute_attention_kernels
-from src.util.pydantic import load_config
-
-logger = structlog.get_logger()
+from numpy.typing import NDArray
 
 
-def measure_kernel(kernel: np.ndarray, threshold: float) -> dict[str, float | int]:
-    """Count stochastic-monotonicity violations and gaps for one layer kernel."""
-    cumulative = np.cumsum(kernel.astype(np.float64), axis=-1)
+def measure_kernel(
+    kernel: Float[NDArray, "sequence_length sequence_length"],
+    *,
+    threshold: float,
+) -> dict[str, float | int]:
+    """
+    Count stochastic-monotonicity violations and shortfalls for one layer kernel.
+
+    Args:
+        kernel: Square row-stochastic transport kernel.
+        threshold: Positive tolerance above which a CDF gap counts as a threshold violation.
+
+    Returns:
+        Dictionary of raw triple counts, violation counts, gap sums, and maximum gap.
+
+    """
+    cumulative = np.cumsum(np.asarray(kernel, dtype=np.float64), axis=-1)
     triple_count = 0
     literal_count = 0
     literal_sum = 0.0
     threshold_count = 0
     threshold_sum = 0.0
-    maximum = 0.0
+    max_gap = 0.0
     for row_index in range(cumulative.shape[0] - 1):
-        gaps = (cumulative[row_index + 1 :] - cumulative[row_index][None, :]).ravel()
+        reference = einops.rearrange(cumulative[row_index], "pos -> 1 pos")
+        gaps = einops.rearrange(cumulative[row_index + 1 :] - reference, "rows pos -> (rows pos)")
         positive = gaps[gaps > 0.0]
         above_threshold = gaps[gaps > threshold]
-        triple_count += gaps.size
-        literal_count += positive.size
-        literal_sum += positive.sum()
-        threshold_count += above_threshold.size
-        threshold_sum += above_threshold.sum()
+        triple_count += int(gaps.size)
+        literal_count += int(positive.size)
+        literal_sum += float(positive.sum())
+        threshold_count += int(above_threshold.size)
+        threshold_sum += float(above_threshold.sum())
         if positive.size:
-            maximum = max(maximum, float(positive.max()))
+            max_gap = max(max_gap, float(positive.max()))
     return {
         "triple_count": triple_count,
         "literal_count": literal_count,
         "literal_sum": literal_sum,
         "threshold_count": threshold_count,
         "threshold_sum": threshold_sum,
-        "max_gap": maximum,
+        "max_gap": max_gap,
     }
 
 
-def finalize(
-    values: dict[str, float | int],
+def finalize_row(
+    values: Mapping[str, float | int],
     *,
     layer: str | int,
 ) -> dict[str, float | int | str]:
-    """Convert raw violation counts and sums into rates and mean shortfalls."""
+    """
+    Convert raw violation counts and gap sums into rates and mean shortfalls.
+
+    Args:
+        values: Raw counters returned by ``measure_kernel`` or summed across layers.
+        layer: Layer index label or ``"all"`` for the aggregate row.
+
+    Returns:
+        Dictionary ready for CSV serialization.
+
+    """
     triples = int(values["triple_count"])
     literal_count = int(values["literal_count"])
     threshold_count = int(values["threshold_count"])
@@ -68,48 +89,27 @@ def finalize(
     }
 
 
-def main(
-    profiles: Annotated[
-        Path | None,
-        typer.Option("--profiles", help="NPZ archive containing transport kernels."),
-    ] = None,
-    rollout_config: Annotated[
-        Path | None,
-        typer.Option("--rollout-config", help="ALiBi ModelConfig YAML defining layer kernels."),
-    ] = None,
-    kernel_key: Annotated[
-        str,
-        typer.Option("--kernel-key", help="NPZ key for the unmixed transport kernels A^(t)."),
-    ] = "mean_transport_kernel",
-    threshold: Annotated[
-        float,
-        typer.Option("--threshold", help="Tolerance threshold for monotonicity violations."),
-    ] = 1e-6,
-    output: Annotated[
-        Path | None,
-        typer.Option("--output", help="Optional CSV path to save per-layer and aggregate rows."),
-    ] = None,
-) -> None:
-    """Analyze layer kernels stored in an NPZ file or defined by an ALiBi config."""
-    if (profiles is None) == (rollout_config is None):
-        raise ValueError("Provide exactly one of --profiles or --rollout-config")
+def analyze_kernels(
+    kernels: Float[NDArray, "num_layers sequence_length sequence_length"],
+    *,
+    threshold: float,
+) -> list[dict[str, float | int | str]]:
+    """
+    Compute per-layer and aggregate stochastic-monotonicity diagnostics.
 
-    if profiles is not None:
-        with np.load(profiles) as archive:
-            if kernel_key not in archive:
-                available = ", ".join(archive.files)
-                raise KeyError(f"{kernel_key!r} not found; available keys: {available}")
-            kernels = archive[kernel_key]
-    else:
-        assert rollout_config is not None
-        config = load_config(rollout_config, ModelConfig)
-        kernels = np.stack(compute_attention_kernels(config))
+    Args:
+        kernels: Layerwise square transport kernels.
+        threshold: Positive tolerance for thresholded violation statistics.
 
-    if kernels.ndim != 3 or kernels.shape[-1] != kernels.shape[-2]:
+    Returns:
+        List containing one row per layer followed by an ``"all"`` aggregate row.
+
+    """
+    kernel_array = np.asarray(kernels, dtype=np.float64)
+    if kernel_array.ndim != 3 or kernel_array.shape[-1] != kernel_array.shape[-2]:
         raise ValueError("Expected kernels with shape [layers, positions, positions]")
-
-    raw_rows = [measure_kernel(kernel, threshold) for kernel in kernels]
-    totals = {
+    raw_rows = [measure_kernel(kernel, threshold=threshold) for kernel in kernel_array]
+    totals: dict[str, float | int] = {
         name: sum(float(row[name]) for row in raw_rows)
         for name in (
             "triple_count",
@@ -120,18 +120,28 @@ def main(
         )
     }
     totals["max_gap"] = max(float(row["max_gap"]) for row in raw_rows)
-    rows = [finalize(row, layer=layer_index) for layer_index, row in enumerate(raw_rows)]
-    rows.append(finalize(totals, layer="all"))
-
-    if output is not None:
-        output.parent.mkdir(parents=True, exist_ok=True)
-        with output.open("w", newline="", encoding="utf-8") as stream:
-            writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
-            writer.writeheader()
-            writer.writerows(rows)
-
-    logger.info("Computed monotonicity summary", threshold=threshold, **rows[-1])
+    rows = [finalize_row(row, layer=layer_index) for layer_index, row in enumerate(raw_rows)]
+    rows.append(finalize_row(totals, layer="all"))
+    return rows
 
 
-if __name__ == "__main__":
-    typer.run(main)
+def write_monotonicity_csv(
+    rows: Sequence[Mapping[str, float | int | str]],
+    *,
+    output_path: Path,
+) -> None:
+    """
+    Write monotonicity diagnostic rows to a CSV file.
+
+    Args:
+        rows: Sequence of row dictionaries returned by ``analyze_kernels``.
+        output_path: Destination CSV path.
+
+    """
+    if not rows:
+        raise ValueError("Cannot write an empty monotonicity CSV")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with output_path.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)

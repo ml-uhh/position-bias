@@ -55,10 +55,26 @@ def test_render_paper_outputs_tables_and_figures(tmp_path: Path) -> None:
         _write_csv(
             alibi_roll / "metrics.csv",
             [
-                {"variant": "attention_only", "wasserstein_normalized": 0.61},
-                {"variant": "fixed_half", "wasserstein_normalized": 0.59},
-                {"variant": "relative_norm", "wasserstein_normalized": 0.22},
-                {"variant": "norm_shapley", "wasserstein_normalized": 0.08},
+                {
+                    "aggregation": "mean_field",
+                    "variant": "attention_only",
+                    "wasserstein_normalized": 0.61,
+                },
+                {
+                    "aggregation": "mean_field",
+                    "variant": "fixed_half",
+                    "wasserstein_normalized": 0.59,
+                },
+                {
+                    "aggregation": "mean_field",
+                    "variant": "relative_norm",
+                    "wasserstein_normalized": 0.22,
+                },
+                {
+                    "aggregation": "mean_field",
+                    "variant": "norm_shapley",
+                    "wasserstein_normalized": 0.08,
+                },
             ],
         )
         np.savez(

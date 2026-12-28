@@ -85,11 +85,8 @@ Every experiment uses static, Pydantic-validated YAML configs under `config/`
 - `config/empirical/{alibi,rope}/wikipedia/2048/<model>.yaml`:
   10 `EvalConfig` files for the 2048-token Wikipedia context experiment, each
   setting `save_path: ./results/wikipedia/2048/<model>`.
-- `config/rollout/alibi/{256,2048}/<model>.yaml`: 10 dataset-agnostic ALiBi
-  `ModelConfig` files containing only structural kernel specs (`alibi_slopes`,
-  `num_heads`, `num_layers`, `mask_config`, `content_config`).
-- `config/rollout/rope/{256,2048}/<model>.yaml`: 10 dataset-agnostic
-  `RopeRolloutConfig` files specifying depth and Hugging Face model ID.
+- `config/rollout/alibi/{256,2048}/<model>.yaml`: 10 dataset-agnostic `RolloutConfig` files specifying `kernel_config.kernel_type: alibi` with structural kernel parameters (`alibi_slopes`, `num_heads`, `num_layers`, `mask_config`, `content_config`).
+- `config/rollout/rope/{256,2048}/<model>.yaml`: 10 dataset-agnostic `RolloutConfig` files specifying `kernel_config.kernel_type: empirical_transport` with depth, Hugging Face model ID, and transport kernel key.
 - `config/intervention.yaml`: shared `InterventionConfig` parameters for the
   attention-branch beta-scaling interventions (`num_prompts`, `betas`,
   `bootstrap_samples`, `tail_fraction`, `seed`).
@@ -125,27 +122,26 @@ Run individual experiments directly via `uv run -m src.<module>`:
 
 ```bash
 # Standalone theoretical rollout (CPU; uses default lambda=0.5 unless overridden in YAML)
-uv run -m src.rollout.main config/rollout/alibi/256/falcon-rw-7b.yaml --save-dir results/standalone/falcon-rw-7b
+uv run -m src.rollout.main standalone config/rollout/alibi/256/falcon-rw-7b.yaml --save-dir results/standalone/falcon-rw-7b
 
 # Output-probability attribution for one model and dataset (GPU; writes <save_path>/attribution)
 uv run -m src.attribution.main config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml
 
 # ALiBi forward branch measurement (GPU; writes <save_path>/forward) and rollout evaluation (CPU)
 uv run -m src.forward.alibi config/empirical/alibi/fineweb-edu/256/falcon-rw-7b.yaml
-uv run -m src.rollout.alibi config/rollout/alibi/256/falcon-rw-7b.yaml results/fineweb-edu/256/falcon-rw-7b
+uv run -m src.rollout.main evaluate config/rollout/alibi/256/falcon-rw-7b.yaml results/fineweb-edu/256/falcon-rw-7b
 
 # RoPE forward measurement (GPU; writes <save_path>/forward)
 uv run -m src.forward.rope config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml
 
-# RoPE rollout and approximation ladder (CPU)
-uv run -m src.rollout.rope config/rollout/rope/256/qwen2.5-7b.yaml results/fineweb-edu/256/qwen2.5-7b
-uv run -m src.rollout.approximations results/fineweb-edu/256/qwen2.5-7b/rollout
+# RoPE rollout and approximation ladder (CPU; writes canonical metrics.csv and approximation_metrics.csv)
+uv run -m src.rollout.main evaluate config/rollout/rope/256/qwen2.5-7b.yaml results/fineweb-edu/256/qwen2.5-7b
 
 # Stochastic monotonicity verification (CPU; reuse forward stats or run --kernel-only with --num-batches 10000)
-uv run -m src.rollout.monotonicity \
+uv run -m src.rollout.main monotonicity \
   --rollout-config config/rollout/alibi/256/falcon-rw-7b.yaml \
   --output results/fineweb-edu/256/falcon-rw-7b/monotonicity/monotonicity.csv
-uv run -m src.rollout.monotonicity \
+uv run -m src.rollout.main monotonicity \
   --profiles results/fineweb-edu/256/qwen2.5-7b/forward/forward_stats.npz \
   --output results/fineweb-edu/256/qwen2.5-7b/monotonicity/samples-1000/monotonicity.csv
 

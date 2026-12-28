@@ -33,10 +33,12 @@ from src.models.wrap import (
     wrap_attention_layers,
 )
 from src.rollout import (
-    approximations as rope_approximations,
-    monotonicity as rope_monotonicity,
-    rope as rope_rollout,
+    approximations,
+    main as rollout_cli,
 )
+from src.rollout.engine import rollout_last_row
+from src.rollout.kernel import EmpiricalTransportKernelConfig
+from src.rollout.main import RolloutConfig
 from src.util.configs import EvalConfig, HFModelConfig
 from src.util.pydantic import save_config
 
@@ -279,9 +281,8 @@ def test_rope_two_stage_forward_resume_and_cpu_rollout(  # noqa: C901, PLR0915
             assert required_key in fwd_arrays
         assert "mean_standard_attention" not in fwd_arrays
 
-        # 2. Pure-CPU rollout producing unified rollout_results.npz and metrics.csv
         paper_dir = tmp_path / "rollout_paper"
-        rope_rollout.main(
+        rollout_cli.evaluate_command(
             forward_stats=fwd_stats_path,
             measured_profile=measured_path,
             output_dir=paper_dir,
@@ -302,28 +303,25 @@ def test_rope_two_stage_forward_resume_and_cpu_rollout(  # noqa: C901, PLR0915
             atol=1e-12,
         )
 
-        mixed = rope_rollout.mix_raw_attention(
-            torch.from_numpy(fwd_arrays["mean_transport_kernel"]).unsqueeze(0),
-            torch.from_numpy(paper_arrays["lambda_norm_shapley"]).unsqueeze(0).float(),
+        expected_sep_adaptive = rollout_last_row(
+            np.asarray(fwd_arrays["mean_transport_kernel"], dtype=np.float64),
+            lambdas=np.asarray(paper_arrays["lambda_norm_shapley"], dtype=np.float64),
         )
-        expected_sep_adaptive = rope_rollout.rollout(mixed)[0].numpy()
-        expected_sep_adaptive /= expected_sep_adaptive.sum()
-        assert np.allclose(paper_arrays["profile_norm_shapley"], expected_sep_adaptive, atol=1e-6)
+        assert np.allclose(paper_arrays["profile_norm_shapley"], expected_sep_adaptive, atol=1e-12)
 
         with (paper_dir / "metrics.csv").open(encoding="utf-8", newline="") as stream:
-            assert len(list(csv.DictReader(stream))) == 12  # 3 aggregations * 4 variants
+            assert len(list(csv.DictReader(stream))) == 12
         assert (paper_dir / "profile_comparison.pdf").exists()
         assert (paper_dir / "lambda_schedule.pdf").exists()
         assert not (paper_dir / "lambda_schedule.csv").exists()
         assert not (paper_dir / "profile_comparison.png").exists()
         assert not (paper_dir / "lambda_schedule.png").exists()
 
-        # Verify downstream CPU consumers work directly on unified outputs
-        approx_rows = rope_approximations.compute(paper_dir)
+        approx_rows = approximations.write_approximation_metrics(paper_dir)
         assert len(approx_rows) == 4
         assert (paper_dir / "approximation_metrics.csv").exists()
         mono_csv = tmp_path / "monotonicity.csv"
-        rope_monotonicity.main(profiles=fwd_stats_path, output=mono_csv)
+        rollout_cli.monotonicity_command(profiles=fwd_stats_path, output=mono_csv)
         assert mono_csv.exists()
         blankout_dir = tmp_path / "blankout_compat"
         blankout_dir.mkdir()
@@ -407,7 +405,7 @@ def test_rope_two_stage_forward_resume_and_cpu_rollout(  # noqa: C901, PLR0915
                 atol=1e-6,
             )
         with pytest.raises(ValueError, match="kernel-only"):
-            rope_rollout.main(
+            rollout_cli.evaluate_command(
                 forward_stats=kernel_stats_path,
                 measured_profile=measured_path,
                 output_dir=tmp_path / "kernel_rollout_should_fail",
@@ -565,10 +563,11 @@ def test_rope_rollout_config_and_mismatch_guards(
     save_config(eval_path, eval_cfg)
     np.save(measured_path, np.linspace(1.0, 6.0, seq_len))
 
-    rollout_cfg = rope_rollout.RopeRolloutConfig(
+    rollout_cfg = RolloutConfig(
         sequence_length=seq_len,
         num_layers=2,
         model_id="tiny/qwen2",
+        kernel_config=EmpiricalTransportKernelConfig(),
     )
     rollout_path = tmp_path / "rollout.yaml"
     save_config(rollout_path, rollout_cfg)
@@ -591,7 +590,6 @@ def test_rope_rollout_config_and_mismatch_guards(
             rope_forward, "load_causal_lm", lambda _cfg, **_kw: (factory(), object())
         )
         monkeypatch.setattr(rope_forward, "setup_dataloader", lambda _cfg, _tok: list(batches))
-        # Default output path: <cfg.save_path>/forward/forward_stats.npz
         rope_forward.main(
             config_path=eval_path,
             query_chunk_size=2,
@@ -604,34 +602,29 @@ def test_rope_rollout_config_and_mismatch_guards(
     fwd_stats_path = run_dir / "forward" / "forward_stats.npz"
     assert fwd_stats_path.exists()
 
-    # Happy path: 2-arg <rollout_config> <run_dir> writes <run_dir>/rollout/rollout_results.npz
-    rope_rollout.main(rollout_config=rollout_path, run_dir=run_dir)
+    rollout_cli.evaluate_command(rollout_config=rollout_path, run_dir=run_dir)
     default_out = run_dir / "rollout"
     assert (default_out / "rollout_results.npz").exists()
     with np.load(default_out / "rollout_results.npz") as archive:
         assert int(archive["sample_count"]) == 2
 
-    # Mismatched sequence_length
     bad_len_path = tmp_path / "bad_len.yaml"
     save_config(bad_len_path, rollout_cfg.model_copy(update={"sequence_length": 12}))
     with pytest.raises(ValueError, match="sequence lengths differ"):
-        rope_rollout.main(rollout_config=bad_len_path, run_dir=run_dir)
+        rollout_cli.evaluate_command(rollout_config=bad_len_path, run_dir=run_dir)
 
-    # Mismatched model_id
     bad_model_path = tmp_path / "bad_model.yaml"
     save_config(bad_model_path, rollout_cfg.model_copy(update={"model_id": "other/model"}))
     with pytest.raises(ValueError, match="model IDs differ"):
-        rope_rollout.main(rollout_config=bad_model_path, run_dir=run_dir)
+        rollout_cli.evaluate_command(rollout_config=bad_model_path, run_dir=run_dir)
 
-    # Mismatched num_layers
     bad_layers_path = tmp_path / "bad_layers.yaml"
     save_config(bad_layers_path, rollout_cfg.model_copy(update={"num_layers": 99}))
     with pytest.raises(ValueError, match="expects 99 layers, forward stats have 2"):
-        rope_rollout.main(rollout_config=bad_layers_path, run_dir=run_dir)
+        rollout_cli.evaluate_command(rollout_config=bad_layers_path, run_dir=run_dir)
 
-    # Missing run_dir and explicit output_dir
     with pytest.raises(ValueError, match="Provide run_dir or --output-dir"):
-        rope_rollout.main(
+        rollout_cli.evaluate_command(
             forward_stats=fwd_stats_path,
             rollout_config=rollout_path,
             measured_profile=measured_path,

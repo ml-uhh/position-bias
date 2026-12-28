@@ -1,4 +1,4 @@
-"""Lambda schedule utilities for rollout analysis."""
+"""Lambda schedule configurations and builders for rollout analysis."""
 
 from typing import Annotated, Literal
 
@@ -11,40 +11,49 @@ LambdaScheduleType = Literal["constant", "power_decay", "custom"]
 
 
 class BaseLambdaScheduleConfig(pydantic.BaseModel):
-    """Base configuration for lambda schedule."""
+    """Base configuration for residual-aware mixing schedules."""
 
     model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
 
 
 class ConstantLambdaScheduleConfig(BaseLambdaScheduleConfig):
-    """Constant lambda schedule configuration."""
+    """Constant layer mixing schedule configuration."""
 
-    schedule_type: Literal["constant"] = "constant"
+    schedule_type: Literal["constant"] = pydantic.Field(
+        default="constant",
+        description="Discriminator selecting a constant mixing coefficient across layers.",
+    )
     lambda_const: float = pydantic.Field(
         ge=0.0,
         le=1.0,
-        description="Constant lambda value",
+        description="Constant mixing coefficient applied at every layer.",
     )
 
 
 class PowerDecayLambdaScheduleConfig(BaseLambdaScheduleConfig):
-    """Power decay lambda schedule configuration."""
+    """Power-law decaying mixing schedule configuration."""
 
-    schedule_type: Literal["power_decay"] = "power_decay"
+    schedule_type: Literal["power_decay"] = pydantic.Field(
+        default="power_decay",
+        description="Discriminator selecting a power-law decaying mixing schedule.",
+    )
     lambda_0: pydantic.PositiveFloat = pydantic.Field(
-        description="Initial lambda value at layer t=0",
+        description="Initial mixing coefficient at layer index 0.",
     )
     beta: pydantic.PositiveFloat = pydantic.Field(
-        description="Decay exponent",
+        description="Positive decay exponent applied to layer index plus one.",
     )
 
 
 class CustomLambdaScheduleConfig(BaseLambdaScheduleConfig):
-    """Custom lambda schedule configuration."""
+    """Explicit per-layer mixing schedule configuration."""
 
-    schedule_type: Literal["custom"] = "custom"
+    schedule_type: Literal["custom"] = pydantic.Field(
+        default="custom",
+        description="Discriminator selecting an explicit per-layer mixing schedule.",
+    )
     lambdas_custom: list[float] = pydantic.Field(
-        description="Custom lambda schedule of length num_layers",
+        description="Explicit mixing coefficients of length num_layers.",
     )
 
 
@@ -56,40 +65,30 @@ LambdaScheduleConfig = Annotated[
 
 def make_lambda_schedule(
     config: LambdaScheduleConfig,
+    *,
     num_layers: int,
-) -> Float[NDArray, "num_layers"]:
+) -> Float[NDArray, " num_layers"]:
     """
-    Construct lambda_t for t=0..T.
-
-    Supports three schedule types:
-    - constant:     lambda_t = lambda_const
-    - power_decay:  lambda_t = lambda_0 / (t+1)^beta
-    - custom:       user-supplied list/array length num_layers
+    Build a layerwise mixing schedule clipped to ``[0, 1]``.
 
     Args:
-        config: Lambda schedule configuration specifying the schedule type and params.
-        num_layers: Number of layers.
+        config: Mixing schedule configuration specifying constant, power-decay, or custom values.
+        num_layers: Total number of transformer layers.
 
     Returns:
-        Array of lambda values with values clipped to [0, 1].
+        Float64 array of mixing coefficients with length ``num_layers``.
 
     """
     match config:
         case ConstantLambdaScheduleConfig():
-            lambdas = np.full(num_layers, config.lambda_const)
+            lambdas = np.full(num_layers, config.lambda_const, dtype=np.float64)
         case PowerDecayLambdaScheduleConfig():
-            t = np.arange(num_layers, dtype=float)
-            lambdas = config.lambda_0 / (t + 1.0) ** config.beta
+            layer_indices = np.arange(num_layers, dtype=np.float64)
+            lambdas = config.lambda_0 / (layer_indices + 1.0) ** config.beta
         case CustomLambdaScheduleConfig():
             if len(config.lambdas_custom) != num_layers:
                 raise ValueError(
                     f"lambdas_custom must have length num_layers ({num_layers}), got {len(config.lambdas_custom)}",
                 )
-
-            lambdas = np.array(config.lambdas_custom)
-        case _:
-            raise TypeError("Unsupported lambda schedule config")
-
-    lambdas = np.clip(lambdas, 0.0, 1.0)
-
-    return lambdas
+            lambdas = np.asarray(config.lambdas_custom, dtype=np.float64)
+    return np.asarray(np.clip(lambdas, 0.0, 1.0), dtype=np.float64)

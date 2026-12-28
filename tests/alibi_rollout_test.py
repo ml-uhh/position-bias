@@ -18,17 +18,25 @@ from transformers import (
 )
 
 from src.forward import alibi as alibi_forward
-from src.intervention.beta_report import load_base_config
 from src.metrics.metrics import compute_lambda_variants, normalized_wasserstein_1
 from src.models.architecture import architecture_layers
-from src.rollout import alibi as alibi_rollout
-from src.rollout.attention import AttentionConfig, aggregate_measured_attention
+from src.rollout import approximations, main as rollout_cli
+from src.rollout.attention import (
+    AttentionConfig,
+    aggregate_measured_attention,
+    normalize_head_weights,
+)
 from src.rollout.content_prior import (
-    ContentPriorConfig,
-    load_attention_heatmap,
-    load_attention_probabilities,
-    make_content_prior,
-    make_measured_attention,
+    HeatmapContentPriorConfig,
+    ScalarContentPriorConfig,
+    make_content_priors,
+)
+from src.rollout.engine import rollout_last_row, rollout_last_rows
+from src.rollout.kernel import (
+    AlibiKernelConfig,
+    MeasuredHeadKernelConfig,
+    load_kernel_file,
+    make_attention_kernels,
 )
 from src.rollout.lambda_schedule import (
     ConstantLambdaScheduleConfig,
@@ -37,13 +45,16 @@ from src.rollout.lambda_schedule import (
     make_lambda_schedule,
 )
 from src.rollout.main import (
-    ModelConfig,
+    RolloutConfig,
     compute_model_results,
-    main as rollout_main,
-    rollout_last_row,
-    rollout_last_rows,
+    standalone_command as rollout_standalone,
 )
-from src.rollout.mask import MaskConfig, make_mask
+from src.rollout.mask import (
+    CausalMaskConfig,
+    FullMaskConfig,
+    SlidingWindowMaskConfig,
+    make_mask,
+)
 from src.rollout.positional_encoding import compute_alibi_scores
 from src.util.configs import EvalConfig, HFModelConfig
 from src.util.profiles import load_measured_profile, normalize_profile
@@ -104,17 +115,19 @@ def _make_rollout_config(
     num_layers: int = 3,
     lambdas: list[float] | None = None,
     save_dir: Path | None = None,
-) -> ModelConfig:
+) -> RolloutConfig:
     schedule = (
         CustomLambdaScheduleConfig(lambdas_custom=lambdas)
         if lambdas is not None
         else ConstantLambdaScheduleConfig(lambda_const=0.5)
     )
-    return ModelConfig(
+    return RolloutConfig(
         sequence_length=sequence_length,
         num_layers=num_layers,
-        attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25]]),
-        content_config=ContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+        kernel_config=AlibiKernelConfig(
+            attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25]]),
+            content_config=ScalarContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+        ),
         lambda_schedule_config=schedule,
         save_dir=save_dir,
     )
@@ -130,14 +143,14 @@ def _assert_causal_row_stochastic(matrix: np.ndarray) -> None:
 
 def test_masks_and_alibi_scores() -> None:
     """Verify causal, full, and sliding-window masks and ALiBi positional biases."""
-    causal = make_mask(MaskConfig(mask_type="causal"), sequence_length=4)
+    causal = make_mask(CausalMaskConfig(), sequence_length=4)
     expected_causal = np.tril(np.ones((4, 4), dtype=bool))
     assert np.array_equal(causal, expected_causal)
 
-    full = make_mask(MaskConfig(mask_type="full"), sequence_length=4)
+    full = make_mask(FullMaskConfig(), sequence_length=4)
     assert np.array_equal(full, np.ones((4, 4), dtype=bool))
 
-    window = make_mask(MaskConfig(mask_type="sliding_window", window_size=2), sequence_length=4)
+    window = make_mask(SlidingWindowMaskConfig(window_size=2), sequence_length=4)
     expected_window = np.array(
         [
             [True, False, False, False],
@@ -160,21 +173,26 @@ def test_lambda_schedules_content_priors_and_rollout_cli(tmp_path: Path) -> None
     assert np.allclose(const, np.array([0.3, 0.3, 0.3]))
 
     decay = make_lambda_schedule(
-        PowerDecayLambdaScheduleConfig(lambda_0=1.0, beta=1.0), num_layers=3
+        PowerDecayLambdaScheduleConfig(lambda_0=1.0, beta=1.0),
+        num_layers=3,
     )
     assert np.allclose(decay, np.array([1.0, 0.5, 1.0 / 3.0]))
 
     custom = make_lambda_schedule(
-        CustomLambdaScheduleConfig(lambdas_custom=[-0.2, 0.4, 1.5]), num_layers=3
+        CustomLambdaScheduleConfig(lambdas_custom=[-0.2, 0.4, 1.5]),
+        num_layers=3,
     )
     assert np.allclose(custom, np.array([0.0, 0.4, 1.0]))
 
     seq_len = 4
     num_heads = 2
-    scalar_cfg = ContentPriorConfig(diagonal_scores=[[1.0, 2.0]], base_scores=[[0.5, 0.0]])
-    scalar_prior = make_content_prior(
-        scalar_cfg, sequence_length=seq_len, layer_idx=0, num_heads=num_heads
-    )
+    scalar_cfg = ScalarContentPriorConfig(diagonal_scores=[[1.0, 2.0]], base_scores=[[0.5, 0.0]])
+    scalar_prior = make_content_priors(
+        scalar_cfg,
+        sequence_length=seq_len,
+        num_layers=1,
+        num_heads=num_heads,
+    )[0]
     assert scalar_prior.shape == (num_heads, seq_len, seq_len)
     assert scalar_prior[0, 0, 0] == pytest.approx(1.5)
     assert scalar_prior[0, 1, 0] == pytest.approx(0.5)
@@ -182,48 +200,55 @@ def test_lambda_schedules_content_priors_and_rollout_cli(tmp_path: Path) -> None
 
     heatmap_dir = tmp_path / "heatmaps"
     (heatmap_dir / str(seq_len)).mkdir(parents=True)
-    qk = torch.randn(2, num_heads, seq_len, seq_len)
-    torch.save(qk, heatmap_dir / str(seq_len) / "qk_mean.pt")
+    qk = np.random.default_rng(0).standard_normal((2, num_heads, seq_len, seq_len))
+    np.save(heatmap_dir / str(seq_len) / "qk_mean.npy", qk)
     probs_dir = tmp_path / "probs"
     (probs_dir / str(seq_len)).mkdir(parents=True)
-    causal = make_mask(MaskConfig(mask_type="causal"), sequence_length=seq_len)
-    raw = np.tril(np.ones((num_heads, seq_len, seq_len), dtype=np.float32))
+    causal = make_mask(CausalMaskConfig(), sequence_length=seq_len)
+    raw = np.tril(np.ones((num_heads, seq_len, seq_len), dtype=np.float64))
     raw = raw / raw.sum(axis=-1, keepdims=True)
-    torch.save(
-        torch.from_numpy(raw).unsqueeze(0).repeat(2, 1, 1, 1),
-        probs_dir / str(seq_len) / "attention_probs_mean.pt",
+    np.save(
+        probs_dir / str(seq_len) / "attention_probs_mean.npy",
+        np.repeat(raw[None, ...], 2, axis=0),
     )
 
-    try:
-        hm_cfg = ContentPriorConfig(attention_heatmap_path=heatmap_dir)
-        hm_prior = make_content_prior(
-            hm_cfg, sequence_length=seq_len, layer_idx=1, num_heads=num_heads
-        )
-        assert np.allclose(hm_prior, qk[1].numpy(), atol=1e-6)
+    hm_cfg = HeatmapContentPriorConfig(attention_heatmap_path=heatmap_dir)
+    hm_prior = make_content_priors(
+        hm_cfg,
+        sequence_length=seq_len,
+        num_layers=2,
+        num_heads=num_heads,
+    )[1]
+    assert np.allclose(hm_prior, qk[1], atol=1e-12)
 
-        pr_cfg = ContentPriorConfig(attention_probs_path=probs_dir)
-        measured_attn = make_measured_attention(
-            pr_cfg, layer_idx=0, sequence_length=seq_len, num_heads=num_heads
-        )
-        assert measured_attn is not None
-        agg = aggregate_measured_attention(
-            AttentionConfig(num_heads=num_heads, alibi_slopes=[[0.5, 0.25]]),
-            head_attention=measured_attn,
-            mask=causal,
-            layer_index=0,
-        )
-        _assert_causal_row_stochastic(agg)
-    finally:
-        load_attention_heatmap.cache_clear()
-        load_attention_probabilities.cache_clear()
+    measured_cfg = MeasuredHeadKernelConfig(
+        num_heads=num_heads,
+        attention_probs_path=probs_dir,
+    )
+    measured_kernels = make_attention_kernels(
+        measured_cfg,
+        sequence_length=seq_len,
+        num_layers=2,
+        archive=None,
+    )
+    _assert_causal_row_stochastic(measured_kernels[0])
+    agg = aggregate_measured_attention(
+        head_attention=raw,
+        mask=causal,
+        head_weights=normalize_head_weights(None, num_heads=num_heads, layer_index=0),
+    )
+    _assert_causal_row_stochastic(agg)
 
     save_dir = tmp_path / "rollout_out"
     config_path = tmp_path / "rollout.yaml"
     cfg = _make_rollout_config(
-        sequence_length=6, num_layers=3, lambdas=[0.2, 0.5, 0.8], save_dir=save_dir
+        sequence_length=6,
+        num_layers=3,
+        lambdas=[0.2, 0.5, 0.8],
+        save_dir=save_dir,
     )
     save_config(config_path, cfg)
-    rollout_main(config_path)
+    rollout_standalone(config_path)
 
     rollout_matrix = np.load(save_dir / "rollout_matrix.npy")
     per_layer = np.load(save_dir / "per_layer_distributions.npy")
@@ -244,11 +269,11 @@ def test_lambda_schedules_content_priors_and_rollout_cli(tmp_path: Path) -> None
 
 def test_real_alibi_config_produces_valid_rollout() -> None:
     """Load the committed Falcon-RW-7B ALiBi config and verify rollout invariants."""
-    config = load_config(Path("config/rollout/alibi/256/falcon-rw-7b.yaml"), ModelConfig)
+    config = load_config(Path("config/rollout/alibi/256/falcon-rw-7b.yaml"), RolloutConfig)
     results = compute_model_results(config)
-    assert len(results.attention_scores_list) == 36
+    assert results.attention_kernels.shape == (36, 256, 256)
     assert results.scores_product.shape == (256, 256)
-    for attention in results.attention_scores_list:
+    for attention in results.attention_kernels:
         assert attention.shape == (256, 256)
         _assert_causal_row_stochastic(attention)
     _assert_causal_row_stochastic(results.scores_product)
@@ -274,15 +299,15 @@ def test_norm_shapley_lambda_formulas_and_last_row_rollout() -> None:
     lambdas = [0.25, 0.5, 0.75]
     config = _make_rollout_config(sequence_length=6, num_layers=3, lambdas=lambdas)
     results = compute_model_results(config)
-    attn = torch.from_numpy(np.stack(results.attention_scores_list)).double()
-    last_row = rollout_last_row(attn, torch.tensor(lambdas, dtype=torch.float64))
+    attn = results.attention_kernels
+    last_row = rollout_last_row(attn, lambdas=np.asarray(lambdas, dtype=np.float64))
     batch_rows = rollout_last_rows(
         attn,
-        torch.tensor([lambdas, [1.0, 1.0, 1.0]], dtype=torch.float64),
+        lambdas=np.asarray([lambdas, [1.0, 1.0, 1.0]], dtype=np.float64),
     )
     expected = results.scores_product[-1]
-    assert np.allclose(last_row.numpy(), expected, atol=1e-12)
-    assert np.allclose(batch_rows[0].numpy(), expected, atol=1e-12)
+    assert np.allclose(last_row, expected, atol=1e-12)
+    assert np.allclose(batch_rows[0], expected, atol=1e-12)
 
 
 def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
@@ -412,9 +437,8 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
         signal.signal(signal.SIGINT, orig_sigint)
         signal.signal(signal.SIGTERM, orig_sigterm)
 
-    # 2-arg pure-CPU rollout: <rollout_config> <run_dir> -> <run_dir>/rollout
     full_dir = run_dir / "rollout"
-    alibi_rollout.main(rollout_config=rollout_path, run_dir=run_dir)
+    rollout_cli.evaluate_command(rollout_config=rollout_path, run_dir=run_dir)
 
     with np.load(full_dir / "rollout_results.npz") as archive:
         measured = archive["measured"]
@@ -425,17 +449,21 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
         assert archive["input_profile_norm_shapley"].shape == (seq_len,)
 
     with (full_dir / "metrics.csv").open(encoding="utf-8", newline="") as stream:
-        rows = {row["variant"]: row for row in csv.DictReader(stream)}
+        all_rows = list(csv.DictReader(stream))
+    assert len(all_rows) == 12
+    rows = {row["variant"]: row for row in all_rows if row["aggregation"] == "mean_field"}
     assert set(rows) == {"attention_only", "fixed_half", "relative_norm", "norm_shapley"}
     assert float(rows["norm_shapley"]["wasserstein_normalized"]) == pytest.approx(
         normalized_wasserstein_1(measured, adaptive),
         abs=1e-12,
     )
+    recomputed_approx = approximations.write_approximation_metrics(full_dir)
+    assert len(recomputed_approx) == 4
     with (full_dir / "approximation_metrics.csv").open(encoding="utf-8", newline="") as stream:
         approx = {row["variant"]: row for row in csv.DictReader(stream)}
     assert float(approx["norm_shapley"]["within_layer"]) == pytest.approx(0.0)
     assert float(approx["norm_shapley"]["cross_layer"]) == pytest.approx(
-        float(approx["norm_shapley"]["combined"])
+        float(approx["norm_shapley"]["combined"]),
     )
     assert (full_dir / "profile_comparison.pdf").exists()
     assert (full_dir / "lambda_schedule.pdf").exists()
@@ -448,7 +476,7 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
         assert not (full_dir / removed).exists()
 
     approx_dir = tmp_path / "approx_out"
-    alibi_rollout.main(
+    rollout_cli.evaluate_command(
         rollout_config=rollout_path,
         run_dir=run_dir,
         output_dir=approx_dir,
@@ -458,72 +486,72 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
     assert (approx_dir / "approximation_metrics.csv").exists()
     assert not (approx_dir / "approximation_summary.json").exists()
 
-    # Verify beta_report loads committed dataset-agnostic ALiBi rollout configs cleanly
-    loaded_mpt = load_base_config(Path("config/rollout/alibi/256/mpt-7b.yaml"))
+    loaded_mpt = load_config(Path("config/rollout/alibi/256/mpt-7b.yaml"), RolloutConfig)
     assert loaded_mpt.num_layers == 32
 
 
 def test_compute_model_results_with_measured_probs_head_weights_and_temperature(
     tmp_path: Path,
 ) -> None:
-    """Verify compute_model_results with attention_probs_path, head_weights, and temperature."""
+    """Verify compute_model_results with MeasuredHeadKernelConfig, head_weights, and temperature."""
     seq_len = 4
     probs_dir = tmp_path / "probs"
     (probs_dir / str(seq_len)).mkdir(parents=True)
     head0 = np.tril(np.ones((seq_len, seq_len), dtype=np.float64))
     head0 /= head0.sum(axis=-1, keepdims=True)
     head1 = np.eye(seq_len, dtype=np.float64)
-    per_layer = np.stack([np.stack([head0, head1])] * 2).astype(np.float32)
-    torch.save(torch.from_numpy(per_layer), probs_dir / str(seq_len) / "attention_probs_mean.pt")
+    per_layer = np.stack([np.stack([head0, head1])] * 2)
+    np.save(probs_dir / str(seq_len) / "attention_probs_mean.npy", per_layer)
 
-    try:
-        measured_cfg = ModelConfig(
-            sequence_length=seq_len,
-            num_layers=2,
+    measured_cfg = RolloutConfig(
+        sequence_length=seq_len,
+        num_layers=2,
+        kernel_config=MeasuredHeadKernelConfig(
+            num_heads=2,
+            attention_probs_path=probs_dir,
+            head_weights=[[0.2, 0.8]],
+        ),
+        lambda_schedule_config=ConstantLambdaScheduleConfig(lambda_const=0.5),
+    )
+    results = compute_model_results(measured_cfg)
+    expected_layer = 0.2 * head0 + 0.8 * head1
+    assert np.allclose(results.attention_kernels[0], expected_layer, atol=1e-12)
+    _assert_causal_row_stochastic(results.scores_product)
+
+    scalar_cfg = RolloutConfig(
+        sequence_length=seq_len,
+        num_layers=2,
+        kernel_config=AlibiKernelConfig(
             attention_config=AttentionConfig(
                 num_heads=2,
                 alibi_slopes=[[0.5, 0.25]],
-                head_weights=[[0.2, 0.8]],
+                head_weights=[[0.25, 0.75]],
                 softmax_temperature=0.5,
             ),
-            content_config=ContentPriorConfig(attention_probs_path=probs_dir),
-            lambda_schedule_config=ConstantLambdaScheduleConfig(lambda_const=0.5),
-        )
-        results = compute_model_results(measured_cfg)
-        expected_layer = 0.2 * head0 + 0.8 * head1
-        assert np.allclose(results.attention_scores_list[0], expected_layer, atol=1e-6)
-        _assert_causal_row_stochastic(results.scores_product)
-    finally:
-        load_attention_probabilities.cache_clear()
-
-    scalar_cfg = ModelConfig(
-        sequence_length=seq_len,
-        num_layers=2,
-        attention_config=AttentionConfig(
-            num_heads=2,
-            alibi_slopes=[[0.5, 0.25]],
-            head_weights=[[0.25, 0.75]],
-            softmax_temperature=0.5,
+            content_config=ScalarContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
         ),
-        content_config=ContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
         lambda_schedule_config=ConstantLambdaScheduleConfig(lambda_const=0.5),
     )
     scalar_results = compute_model_results(scalar_cfg)
     _assert_causal_row_stochastic(scalar_results.scores_product)
 
 
-def test_alibi_rollout_attention_kernel_pt_and_model_id_override(
+def test_alibi_rollout_attention_kernel_npy_and_model_id_override(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verify --attention-kernel (4D .pt averaging) and --model-id override paths."""
+    """Verify --attention-kernel (4D .npy averaging) and --model-id override paths."""
     seq_len = 6
-    base = torch.tril(torch.ones(seq_len, seq_len))
-    base = base / base.sum(dim=-1, keepdim=True)
-    kernel_4d = base.unsqueeze(0).unsqueeze(0).repeat(3, 2, 1, 1)
-    kernel_path = tmp_path / "kernel.pt"
-    torch.save(kernel_4d, kernel_path)
-    loaded_3d = alibi_rollout.load_attention(kernel_path, seq_len)
+    base = np.tril(np.ones((seq_len, seq_len), dtype=np.float64))
+    base = base / base.sum(axis=-1, keepdims=True)
+    kernel_4d = np.tile(base[None, None, :, :], (3, 2, 1, 1))
+    kernel_path = tmp_path / "kernel.npy"
+    np.save(kernel_path, kernel_4d)
+    loaded_3d = load_kernel_file(
+        kernel_path,
+        kernel_key="mean_transport_kernel",
+        sequence_length=seq_len,
+    )
     assert loaded_3d.shape == (3, seq_len, seq_len)
 
     eval_cfg = EvalConfig(
@@ -548,7 +576,7 @@ def test_alibi_rollout_attention_kernel_pt_and_model_id_override(
         {
             "input_ids": torch.tensor([[1, 2, 3, 4, 5, 6]]),
             "attention_mask": torch.ones(1, seq_len, dtype=torch.long),
-        }
+        },
     ]
     orig_sigint = signal.getsignal(signal.SIGINT)
     orig_sigterm = signal.getsignal(signal.SIGTERM)
@@ -568,8 +596,8 @@ def test_alibi_rollout_attention_kernel_pt_and_model_id_override(
         signal.signal(signal.SIGTERM, orig_sigterm)
     assert seen_model_ids == ["custom/override-id"]
 
-    out_dir = tmp_path / "kernel_pt_out"
-    alibi_rollout.main(
+    out_dir = tmp_path / "kernel_npy_out"
+    rollout_cli.evaluate_command(
         forward_stats=forward_dir / "forward_stats.npz",
         attention_kernel=kernel_path,
         measured_profile=measured_path,

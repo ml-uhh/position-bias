@@ -4,40 +4,43 @@ import numpy as np
 import pytest
 
 from src.intervention.beta_report import (
-    build_final_row,
     compute_beta_sweep_trend,
     paired_bootstrap_ci,
     parse_betas,
-    predicted_profile,
+    predict_beta_profile,
     prefix_mass,
     recency_mass,
     tail_width,
 )
 from src.rollout.attention import AttentionConfig
-from src.rollout.content_prior import ContentPriorConfig
+from src.rollout.content_prior import ScalarContentPriorConfig
+from src.rollout.kernel import AlibiKernelConfig
 from src.rollout.lambda_schedule import CustomLambdaScheduleConfig
-from src.rollout.main import ModelConfig
+from src.rollout.main import RolloutConfig, compute_attention_kernels, compute_model_results
 
 ATOL = 1e-6
 
 
-def _tiny_config(lambdas: list[float]) -> ModelConfig:
-    return ModelConfig(
+def _tiny_config(lambdas: list[float]) -> RolloutConfig:
+    return RolloutConfig(
         sequence_length=4,
         num_layers=len(lambdas),
-        attention_config=AttentionConfig(num_heads=1, alibi_slopes=[[0.5]]),
-        content_config=ContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+        kernel_config=AlibiKernelConfig(
+            attention_config=AttentionConfig(num_heads=1, alibi_slopes=[[0.5]]),
+            content_config=ScalarContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+        ),
         lambda_schedule_config=CustomLambdaScheduleConfig(lambdas_custom=lambdas),
     )
 
 
 def test_predicted_profile_at_beta_one_matches_unmodified_final_row() -> None:
-    """beta=1.0 leaves lambda_t(beta) unchanged, so predicted_profile == build_final_row(lambdas)."""
+    """Verify factorized rollout prediction matches full matrix product final row."""
     lambdas = [0.3, 0.6]
     config = _tiny_config(lambdas)
+    kernels = compute_attention_kernels(config, archive=None)
 
-    predicted = predicted_profile(config, lambdas, beta=1.0)
-    unmodified = build_final_row(config, lambdas, label="test")
+    predicted = predict_beta_profile(kernels, schedule=lambdas)
+    unmodified = compute_model_results(config).scores_product[-1]
 
     assert np.allclose(predicted, unmodified, atol=ATOL)
 
@@ -80,12 +83,13 @@ def test_paired_bootstrap_ci_is_deterministic_and_pairs_indices() -> None:
 
 
 def test_results_table_reports_only_same_beta_w1() -> None:
-    """The assembled per-beta W1 dict has exactly one entry per beta, never a cross-beta pair."""
+    """Verify per-beta prediction shapes remain length-seq_len vectors."""
     lambdas = [0.3, 0.6]
     config = _tiny_config(lambdas)
+    kernels = compute_attention_kernels(config, archive=None)
     betas = (0.8, 1.0, 1.2)
 
-    w1_keys = {beta: predicted_profile(config, lambdas, beta).shape for beta in betas}
+    w1_keys = {beta: predict_beta_profile(kernels, schedule=lambdas).shape for beta in betas}
     assert set(w1_keys.keys()) == set(betas)
     assert len(w1_keys) == len(betas)
 

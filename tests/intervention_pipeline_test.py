@@ -18,9 +18,10 @@ from src.intervention import (
     shapley_baseline,
 )
 from src.rollout.attention import AttentionConfig
-from src.rollout.content_prior import ContentPriorConfig
+from src.rollout.content_prior import ScalarContentPriorConfig
+from src.rollout.kernel import AlibiKernelConfig
 from src.rollout.lambda_schedule import CustomLambdaScheduleConfig
-from src.rollout.main import ModelConfig, compute_model_results
+from src.rollout.main import RolloutConfig, compute_attention_kernels, compute_model_results
 from src.util.configs import EvalConfig, HFModelConfig, InterventionConfig
 from src.util.pydantic import load_config, save_config
 
@@ -65,11 +66,13 @@ def test_full_intervention_pipeline_and_alibi_rope_report_parity(  # noqa: C901
     eval_path = tmp_path / "eval.yaml"
     save_config(eval_path, eval_cfg)
 
-    rollout_cfg = ModelConfig(
+    rollout_cfg = RolloutConfig(
         sequence_length=seq_len,
         num_layers=2,
-        attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25]]),
-        content_config=ContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+        kernel_config=AlibiKernelConfig(
+            attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25]]),
+            content_config=ScalarContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+        ),
         lambda_schedule_config=CustomLambdaScheduleConfig(lambdas_custom=[0.5, 0.5]),
     )
     rollout_path = tmp_path / "rollout.yaml"
@@ -110,9 +113,7 @@ def test_full_intervention_pipeline_and_alibi_rope_report_parity(  # noqa: C901
     for beta in (0.8, 1.0, 1.2):
         shutil.copytree(alibi_root / f"beta_{beta}", rope_root / f"beta_{beta}")
 
-    kernels = np.stack(
-        compute_model_results(load_config(rollout_path, ModelConfig)).attention_scores_list
-    )
+    kernels = compute_model_results(load_config(rollout_path, RolloutConfig)).attention_kernels
     kernels_npz = tmp_path / "kernels.npz"
     np.savez(kernels_npz, mean_transport_kernel=kernels)
 
@@ -174,16 +175,19 @@ def test_full_intervention_pipeline_and_alibi_rope_report_parity(  # noqa: C901
 
 
 def test_compute_baseline_w1_on_length_256() -> None:
-    """Directly verify _compute_baseline_w1 at the production sequence length 256."""
-    rollout_cfg = ModelConfig(
+    """Directly verify compute_baseline_w1 at sequence length 256."""
+    rollout_cfg = RolloutConfig(
         sequence_length=256,
         num_layers=2,
-        attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25]]),
-        content_config=ContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+        kernel_config=AlibiKernelConfig(
+            attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25]]),
+            content_config=ScalarContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+        ),
         lambda_schedule_config=CustomLambdaScheduleConfig(lambdas_custom=[0.5, 0.5]),
     )
+    kernels = compute_attention_kernels(rollout_cfg, archive=None)
     grad_profile = np.full(256, 1.0 / 256.0)
-    baselines = beta_report.compute_baseline_w1(rollout_cfg, 2, grad_profile)
+    baselines = beta_report.compute_baseline_w1(kernels, grad_profile_beta_one=grad_profile)
     assert set(baselines) == {
         "First-token",
         "Identity/last-token",
@@ -294,11 +298,13 @@ def test_beta_report_multi_beta_sweep_mode(
     branch_stats = root / "baseline_branch_stats.pt"
     torch.save({"statistics": stats, "definition": "frobenius_norm_shapley"}, branch_stats)
 
-    rollout_cfg = ModelConfig(
+    rollout_cfg = RolloutConfig(
         sequence_length=seq_len,
         num_layers=2,
-        attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25]]),
-        content_config=ContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+        kernel_config=AlibiKernelConfig(
+            attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25]]),
+            content_config=ScalarContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+        ),
         lambda_schedule_config=CustomLambdaScheduleConfig(lambdas_custom=[0.5, 0.5]),
     )
     rollout_path = tmp_path / "rollout.yaml"
@@ -367,11 +373,13 @@ def test_intervention_default_save_path_and_resume_skip(
         ),
     )
 
-    rollout_cfg = ModelConfig(
+    rollout_cfg = RolloutConfig(
         sequence_length=seq_len,
         num_layers=2,
-        attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25]]),
-        content_config=ContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+        kernel_config=AlibiKernelConfig(
+            attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25]]),
+            content_config=ScalarContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+        ),
         lambda_schedule_config=CustomLambdaScheduleConfig(lambdas_custom=[0.5, 0.5]),
     )
     rollout_path = tmp_path / "rollout.yaml"

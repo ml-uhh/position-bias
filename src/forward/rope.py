@@ -22,7 +22,7 @@ from src.metrics.metrics import (
 )
 from src.models.architecture import architecture_layers, load_causal_lm
 from src.models.source_contributions import SourceContributionAttention
-from src.rollout.main import rollout_last_rows
+from src.rollout.engine import rollout_last_rows
 from src.util.checkpoint import atomic_torch_save
 from src.util.configs import EvalConfig
 from src.util.pydantic import load_config
@@ -404,14 +404,13 @@ def main(  # noqa: C901, PLR0912, PLR0915
                     "fixed_half": torch.full_like(reference_lambda, 0.5),
                     **stacked_lambdas,
                 }
+                cpu_transport_kernels = transport_kernels.detach().cpu().double().numpy()
                 for name, batch_lambda in variant_lambdas.items():
-                    profile_sums[name] += (
-                        rollout_last_rows(transport_kernels, batch_lambda)
-                        .detach()
-                        .cpu()
-                        .double()
-                        .sum(dim=0)
+                    cpu_profiles = rollout_last_rows(
+                        cpu_transport_kernels,
+                        lambdas=batch_lambda.detach().cpu().double().numpy(),
                     )
+                    profile_sums[name] += torch.from_numpy(cpu_profiles.sum(axis=0))
 
             sample_count += batch_size
             batches_processed += 1
