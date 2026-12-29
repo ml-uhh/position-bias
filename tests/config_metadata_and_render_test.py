@@ -209,14 +209,6 @@ def _populate_synthetic_render_results(results_dir: Path) -> None:
         }
         mono_path = (
             results_dir / "fineweb-edu" / "256" / model / "monotonicity" / "monotonicity.csv"
-            if model == "falcon-rw-7b"
-            else results_dir
-            / "fineweb-edu"
-            / "256"
-            / model
-            / "monotonicity"
-            / "samples-1000"
-            / "monotonicity.csv"
         )
         atomic_write_csv(mono_path, [mono_row])
 

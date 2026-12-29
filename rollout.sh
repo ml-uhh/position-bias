@@ -32,13 +32,13 @@ run_alibi_monotonicity() {
 
 run_rope_monotonicity() {
   local run_dir="$1"
-  local output_csv="${run_dir}/monotonicity/samples-1000/monotonicity.csv"
+  local output_csv="${run_dir}/monotonicity/monotonicity.csv"
   if [[ -f "${output_csv}" ]]; then
     echo "Skipping existing RoPE monotonicity: ${output_csv}"
     return 0
   fi
   uv run -m src.rollout.main monotonicity \
-    --profiles "${run_dir}/forward/forward_stats.npz" \
+    --profiles "${run_dir}/monotonicity/forward/forward_stats.npz" \
     --output "${output_csv}"
 }
 

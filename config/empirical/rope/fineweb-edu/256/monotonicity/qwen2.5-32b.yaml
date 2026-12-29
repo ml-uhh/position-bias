@@ -1,0 +1,36 @@
+num_batches: 10000
+batch_size: 1
+num_workers: 0
+
+save_path: ./results/fineweb-edu/256/qwen2.5-32b/monotonicity
+
+sequence_length: 256
+
+hf_model_config:
+  model_id: Qwen/Qwen2.5-32B
+  cache_dir: null
+  device_map: auto
+
+dataset_config:
+  dataset_name: fineweb-edu
+  repo_id: HuggingFaceFW/fineweb-edu
+  sample: sample-10BT
+  revision: v1.4.0
+  split: train
+  streaming: true
+
+wandb_config:
+  project: position-bias
+  dir: ./wandb/fineweb-edu/256/qwen2.5-32b-monotonicity
+  name: qwen2.5-32b-fineweb-edu-256-monotonicity
+  tags:
+    - qwen2.5-32b
+    - rope
+    - fineweb-edu
+    - monotonicity
+  group: rope
+  job_type: evaluating
+
+forward_config:
+  mode: rope_kernel_only
+  query_chunk_size: 16

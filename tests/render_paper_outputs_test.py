@@ -180,13 +180,7 @@ def test_render_paper_outputs_tables_and_figures(tmp_path: Path) -> None:
         [mono_row],
     )
     _write_csv(
-        results
-        / "fineweb-edu"
-        / "256"
-        / "qwen2.5-7b"
-        / "monotonicity"
-        / "samples-100"
-        / "monotonicity.csv",
+        results / "fineweb-edu" / "256" / "qwen2.5-7b" / "monotonicity" / "monotonicity.csv",
         [mono_row],
     )
 

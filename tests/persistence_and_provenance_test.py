@@ -406,16 +406,10 @@ def _run_tiny_pipeline(
         save_config(rollout_cfg_path, rollout_cfg)
 
         rollout_main.evaluate_command(rollout_config=rollout_cfg_path, run_dir=run_dir)
-        if family == "alibi":
-            rollout_main.monotonicity_command(
-                profiles=run_dir / "forward" / "forward_stats.npz",
-                output=run_dir / "monotonicity" / "monotonicity.csv",
-            )
-        else:
-            rollout_main.monotonicity_command(
-                profiles=run_dir / "forward" / "forward_stats.npz",
-                output=run_dir / "monotonicity" / "samples-2" / "monotonicity.csv",
-            )
+        rollout_main.monotonicity_command(
+            profiles=run_dir / "forward" / "forward_stats.npz",
+            output=run_dir / "monotonicity" / "monotonicity.csv",
+        )
         blankout_evaluate.main(run_dir=run_dir)
 
         if family == "alibi":
@@ -613,11 +607,7 @@ def test_end_to_end_pipeline_numerical_outputs(
         for key, value in expected["approximation"].items():
             assert float(approx_row[key]) == pytest.approx(value, abs=1e-12)
 
-        mono_path = (
-            run_dir / "monotonicity" / "monotonicity.csv"
-            if model_name == "tiny-bloom"
-            else run_dir / "monotonicity" / "samples-2" / "monotonicity.csv"
-        )
+        mono_path = run_dir / "monotonicity" / "monotonicity.csv"
         mono_agg = _read_csv(mono_path)[-1]
         for key, value in expected["monotonicity"].items():
             assert float(mono_agg[key]) == pytest.approx(value, abs=1e-12)

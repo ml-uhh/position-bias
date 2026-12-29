@@ -70,3 +70,24 @@ run_empirical config/empirical/rope/wikipedia/2048/qwen2.5-32b.yaml
 run_empirical config/empirical/rope/wikipedia/2048/qwen2.5-72b.yaml
 run_empirical config/empirical/rope/wikipedia/2048/qwen3-8b-base.yaml
 run_empirical config/empirical/rope/wikipedia/2048/smollm3-3b-base.yaml
+
+# ---------------------------------------------------------------------------
+# 3. RoPE stochastic-monotonicity kernel runs (10000 prompts, n=256, all 3 datasets)
+# ---------------------------------------------------------------------------
+run_empirical config/empirical/rope/fineweb-edu/256/monotonicity/qwen2.5-7b.yaml
+run_empirical config/empirical/rope/fineweb-edu/256/monotonicity/qwen2.5-32b.yaml
+run_empirical config/empirical/rope/fineweb-edu/256/monotonicity/qwen2.5-72b.yaml
+run_empirical config/empirical/rope/fineweb-edu/256/monotonicity/qwen3-8b-base.yaml
+run_empirical config/empirical/rope/fineweb-edu/256/monotonicity/smollm3-3b-base.yaml
+
+run_empirical config/empirical/rope/dclm-baseline/256/monotonicity/qwen2.5-7b.yaml
+run_empirical config/empirical/rope/dclm-baseline/256/monotonicity/qwen2.5-32b.yaml
+run_empirical config/empirical/rope/dclm-baseline/256/monotonicity/qwen2.5-72b.yaml
+run_empirical config/empirical/rope/dclm-baseline/256/monotonicity/qwen3-8b-base.yaml
+run_empirical config/empirical/rope/dclm-baseline/256/monotonicity/smollm3-3b-base.yaml
+
+run_empirical config/empirical/rope/wikipedia/256/monotonicity/qwen2.5-7b.yaml
+run_empirical config/empirical/rope/wikipedia/256/monotonicity/qwen2.5-32b.yaml
+run_empirical config/empirical/rope/wikipedia/256/monotonicity/qwen2.5-72b.yaml
+run_empirical config/empirical/rope/wikipedia/256/monotonicity/qwen3-8b-base.yaml
+run_empirical config/empirical/rope/wikipedia/256/monotonicity/smollm3-3b-base.yaml

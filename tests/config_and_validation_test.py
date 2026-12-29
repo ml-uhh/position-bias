@@ -43,20 +43,13 @@ def _assert_causal_row_stochastic(matrix: np.ndarray) -> None:
     assert np.max(np.abs(matrix[upper])) <= 1e-12
 
 
-def test_all_committed_configs_load_and_validate() -> None:  # noqa: PLR0915
-    """Validate all 67 committed YAML configs and assert legacy manifests are removed."""
-    assert not Path("config/paper.json").exists()
-    assert not Path("config/alibi_rollout").exists()
-
+def _validate_empirical_configs(
+    paper_models: dict[str, Any],
+) -> tuple[set[Path], dict[str, str]]:
+    """Validate all 61 empirical configs and return their paths plus RoPE model IDs."""
     validated: set[Path] = set()
-    render_cfg_path = Path("config/render.yaml")
-    render_cfg = load_config(render_cfg_path, PaperRenderConfig)
-    paper_models = render_cfg.models
-    validated.add(render_cfg_path)
-
-    # 1. 40 per-(model, dataset, sequence_length) empirical configs + 6 intervention configs
     emp_paths = sorted(Path("config/empirical").rglob("*.yaml"))
-    assert len(emp_paths) == 46
+    assert len(emp_paths) == 61
     rope_model_ids: dict[str, str] = {}
     for path in emp_paths:
         cfg = load_config(path, EvalConfig)
@@ -69,13 +62,24 @@ def test_all_committed_configs_load_and_validate() -> None:  # noqa: PLR0915
         assert paper_models[model_name].family == family
         assert cfg.dataset_config.dataset_name == dataset
         assert cfg.sequence_length == expected_len
-        assert cfg.save_path == Path("results") / dataset / length_str / model_name
         assert cfg.has_enabled_measurements
         if "intervention" in path.parts:
+            assert cfg.save_path == Path("results") / dataset / length_str / model_name
             assert cfg.num_batches == 1024
             assert cfg.intervention_config is not None
             assert cfg.forward_config is None
+        elif "monotonicity" in path.parts:
+            assert family == "rope"
+            assert expected_len == 256
+            assert cfg.save_path == Path("results") / dataset / length_str / model_name / "monotonicity"
+            assert cfg.num_batches == 10000
+            assert cfg.forward_config is not None
+            assert cfg.forward_config.mode == "rope_kernel_only"
+            assert cfg.attribution_config is None
+            assert cfg.blankout_config is None
+            assert cfg.intervention_config is None
         else:
+            assert cfg.save_path == Path("results") / dataset / length_str / model_name
             assert cfg.num_batches == 1000
             assert cfg.forward_config is not None
             assert cfg.attribution_config is not None
@@ -89,6 +93,22 @@ def test_all_committed_configs_load_and_validate() -> None:  # noqa: PLR0915
             if family == "rope":
                 rope_model_ids[model_name] = cfg.hf_model_config.model_id
         validated.add(path)
+    return validated, rope_model_ids
+
+
+def test_all_committed_configs_load_and_validate() -> None:  # noqa: PLR0915
+    """Validate all 83 committed YAML configs and assert legacy manifests are removed."""
+    assert not Path("config/paper.json").exists()
+    assert not Path("config/alibi_rollout").exists()
+
+    validated: set[Path] = set()
+    render_cfg_path = Path("config/render.yaml")
+    render_cfg = load_config(render_cfg_path, PaperRenderConfig)
+    paper_models = render_cfg.models
+    validated.add(render_cfg_path)
+
+    emp_validated, rope_model_ids = _validate_empirical_configs(paper_models)
+    validated.update(emp_validated)
 
     alibi_paths = sorted(Path("config/rollout/alibi").rglob("*.yaml"))
     assert len(alibi_paths) == 10
@@ -170,7 +190,7 @@ def test_all_committed_configs_load_and_validate() -> None:  # noqa: PLR0915
     # Zero unvalidated files anywhere under config/
     all_config_files = {p for p in Path("config").rglob("*") if p.is_file()}
     assert validated == all_config_files
-    assert len(validated) == 68
+    assert len(validated) == 83
 
 
 def test_shell_runner_scripts_syntax_and_referenced_configs() -> None:
@@ -202,9 +222,11 @@ def test_shell_runner_scripts_syntax_and_referenced_configs() -> None:
             assert Path(ref).is_file(), f"{script_name} references missing config {ref}"
         if script_name == "empirical.sh":
             assert refs == emp_expected
+            assert "samples-" not in script.read_text(encoding="utf-8")
         elif script_name == "rollout.sh":
             assert refs == rollout_expected | {"config/render.yaml"}
             assert not any(ref.startswith("config/empirical/") for ref in refs)
+            assert "samples-" not in script.read_text(encoding="utf-8")
         elif script_name == "intervention.sh":
             assert "config/intervention.yaml" in refs
             assert intv_expected.issubset(refs)

@@ -235,20 +235,9 @@ def render_monotonicity_table(
 ) -> None:
     """Render the stochastic-monotonicity table."""
     rows: list[dict[str, Any]] = []
-    for model, spec in config.models.items():
+    for model in config.models:
         for dataset in config.main_datasets:
-            root = results_dir / dataset / "256" / model
-            if spec.family == "rope":
-                candidates = list((root / "monotonicity").glob("samples-*/monotonicity.csv"))
-                if candidates:
-                    path = max(
-                        candidates,
-                        key=lambda item: int(item.parent.name.removeprefix("samples-")),
-                    )
-                else:
-                    path = root / "monotonicity" / "monotonicity.csv"
-            else:
-                path = root / "monotonicity" / "monotonicity.csv"
+            path = results_dir / dataset / "256" / model / "monotonicity" / "monotonicity.csv"
             if not path.exists():
                 continue
             aggregate = read_csv(path)[-1]

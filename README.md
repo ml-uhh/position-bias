@@ -82,6 +82,7 @@ Every experiment uses static, Pydantic-validated YAML configs under `config/`
 - `config/empirical/{alibi,rope}/{fineweb-edu,dclm-baseline,wikipedia}/256/<model>.yaml`: 30 `EvalConfig` files for the 256-token experiments (`1000` prompts), each setting `save_path: ./results/<dataset>/256/<model>` along with declarative `forward_config`, `attribution_config`, and (on FineWeb-Edu) `blankout_config` blocks.
 - `config/empirical/{alibi,rope}/wikipedia/2048/<model>.yaml`: 10 `EvalConfig` files for the 2048-token Wikipedia context experiment, each setting `save_path: ./results/wikipedia/2048/<model>` with `forward_config` and `attribution_config`.
 - `config/empirical/{alibi,rope}/fineweb-edu/256/intervention/<model>.yaml`: 6 `EvalConfig` files configuring the single-load 1024-prompt `intervention_config` GPU pass for the beta-scaling study.
+- `config/empirical/rope/{fineweb-edu,dclm-baseline,wikipedia}/256/monotonicity/<model>.yaml`: 15 `EvalConfig` files configuring the 10000-prompt `rope_kernel_only` forward pass for Section 4 RoPE stochastic-monotonicity verification.
 - `config/rollout/alibi/{256,2048}/<model>.yaml`: 10 dataset-agnostic `RolloutConfig` files specifying `kernel_config.kernel_type: alibi` with structural kernel parameters (`alibi_slopes`, `num_heads`, `num_layers`, `mask_config`, `content_config`).
 - `config/rollout/rope/{256,2048}/<model>.yaml`: 10 dataset-agnostic `RolloutConfig` files specifying `kernel_config.kernel_type: empirical_transport` with depth, Hugging Face model ID, and transport kernel key.
 - `config/intervention.yaml`: shared `InterventionConfig` parameters for the attention-branch beta-scaling interventions (`num_prompts`, `betas`, `bootstrap_samples`, `tail_fraction`, `seed`, `sweep`).
@@ -128,13 +129,14 @@ uv run -m src.empirical.main config/empirical/rope/fineweb-edu/256/qwen2.5-7b.ya
 uv run -m src.rollout.main evaluate config/rollout/alibi/256/falcon-rw-7b.yaml results/fineweb-edu/256/falcon-rw-7b
 uv run -m src.rollout.main evaluate config/rollout/rope/256/qwen2.5-7b.yaml results/fineweb-edu/256/qwen2.5-7b
 
-# Stochastic monotonicity verification (CPU; reads corpus-averaged kernels from saved forward stats)
+# Stochastic monotonicity verification (10000-prompt RoPE kernel pass on GPU, followed by CPU evaluation)
+uv run -m src.empirical.main config/empirical/rope/fineweb-edu/256/monotonicity/qwen2.5-7b.yaml
 uv run -m src.rollout.main monotonicity \
   --profiles results/fineweb-edu/256/falcon-rw-7b/forward/forward_stats.npz \
   --output results/fineweb-edu/256/falcon-rw-7b/monotonicity/monotonicity.csv
 uv run -m src.rollout.main monotonicity \
-  --profiles results/fineweb-edu/256/qwen2.5-7b/forward/forward_stats.npz \
-  --output results/fineweb-edu/256/qwen2.5-7b/monotonicity/samples-1000/monotonicity.csv
+  --profiles results/fineweb-edu/256/qwen2.5-7b/monotonicity/forward/forward_stats.npz \
+  --output results/fineweb-edu/256/qwen2.5-7b/monotonicity/monotonicity.csv
 
 # Matched-prompt token blank-out W1 evaluation (CPU)
 uv run -m src.blankout.evaluate results/fineweb-edu/256/qwen2.5-7b
@@ -166,7 +168,7 @@ Each model, corpus, and sequence length uses `results/<dataset>/<length>/<model>
 - `forward/`: `forward_stats.npz` (per-sample `relative_norm` and `norm_shapley` mixing weights, sufficient branch inner products, corpus-averaged ALiBi attention kernels on 256-token runs, and RoPE transport kernels and summaries) and `run_meta.json`.
 - `rollout/`: `rollout_results.npz`, `metrics.csv`, `lambda_schedule.pdf`, `profile_comparison.pdf`, and `approximation_metrics.csv`.
 - `blankout/`: `blankout_profiles.npz`, `metrics.csv`, and `run_meta.json`.
-- `monotonicity/`: layerwise and aggregate monotonicity statistics (`monotonicity.csv` for ALiBi and `samples-<N>/monotonicity.csv` for RoPE).
+- `monotonicity/`: layerwise and aggregate monotonicity statistics (`monotonicity.csv` for ALiBi and RoPE, plus `forward/forward_stats.npz` and `forward/run_meta.json` from the 10000-prompt RoPE kernel-only pass).
 - `intervention/`: `prompt_manifest.npz`, `baseline_branch_stats.npz`, `run_meta.json`, per-beta `beta_<beta>/beta_outputs.npz` and `beta_<beta>/run_meta.json`, and `beta_results_metrics.json`.
 
 Every `.npy` and `.npz` output archive uses `allow_pickle=False`, and every empirical stage writes a validated `run_meta.json` provenance record.
@@ -182,7 +184,7 @@ uv run ty check src/ tests/
 
 The test suite checks source-contribution kernels, rollout normalization,
 blank-out evaluation, norm-Shapley calibration, attention-branch intervention
-semantics, all 68 committed YAML configs, and shell runner syntax without
+semantics, all 83 committed YAML configs, and shell runner syntax without
 downloading model weights.
 
 ## Contributing
