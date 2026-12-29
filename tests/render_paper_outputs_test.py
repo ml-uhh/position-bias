@@ -1,4 +1,4 @@
-"""Characterization tests for rendering paper tables and figures from canonical results."""
+"""Tests for rendering paper tables and figures from canonical results."""
 
 from collections.abc import Mapping, Sequence
 import csv
@@ -247,10 +247,10 @@ def test_render_paper_outputs_tables_and_figures(tmp_path: Path) -> None:
     for fig_path in (
         output / "figures" / "profiles" / "falcon-rw-7b_fineweb-edu_256.pdf",
         output / "figures" / "profiles" / "qwen2.5-7b_fineweb-edu_256.pdf",
-        output / "figures" / "lambda_alibi_fineweb-edu_256.pdf",
-        output / "figures" / "lambda_rope_fineweb-edu_256.pdf",
-        output / "figures" / "gradient_influence_alibi_wikipedia_2048.pdf",
-        output / "figures" / "gradient_influence_rope_wikipedia_2048.pdf",
+        output / "figures" / "figure_1_main_profiles.pdf",
+        output / "figures" / "figure_4_alibi_lambda.pdf",
+        output / "figures" / "figure_5_rope_lambda.pdf",
+        output / "figures" / "figure_6_wikipedia_2048_profiles.pdf",
     ):
         assert fig_path.exists()
         assert not fig_path.with_suffix(".png").exists()

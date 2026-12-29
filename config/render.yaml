@@ -45,8 +45,43 @@ main_datasets:
   - dclm-baseline
   - wikipedia
 
+dataset_labels:
+  fineweb-edu: FineWeb-Edu
+  dclm-baseline: DCLM-Baseline
+  wikipedia: Wikipedia
+
 context_datasets:
   - wikipedia
+
+figure_1_models:
+  - falcon-rw-7b
+  - qwen3-8b-base
+
+figure_2_models:
+  - bloom-7b1
+  - mpt-30b
+  - mpt-7b
+  - bloom-176b
+
+figure_3_models:
+  - smollm3-3b-base
+  - qwen2.5-7b
+  - qwen2.5-32b
+  - qwen2.5-72b
+
+figure_6_alibi_models:
+  - bloom-176b
+  - bloom-7b1
+  - mpt-7b
+  - mpt-30b
+  - falcon-rw-7b
+
+figure_6_rope_models:
+  - qwen2.5-7b
+  - qwen2.5-32b
+  - qwen2.5-72b
+  - qwen3-8b-base
+  - smollm3-3b-base
 
 intervention_models:
   - bloom-7b1

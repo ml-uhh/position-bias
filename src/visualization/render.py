@@ -1,13 +1,18 @@
 """Render paper tables and figures from canonical result directories."""
 
+from collections.abc import Mapping, Sequence
 import csv
 import json
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
+from matplotlib.figure import Figure
 import matplotlib.pyplot as plt
+from matplotlib.ticker import MaxNLocator, StrMethodFormatter
 import numpy as np
+from numpy.typing import NDArray
 import pydantic
+import scienceplots
 import typer
 
 from src.util.checkpoint import atomic_write_csv
@@ -15,10 +20,55 @@ from src.util.logging import LoggerWrapper, LoggingConfig
 from src.util.profiles import normalize_profile
 from src.util.pydantic import load_config
 
+_SCIENCEPLOTS_MODULE = scienceplots
+
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_RESULTS = ROOT / "results"
 DEFAULT_OUTPUT = ROOT / "paper_outputs"
 DEFAULT_RENDER_CONFIG_PATH = ROOT / "config" / "render.yaml"
+
+DEFAULT_DATASET_LABELS: dict[str, str] = {
+    "fineweb-edu": "FineWeb-Edu",
+    "dclm-baseline": "DCLM-Baseline",
+    "wikipedia": "Wikipedia",
+}
+CONTROLLED_PROFILE_COLOR = "#4477AA"
+MEASURED_PROFILE_COLOR = "#66CCEE"
+LAMBDA_MODEL_PALETTE: tuple[str, ...] = (
+    "#4477AA",
+    "#EE6677",
+    "#228833",
+    "#CCBB44",
+    "#66CCEE",
+    "#AA3377",
+    "#BBBBBB",
+)
+PROFILE_COLUMNS: tuple[tuple[str, str, str, str], ...] = (
+    (
+        "attention_only",
+        "$p^{(T)}(j)$",
+        CONTROLLED_PROFILE_COLOR,
+        "(a) Attention-only rollout\n($\\lambda_t = 1$)",
+    ),
+    (
+        "fixed_half",
+        "$p^{(T)}(j)$",
+        CONTROLLED_PROFILE_COLOR,
+        "(b) Fixed residual rollout\n($\\lambda_t = \\frac{1}{2}$)",
+    ),
+    (
+        "norm_shapley",
+        "$p^{(T)}(j)$",
+        CONTROLLED_PROFILE_COLOR,
+        "(c) Adaptive residual rollout",
+    ),
+    (
+        "measured",
+        "$\\hat{p}^{(T)}(j)$",
+        MEASURED_PROFILE_COLOR,
+        "(d) Measured input token\ninfluence",
+    ),
+)
 
 
 class PaperModelMetadata(pydantic.BaseModel):
@@ -46,8 +96,32 @@ class PaperRenderConfig(pydantic.BaseModel):
     main_datasets: list[str] = pydantic.Field(
         description="Datasets included in the 256-token evaluation tables and figures.",
     )
+    dataset_labels: dict[str, str] = pydantic.Field(
+        default_factory=lambda: dict(DEFAULT_DATASET_LABELS),
+        description="Display titles for dataset identifiers rendered in figure subcaptions.",
+    )
     context_datasets: list[str] = pydantic.Field(
         description="Datasets included in the 2048-token long-context tables and figures.",
+    )
+    figure_1_models: tuple[str, ...] = pydantic.Field(
+        default=(),
+        description="Ordered model names displayed as rows in Figure 1.",
+    )
+    figure_2_models: tuple[str, ...] = pydantic.Field(
+        default=(),
+        description="Ordered ALiBi model names displayed as rows in Figure 2.",
+    )
+    figure_3_models: tuple[str, ...] = pydantic.Field(
+        default=(),
+        description="Ordered RoPE model names displayed as rows in Figure 3.",
+    )
+    figure_6_alibi_models: tuple[str, ...] = pydantic.Field(
+        default=(),
+        description="Ordered ALiBi model names displayed across the top row of Figure 6.",
+    )
+    figure_6_rope_models: tuple[str, ...] = pydantic.Field(
+        default=(),
+        description="Ordered RoPE model names displayed across the bottom row of Figure 6.",
     )
     intervention_models: list[str] = pydantic.Field(
         description="Model names included in the attention-branch intervention table.",
@@ -64,14 +138,77 @@ class PaperRenderConfig(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
 
     @pydantic.model_validator(mode="after")
-    def validate_intervention_models(self) -> "PaperRenderConfig":
-        """Validate that models is non-empty and every intervention model is listed in models."""
+    def validate_model_references(self) -> "PaperRenderConfig":
+        """Validate model membership and positional-encoding families across configured rosters."""
         if not self.models:
             raise ValueError("models must be non-empty.")
-        missing = [name for name in self.intervention_models if name not in self.models]
-        if missing:
-            raise ValueError(f"intervention_models contains unknown model names: {', '.join(missing)}.")
+        rosters: tuple[tuple[str, Sequence[str], Literal["alibi", "rope"] | None], ...] = (
+            ("intervention_models", self.intervention_models, None),
+            ("figure_1_models", self.figure_1_models, None),
+            ("figure_2_models", self.figure_2_models, "alibi"),
+            ("figure_3_models", self.figure_3_models, "rope"),
+            ("figure_6_alibi_models", self.figure_6_alibi_models, "alibi"),
+            ("figure_6_rope_models", self.figure_6_rope_models, "rope"),
+        )
+        for field_name, names, expected_family in rosters:
+            missing = [name for name in names if name not in self.models]
+            if missing:
+                raise ValueError(f"{field_name} contains unknown model names: {', '.join(missing)}.")
+            if expected_family is not None:
+                mismatched = [
+                    name for name in names if self.models[name].family != expected_family
+                ]
+                if mismatched:
+                    raise ValueError(
+                        f"{field_name} requires {expected_family} models, got: {', '.join(mismatched)}.",
+                    )
         return self
+
+    def _models_for_family(self, family: Literal["alibi", "rope"]) -> tuple[str, ...]:
+        return tuple(name for name, spec in self.models.items() if spec.family == family)
+
+    @property
+    def resolved_figure_1_models(self) -> tuple[str, ...]:
+        """Return the Figure 1 model order, falling back to the first ALiBi and RoPE models."""
+        if self.figure_1_models:
+            return self.figure_1_models
+        alibi = self._models_for_family("alibi")
+        rope = self._models_for_family("rope")
+        return alibi[:1] + rope[:1]
+
+    @property
+    def resolved_figure_2_models(self) -> tuple[str, ...]:
+        """Return the Figure 2 ALiBi model order, falling back to remaining ALiBi models."""
+        if self.figure_2_models:
+            return self.figure_2_models
+        excluded = set(self.resolved_figure_1_models)
+        return tuple(name for name in self._models_for_family("alibi") if name not in excluded)
+
+    @property
+    def resolved_figure_3_models(self) -> tuple[str, ...]:
+        """Return the Figure 3 RoPE model order, falling back to remaining RoPE models."""
+        if self.figure_3_models:
+            return self.figure_3_models
+        excluded = set(self.resolved_figure_1_models)
+        return tuple(name for name in self._models_for_family("rope") if name not in excluded)
+
+    @property
+    def resolved_figure_6_alibi_models(self) -> tuple[str, ...]:
+        """Return the Figure 6 top-row ALiBi model order."""
+        if self.figure_6_alibi_models:
+            return self.figure_6_alibi_models
+        return self._models_for_family("alibi")
+
+    @property
+    def resolved_figure_6_rope_models(self) -> tuple[str, ...]:
+        """Return the Figure 6 bottom-row RoPE model order."""
+        if self.figure_6_rope_models:
+            return self.figure_6_rope_models
+        return self._models_for_family("rope")
+
+    def dataset_display_label(self, dataset: str) -> str:
+        """Return the display title for a dataset identifier."""
+        return self.dataset_labels.get(dataset, dataset)
 
 
 def read_csv(path: Path) -> list[dict[str, str]]:
@@ -296,67 +433,371 @@ def render_intervention_table(
     write_table(output_dir, "intervention", rows)
 
 
+def _apply_paper_style() -> None:
+    plt.style.use(["science", "bright", "grid", "no-latex"])
+    plt.rcParams.update(
+        {
+            "font.family": "sans-serif",
+            "font.sans-serif": ["DejaVu Sans", "Liberation Sans", "Arial"],
+            "mathtext.fontset": "dejavusans",
+        },
+    )
+
+
+def _family_model_colors(
+    config: PaperRenderConfig,
+    family: Literal["alibi", "rope"],
+) -> dict[str, str]:
+    models = [name for name, spec in config.models.items() if spec.family == family]
+    return {
+        model: LAMBDA_MODEL_PALETTE[index % len(LAMBDA_MODEL_PALETTE)]
+        for index, model in enumerate(models)
+    }
+
+
+def _collect_profile_rows(
+    models: Sequence[str],
+    dataset_profiles: Mapping[str, Mapping[str, NDArray[np.float64]]],
+) -> list[tuple[str, Mapping[str, NDArray[np.float64]]]]:
+    return [(model, dataset_profiles[model]) for model in models if model in dataset_profiles]
+
+
+def _save_pdf(figure: Figure, output_path: Path) -> None:
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    figure.savefig(output_path, bbox_inches="tight", dpi=400)
+    plt.close(figure)
+
+
+def build_profile_grid_figure(
+    *,
+    rows: Sequence[tuple[str, Mapping[str, NDArray[np.float64]]]],
+    include_column_captions: bool,
+) -> Figure:
+    """
+    Build a multi-row, four-column profile comparison grid with independent y-axes.
+
+    Args:
+        rows: Ordered sequence of ``(model_name, profiles_by_key)`` entries.
+        include_column_captions: Whether to draw ``(a)``-``(d)`` captions below the bottom row.
+
+    Returns:
+        Matplotlib figure containing ``len(rows) * 4`` profile axes.
+
+    """
+    if not rows:
+        raise ValueError("rows must be non-empty.")
+    _apply_paper_style()
+    num_rows = len(rows)
+    num_cols = len(PROFILE_COLUMNS)
+    row_height = 2.05
+    header_pad = 0.42
+    bottom_inches = 0.85 if include_column_captions else 0.48
+    top_inches = 0.42
+    total_height = top_inches + bottom_inches + num_rows * row_height + (num_rows - 1) * header_pad
+    fig, axes = plt.subplots(
+        num_rows,
+        num_cols,
+        figsize=(11.2, total_height),
+        sharey=False,
+        squeeze=False,
+        dpi=200,
+    )
+    fig.subplots_adjust(
+        left=0.068,
+        right=0.985,
+        bottom=bottom_inches / total_height,
+        top=1.0 - top_inches / total_height,
+        wspace=0.38,
+        hspace=(0.45 + header_pad) / row_height,
+    )
+    for row_index, (model, profiles) in enumerate(rows):
+        for col_index, (key, y_label, color, _caption) in enumerate(PROFILE_COLUMNS):
+            axis = axes[row_index, col_index]
+            values = np.asarray(profiles[key], dtype=np.float64)
+            positions = np.arange(values.size)
+            axis.plot(
+                positions,
+                values,
+                color=color,
+                marker="o",
+                markersize=1.8 if values.size >= 64 else 3.0,
+                linewidth=1.05,
+            )
+            axis.set_xlabel("Token position", fontsize=8)
+            axis.set_ylabel(y_label, fontsize=8)
+            axis.yaxis.set_major_locator(MaxNLocator(nbins=5))
+            axis.yaxis.set_major_formatter(StrMethodFormatter("{x:.3f}"))
+            axis.tick_params(axis="both", which="major", labelsize=7)
+            axis.margins(x=0.02)
+            axis.grid(visible=True, which="major", alpha=0.2)
+        left_box = axes[row_index, 0].get_position()
+        right_box = axes[row_index, num_cols - 1].get_position()
+        row_center_x = 0.5 * (left_box.x0 + right_box.x1)
+        header_y = left_box.y1 + 0.14 / total_height
+        fig.text(
+            row_center_x,
+            header_y,
+            model,
+            ha="center",
+            va="bottom",
+            fontsize=10,
+            fontfamily="monospace",
+        )
+    if include_column_captions:
+        caption_y = (bottom_inches - 0.50) / total_height
+        for col_index, (_key, _y_label, _color, caption) in enumerate(PROFILE_COLUMNS):
+            col_box = axes[num_rows - 1, col_index].get_position()
+            fig.text(
+                0.5 * (col_box.x0 + col_box.x1),
+                caption_y,
+                caption,
+                ha="center",
+                va="top",
+                fontsize=8.5,
+            )
+    return fig
+
+
+def build_lambda_grid_figure(
+    *,
+    panels: Sequence[tuple[str, Sequence[tuple[str, NDArray[np.float64], NDArray[np.float64]]]]],
+    model_colors: Mapping[str, str],
+) -> Figure:
+    """
+    Build a single-row mixing-coefficient grid with shared ``[0, 1]`` y-axes.
+
+    Args:
+        panels: Ordered sequence of ``(dataset_label, model_schedules)`` entries.
+        model_colors: Mapping from model name to hex stroke color shared across panels.
+
+    Returns:
+        Matplotlib figure with one panel per dataset.
+
+    """
+    if not panels:
+        raise ValueError("panels must be non-empty.")
+    _apply_paper_style()
+    num_panels = len(panels)
+    total_width = max(4.6, 4.15 * num_panels)
+    total_height = 2.95
+    fig, axes = plt.subplots(
+        1,
+        num_panels,
+        figsize=(total_width, total_height),
+        sharey=True,
+        squeeze=False,
+        dpi=200,
+    )
+    fig.subplots_adjust(
+        left=0.075 if num_panels > 1 else 0.16,
+        right=0.985,
+        bottom=0.28,
+        top=0.93,
+        wspace=0.22,
+    )
+    y_ticks = [0.0, 0.25, 0.5, 0.75, 1.0]
+    for index, (dataset_label, entries) in enumerate(panels):
+        axis = axes[0, index]
+        for model, values, ci in entries:
+            color = model_colors[model]
+            layers = np.arange(values.size)
+            axis.plot(layers, values, label=model, color=color, linewidth=1.4)
+            axis.fill_between(
+                layers,
+                values - ci,
+                values + ci,
+                color=color,
+                alpha=0.2,
+                linewidth=0,
+            )
+        axis.set_ylim(0.0, 1.0)
+        axis.set_yticks(y_ticks)
+        axis.yaxis.set_major_formatter(StrMethodFormatter("{x:.2f}"))
+        axis.set_xlabel("Layer", fontsize=8.5)
+        axis.set_ylabel("$\\lambda_t$", fontsize=8.5)
+        axis.tick_params(axis="both", which="major", labelsize=7.5, labelleft=True)
+        axis.margins(x=0.02, y=0.0)
+        axis.grid(visible=True, which="major", alpha=0.2)
+        axis.legend(frameon=False, fontsize=7, loc="upper right", handlelength=1.4)
+        box = axis.get_position()
+        caption_label = f"({chr(ord('a') + index)}) {dataset_label}"
+        fig.text(
+            0.5 * (box.x0 + box.x1),
+            0.09,
+            caption_label,
+            ha="center",
+            va="top",
+            fontsize=9,
+        )
+    return fig
+
+
+def build_context_grid_figure(
+    *,
+    rows: Sequence[Sequence[tuple[str, NDArray[np.float64]]]],
+) -> Figure:
+    """
+    Build a multi-row long-context influence grid with independent y-axes and sequential labels.
+
+    Args:
+        rows: Ordered rows of ``(model_name, normalized_profile)`` entries.
+
+    Returns:
+        Matplotlib figure arranged across rows with ``(a)``, ``(b)``, ... subcaptions.
+
+    """
+    non_empty_rows = [row for row in rows if row]
+    if not non_empty_rows:
+        raise ValueError("rows must contain at least one entry.")
+    _apply_paper_style()
+    num_rows = len(non_empty_rows)
+    num_cols = max(len(row) for row in non_empty_rows)
+    row_height = 2.05
+    caption_pad = 0.56
+    top_inches = 0.25
+    bottom_inches = 0.68
+    total_height = top_inches + bottom_inches + num_rows * row_height + (num_rows - 1) * caption_pad
+    fig, axes = plt.subplots(
+        num_rows,
+        num_cols,
+        figsize=(max(3.6, 2.75 * num_cols), total_height),
+        sharey=False,
+        squeeze=False,
+        dpi=200,
+    )
+    fig.subplots_adjust(
+        left=0.068 if num_cols > 1 else 0.22,
+        right=0.985,
+        bottom=bottom_inches / total_height,
+        top=1.0 - top_inches / total_height,
+        wspace=0.40,
+        hspace=(0.45 + caption_pad) / row_height,
+    )
+    label_index = 0
+    for row_index, row_entries in enumerate(non_empty_rows):
+        for col_index in range(num_cols):
+            axis = axes[row_index, col_index]
+            if col_index >= len(row_entries):
+                axis.set_visible(False)
+                continue
+            model, profile = row_entries[col_index]
+            values = np.asarray(profile, dtype=np.float64)
+            positions = np.arange(values.size)
+            axis.plot(
+                positions,
+                values,
+                color=MEASURED_PROFILE_COLOR,
+                marker="o",
+                markersize=0.8 if values.size >= 512 else 2.4,
+                linewidth=0.85,
+            )
+            axis.set_xlabel("Token position", fontsize=8)
+            axis.set_ylabel("$\\hat{p}^{(T)}(j)$", fontsize=8)
+            axis.yaxis.set_major_locator(MaxNLocator(nbins=5))
+            axis.yaxis.set_major_formatter(StrMethodFormatter("{x:.3f}"))
+            axis.tick_params(axis="both", which="major", labelsize=7)
+            axis.margins(x=0.02)
+            axis.grid(visible=True, which="major", alpha=0.2)
+            box = axis.get_position()
+            caption = f"({chr(ord('a') + label_index)}) {model}"
+            fig.text(
+                0.5 * (box.x0 + box.x1),
+                box.y0 - 0.42 / total_height,
+                caption,
+                ha="center",
+                va="top",
+                fontsize=8.5,
+                fontfamily="monospace",
+            )
+            label_index += 1
+    return fig
+
+
+def _render_composite_profile_and_lambda_figures(
+    config: PaperRenderConfig,
+    figure_root: Path,
+    primary_profiles: Mapping[str, Mapping[str, NDArray[np.float64]]],
+    lambda_panels: Mapping[
+        Literal["alibi", "rope"],
+        Sequence[tuple[str, Sequence[tuple[str, NDArray[np.float64], NDArray[np.float64]]]]],
+    ],
+) -> None:
+    composite_profile_specs: tuple[tuple[str, tuple[str, ...]], ...] = (
+        ("figure_1_main_profiles.pdf", config.resolved_figure_1_models),
+        ("figure_2_alibi_profiles.pdf", config.resolved_figure_2_models),
+        ("figure_3_rope_profiles.pdf", config.resolved_figure_3_models),
+    )
+    for filename, roster in composite_profile_specs:
+        rows = _collect_profile_rows(roster, primary_profiles)
+        if not rows:
+            continue
+        fig = build_profile_grid_figure(rows=rows, include_column_captions=True)
+        _save_pdf(fig, figure_root / filename)
+
+    lambda_specs: tuple[tuple[Literal["alibi", "rope"], str], ...] = (
+        ("alibi", "figure_4_alibi_lambda.pdf"),
+        ("rope", "figure_5_rope_lambda.pdf"),
+    )
+    for family, filename in lambda_specs:
+        panels = lambda_panels[family]
+        if not panels:
+            continue
+        colors = _family_model_colors(config, family)
+        fig = build_lambda_grid_figure(panels=panels, model_colors=colors)
+        _save_pdf(fig, figure_root / filename)
+
+
 def render_profiles_and_lambdas(
     config: PaperRenderConfig,
     results_dir: Path,
     output_dir: Path,
 ) -> None:
-    """Render 256-token influence profile comparisons and mixing-coefficient plots."""
+    """Render 256-token influence profile grids and mixing-coefficient schedules."""
     figure_root = output_dir / "figures"
     profile_root = figure_root / "profiles"
     profile_root.mkdir(parents=True, exist_ok=True)
-    colors = {
-        "attention_only": "#4477AA",
-        "fixed_half": "#EE6677",
-        "norm_shapley": "#228833",
-        "measured": "#AA3377",
-    }
+    primary_dataset = config.main_datasets[0] if config.main_datasets else None
+    primary_profiles: dict[str, Mapping[str, NDArray[np.float64]]] = {}
+    lambda_panels: dict[
+        Literal["alibi", "rope"],
+        list[tuple[str, list[tuple[str, NDArray[np.float64], NDArray[np.float64]]]]],
+    ] = {"alibi": [], "rope": []}
+
     for dataset in config.main_datasets:
-        schedules: dict[str, list[tuple[str, np.ndarray, np.ndarray]]] = {
-            "alibi": [],
-            "rope": [],
-        }
+        schedules: dict[
+            Literal["alibi", "rope"],
+            list[tuple[str, NDArray[np.float64], NDArray[np.float64]]],
+        ] = {"alibi": [], "rope": []}
         for model, spec in config.models.items():
             directory = results_dir / dataset / "256" / model / "rollout"
             try:
                 profiles = rollout_profiles(directory)
             except (FileNotFoundError, KeyError):
                 continue
-            fig, axis = plt.subplots(figsize=(4.4, 2.8))
-            positions = np.arange(1, profiles["measured"].size + 1)
-            for name in ("attention_only", "fixed_half", "norm_shapley", "measured"):
-                axis.plot(
-                    positions,
-                    profiles[name],
-                    color=colors[name],
-                    label=name.replace("_", " "),
-                )
-            axis.set_xlabel("Input-token position")
-            axis.set_ylabel("Normalized influence")
-            axis.legend(frameon=False, fontsize=8)
-            fig.tight_layout()
             # Use explicit extension concatenation so dotted model names (e.g. qwen2.5-7b) are preserved.
             base_name = f"{model}_{dataset}_256"
-            fig.savefig(profile_root / f"{base_name}.pdf", bbox_inches="tight")
-            plt.close(fig)
+            strip_fig = build_profile_grid_figure(
+                rows=[(model, profiles)],
+                include_column_captions=True,
+            )
+            _save_pdf(strip_fig, profile_root / f"{base_name}.pdf")
+            if dataset == primary_dataset:
+                primary_profiles[model] = profiles
             schedules[spec.family].append(
                 (model, profiles["lambda"], profiles["lambda_ci95"]),
             )
-        for family, entries in schedules.items():
-            if not entries:
-                continue
-            fig, axis = plt.subplots(figsize=(5.2, 3.0))
-            for model, values, ci in entries:
-                depth = np.arange(1, values.size + 1)
-                axis.plot(depth, values, label=model)
-                axis.fill_between(depth, values - ci, values + ci, alpha=0.15)
-            axis.set_xlabel("Layer")
-            axis.set_ylabel("Mixing coefficient")
-            axis.legend(frameon=False, fontsize=7, ncol=2)
-            fig.tight_layout()
-            base_name = f"lambda_{family}_{dataset}_256"
-            fig.savefig(figure_root / f"{base_name}.pdf", bbox_inches="tight")
-            plt.close(fig)
+        dataset_label = config.dataset_display_label(dataset)
+        for family in ("alibi", "rope"):
+            entries = schedules[family]
+            if entries:
+                lambda_panels[family].append((dataset_label, entries))
+
+    _render_composite_profile_and_lambda_figures(
+        config,
+        figure_root,
+        primary_profiles,
+        lambda_panels,
+    )
 
 
 def render_context_profiles(
@@ -364,41 +805,33 @@ def render_context_profiles(
     results_dir: Path,
     output_dir: Path,
 ) -> None:
-    """Render 2048-token Wikipedia gradient influence profiles."""
+    """Render 2048-token gradient influence grids for configured context datasets."""
     figure_root = output_dir / "figures"
     figure_root.mkdir(parents=True, exist_ok=True)
-    entries: dict[str, list[tuple[str, np.ndarray]]] = {"alibi": [], "rope": []}
-    for model, spec in config.models.items():
-        path = (
-            results_dir
-            / "wikipedia"
-            / "2048"
-            / model
-            / "attribution"
-            / "output_prob_input_grad_l2_mean.npy"
-        )
-        if path.exists():
-            entries[spec.family].append(
-                (model, normalize_profile(np.load(path, allow_pickle=False))),
-            )
-    for family, profiles in entries.items():
-        if not profiles:
+    for dataset in config.context_datasets:
+        rows: list[list[tuple[str, NDArray[np.float64]]]] = []
+        for roster in (config.resolved_figure_6_alibi_models, config.resolved_figure_6_rope_models):
+            row_entries: list[tuple[str, NDArray[np.float64]]] = []
+            for model in roster:
+                path = (
+                    results_dir
+                    / dataset
+                    / "2048"
+                    / model
+                    / "attribution"
+                    / "output_prob_input_grad_l2_mean.npy"
+                )
+                if path.exists():
+                    row_entries.append(
+                        (model, normalize_profile(np.load(path, allow_pickle=False))),
+                    )
+            if row_entries:
+                rows.append(row_entries)
+        if not rows:
             continue
-        fig, axes = plt.subplots(
-            1,
-            len(profiles),
-            figsize=(3.0 * len(profiles), 2.5),
-            squeeze=False,
-        )
-        for axis, (model, profile) in zip(axes[0], profiles, strict=True):
-            axis.plot(np.arange(1, profile.size + 1), profile, color="#AA3377")
-            axis.set_title(model, fontsize=9)
-            axis.set_xlabel("Position")
-        axes[0][0].set_ylabel("Normalized influence")
-        fig.tight_layout()
-        base_name = f"gradient_influence_{family}_wikipedia_2048"
-        fig.savefig(figure_root / f"{base_name}.pdf", bbox_inches="tight")
-        plt.close(fig)
+        fig = build_context_grid_figure(rows=rows)
+        base_name = f"figure_6_{dataset}_2048_profiles"
+        _save_pdf(fig, figure_root / f"{base_name}.pdf")
 
 
 def main(

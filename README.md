@@ -172,7 +172,7 @@ Each model, corpus, and sequence length uses `results/<dataset>/<length>/<model>
 - `intervention/`: `prompt_manifest.npz`, `baseline_branch_stats.npz`, `run_meta.json`, per-beta `beta_<beta>/beta_outputs.npz` and `beta_<beta>/run_meta.json`, and `beta_results_metrics.json`.
 
 Every `.npy` and `.npz` output archive uses `allow_pickle=False`, and every empirical stage writes a validated `run_meta.json` provenance record.
-Generated paper assets are stored in `paper_outputs/tables/` and `paper_outputs/figures/`.
+Generated paper tables are written to `paper_outputs/tables/`, and generated PDF figures are written to `paper_outputs/figures/` (`figure_1_main_profiles.pdf`, `figure_2_alibi_profiles.pdf`, `figure_3_rope_profiles.pdf`, `figure_4_alibi_lambda.pdf`, `figure_5_rope_lambda.pdf`, `figure_6_wikipedia_2048_profiles.pdf`, and per-run strips under `profiles/<model>_<dataset>_256.pdf`).
 
 ## Tests
 

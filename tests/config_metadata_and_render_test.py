@@ -298,10 +298,11 @@ def test_paper_render_outputs_match_expected(tmp_path: Path) -> None:
     for rel_path in (
         "figures/profiles/falcon-rw-7b_fineweb-edu_256.pdf",
         "figures/profiles/qwen2.5-7b_fineweb-edu_256.pdf",
-        "figures/lambda_alibi_fineweb-edu_256.pdf",
-        "figures/lambda_rope_fineweb-edu_256.pdf",
-        "figures/gradient_influence_alibi_wikipedia_2048.pdf",
-        "figures/gradient_influence_rope_wikipedia_2048.pdf",
+        "figures/figure_1_main_profiles.pdf",
+        "figures/figure_3_rope_profiles.pdf",
+        "figures/figure_4_alibi_lambda.pdf",
+        "figures/figure_5_rope_lambda.pdf",
+        "figures/figure_6_wikipedia_2048_profiles.pdf",
     ):
         fig_path = output_dir / rel_path
         assert fig_path.is_file()
