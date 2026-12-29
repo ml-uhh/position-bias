@@ -149,6 +149,9 @@ uv run -m src.intervention.beta_report \
 
 # Regenerate CSV tables and PDF figures (CPU)
 uv run -m src.visualization.render --config config/render.yaml
+
+# Regenerate representative README profile PNGs (CPU)
+uv run -m scripts.render_readme_figures --config config/render.yaml
 ```
 
 The attribution, forward-measurement, and blank-out stages write resumable

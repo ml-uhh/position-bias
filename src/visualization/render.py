@@ -25,6 +25,7 @@ _SCIENCEPLOTS_MODULE = scienceplots
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_RESULTS = ROOT / "results"
 DEFAULT_OUTPUT = ROOT / "paper_outputs"
+DEFAULT_README_FIGURES_DIR = ROOT / "figures" / "readme"
 DEFAULT_RENDER_CONFIG_PATH = ROOT / "config" / "render.yaml"
 
 DEFAULT_DATASET_LABELS: dict[str, str] = {
@@ -84,6 +85,12 @@ PROFILE_COLUMNS: tuple[tuple[str, str, str, str], ...] = (
         MEASURED_PROFILE_COLOR,
         "(d) Measured input token\ninfluence",
     ),
+)
+README_PROFILE_SPECS: tuple[tuple[str, str, str, str], ...] = (
+    ("attention_only", "attention_only", "$p^{(T)}(j)$", CONTROLLED_PROFILE_COLOR),
+    ("fixed_half", "fixed_residual", "$p^{(T)}(j)$", CONTROLLED_PROFILE_COLOR),
+    ("norm_shapley", "adaptive", "$p^{(T)}(j)$", CONTROLLED_PROFILE_COLOR),
+    ("measured", "measured", "$\\hat{p}^{(T)}(j)$", MEASURED_PROFILE_COLOR),
 )
 
 
@@ -623,6 +630,95 @@ def _save_pdf(figure: Figure, output_path: Path) -> None:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     figure.savefig(output_path, bbox_inches="tight", dpi=400)
     plt.close(figure)
+
+
+def _save_png(figure: Figure, output_path: Path) -> None:
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    figure.savefig(output_path, bbox_inches="tight", dpi=400)
+    plt.close(figure)
+
+
+def build_readme_profile_figure(
+    *,
+    profile: NDArray[np.float64],
+    y_label: str,
+    color: str,
+) -> Figure:
+    """
+    Build a single-panel 256-token influence profile figure for README display.
+
+    Args:
+        profile: Normalized one-dimensional token influence distribution.
+        y_label: Mathematical y-axis label string.
+        color: Hex stroke color for the plotted series.
+
+    Returns:
+        Matplotlib figure styled to match the standalone README panel layout.
+
+    """
+    values = np.asarray(profile, dtype=np.float64)
+    if values.ndim != 1 or values.size == 0:
+        raise ValueError("profile must be a non-empty one-dimensional array.")
+    _apply_paper_style()
+    positions = np.arange(values.size)
+    fig, axis = plt.subplots(figsize=(4.0, 3.0), dpi=400)
+    axis.plot(
+        positions,
+        values,
+        color=color,
+        marker="o",
+        linewidth=1.5,
+    )
+    axis.set_xlabel("Token position", fontsize=14)
+    axis.set_ylabel(y_label, fontsize=14)
+    axis.yaxis.set_major_locator(MaxNLocator(nbins=5))
+    axis.yaxis.set_major_formatter(StrMethodFormatter("{x:.3f}"))
+    axis.tick_params(axis="both", which="major", labelsize=11)
+    axis.margins(x=0.02)
+    axis.grid(visible=True, which="major", alpha=0.2)
+    fig.tight_layout()
+    return fig
+
+
+def render_readme_figures(
+    *,
+    config: PaperRenderConfig,
+    results_dir: Path,
+    output_dir: Path,
+) -> list[Path]:
+    """
+    Render the representative ALiBi and RoPE profile PNG panels embedded in README.md.
+
+    Args:
+        config: Validated paper render configuration identifying primary dataset and Figure 1 models.
+        results_dir: Root directory containing canonical experiment outputs.
+        output_dir: Destination directory for ``{family}_{variant}.png`` files.
+
+    Returns:
+        Ordered list of PNG file paths written to ``output_dir``.
+
+    """
+    if not config.main_datasets:
+        return []
+    primary_dataset = config.main_datasets[0]
+    written: list[Path] = []
+    for model in config.resolved_figure_1_models:
+        family = config.models[model].family
+        directory = results_dir / primary_dataset / "256" / model / "rollout"
+        try:
+            profiles = rollout_profiles(directory)
+        except (FileNotFoundError, KeyError):
+            continue
+        for profile_key, file_stem, y_label, color in README_PROFILE_SPECS:
+            fig = build_readme_profile_figure(
+                profile=profiles[profile_key],
+                y_label=y_label,
+                color=color,
+            )
+            destination = output_dir / f"{family}_{file_stem}.png"
+            _save_png(fig, destination)
+            written.append(destination)
+    return written
 
 
 def build_profile_grid_figure(
