@@ -3,7 +3,6 @@
 from pathlib import Path
 from typing import Annotated
 
-import structlog
 import typer
 
 from src.empirical.attribution import attribution_is_complete, run_attribution_measurement
@@ -13,9 +12,8 @@ from src.empirical.intervention import intervention_is_complete, run_interventio
 from src.models.architecture import load_causal_lm
 from src.util.configs import EvalConfig
 from src.util.execution import CachedPromptStream, GracefulStopContext, configure_determinism
+from src.util.logging import LoggerWrapper
 from src.util.pydantic import load_config
-
-logger = structlog.get_logger()
 
 
 def _pending_tasks(config: EvalConfig, *, no_resume: bool) -> list[str]:
@@ -67,7 +65,7 @@ def run_empirical(
 
     pending = _pending_tasks(config, no_resume=no_resume)
     if not pending:
-        logger.info("All configured empirical outputs already exist; skipping model load.")
+        LoggerWrapper.info("All configured empirical outputs already exist; skipping model load.")
         return True
 
     configure_determinism(seed)
@@ -163,6 +161,7 @@ def main(
 ) -> None:
     """Run all empirical GPU measurements configured in an `EvalConfig` YAML file."""
     config = load_config(config_path, EvalConfig)
+    LoggerWrapper.initialize(config.logging_config)
     run_empirical(
         config,
         seed=seed,

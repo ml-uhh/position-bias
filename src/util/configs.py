@@ -6,6 +6,7 @@ from typing import Literal
 import pydantic
 
 from src.dataset import DatasetConfig, FineWebEduConfig
+from src.util.logging import LoggingConfig
 
 DEFAULT_INTERVENTION_CONFIG_PATH = Path("config/intervention.yaml")
 DEFAULT_RENDER_CONFIG_PATH = Path("config/render.yaml")
@@ -206,6 +207,10 @@ class EvalConfig(pydantic.BaseModel):
         default=None,
         description="Optional human-readable identifier for the evaluation run.",
     )
+    logging_config: LoggingConfig = pydantic.Field(
+        default_factory=LoggingConfig,
+        description="Structured console and file logging configuration.",
+    )
     forward_config: ForwardMeasurementConfig | None = pydantic.Field(
         default=None,
         description="Optional forward branch and transport measurement configuration.",
@@ -280,6 +285,10 @@ class InterventionConfig(pydantic.BaseModel):
     sweep: bool = pydantic.Field(
         default=False,
         description="Whether to compute multi-beta sweep trend metrics and write beta_sweep_results_metrics.json.",
+    )
+    logging_config: LoggingConfig = pydantic.Field(
+        default_factory=LoggingConfig,
+        description="Structured console and file logging configuration.",
     )
 
     model_config = pydantic.ConfigDict(frozen=True, extra="forbid")

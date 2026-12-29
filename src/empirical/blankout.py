@@ -9,7 +9,6 @@ import einops
 from jaxtyping import Float, Int
 import numpy as np
 from numpy.typing import NDArray
-import structlog
 import torch
 from torch import Tensor, nn
 from tqdm import tqdm
@@ -26,6 +25,7 @@ from src.util.execution import (
     peak_gpu_memory_bytes,
     reset_peak_gpu_memory,
 )
+from src.util.logging import LoggerWrapper
 from src.util.profiles import normalize_profile
 from src.util.provenance import (
     ProvenanceMetadata,
@@ -35,8 +35,6 @@ from src.util.provenance import (
     stage_provenance_is_complete,
     write_provenance_metadata,
 )
-
-logger = structlog.get_logger()
 
 
 def blankout_is_complete(*, output_dir: Path) -> bool:
@@ -274,7 +272,7 @@ def _validate_blankout_state(
     prompt_hashes = [str(value) for value in previous_meta.details.get("prompt_sha256", [])]
     details["prompt_sha256"] = prompt_hashes
     details["resumed_from_samples"] = len(blanks)
-    logger.info("Resuming blank-out measurement", completed_samples=len(blanks))
+    LoggerWrapper.info("Resuming blank-out measurement", completed_samples=len(blanks))
     return blanks, gradients, ids, targets, metadata, prompt_hashes, details
 
 
@@ -292,7 +290,7 @@ def run_blankout_measurement(
 ) -> bool:
     """Run matched-prompt token blank-out and probability-gradient validation."""
     if blankout_is_complete(output_dir=output_dir) and not no_resume:
-        logger.info("Skipping completed blank-out measurement", output_dir=str(output_dir))
+        LoggerWrapper.info("Skipping completed blank-out measurement", output_dir=str(output_dir))
         return True
 
     blanks, gradients, ids, targets, metadata, prompt_hashes, details = _validate_blankout_state(
@@ -360,7 +358,7 @@ def run_blankout_measurement(
                 prompt_stream.flush_cache()
             if stop_context.stop_requested:
                 stopped = True
-                logger.info(
+                LoggerWrapper.info(
                     "Stopped blank-out measurement; resume state saved",
                     completed_samples=len(blanks),
                     output_dir=str(output_dir),
@@ -393,5 +391,5 @@ def run_blankout_measurement(
 
     if stopped:
         return False
-    logger.info("Saved blank-out validation results", samples=len(blanks), output_dir=str(output_dir))
+    LoggerWrapper.info("Saved blank-out validation results", samples=len(blanks), output_dir=str(output_dir))
     return True

@@ -8,7 +8,6 @@ from types import FrameType, TracebackType
 from typing import TYPE_CHECKING, Any, Self
 
 import einops
-import structlog
 import torch
 from torch import Tensor
 from torch.utils.data import DataLoader
@@ -16,6 +15,7 @@ from transformers import PreTrainedTokenizer, enable_full_determinism
 
 from src.dataset_wrapper import close_dataloader_iterator, load_wrapped_dataset
 from src.util.checkpoint import atomic_torch_save, load_validated_checkpoint
+from src.util.logging import LoggerWrapper
 from src.util.provenance import git_commit, package_versions
 
 if TYPE_CHECKING:
@@ -33,8 +33,6 @@ __all__ = [
     "peak_gpu_memory_bytes",
     "reset_peak_gpu_memory",
 ]
-
-logger = structlog.get_logger()
 
 SignalHandler = Any
 
@@ -78,7 +76,7 @@ class GracefulStopContext:
 
     def _handle_signal(self, _signum: int, _frame: FrameType | None) -> None:
         if not self._stop_requested:
-            logger.info("Stop requested; checkpointing after the current step.")
+            LoggerWrapper.info("Stop requested; checkpointing after the current step.")
         self._stop_requested = True
 
     def __enter__(self) -> Self:

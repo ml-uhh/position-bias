@@ -7,7 +7,6 @@ from typing import Any
 import einops
 from jaxtyping import Float, Int
 import numpy as np
-import structlog
 import torch
 from torch import Tensor, nn
 from tqdm import tqdm
@@ -31,6 +30,7 @@ from src.util.execution import (
     reset_peak_gpu_memory,
 )
 from src.util.hooks import BranchActivationCapture
+from src.util.logging import LoggerWrapper
 from src.util.provenance import (
     ProvenanceMetadata,
     git_commit,
@@ -38,8 +38,6 @@ from src.util.provenance import (
     stage_provenance_is_complete,
     write_provenance_metadata,
 )
-
-logger = structlog.get_logger()
 
 BETA_ONE_LOGIT_RTOL = 1e-2
 BETA_ONE_LOGIT_ATOL = 1e-2
@@ -207,7 +205,7 @@ def _measure_baseline_from_existing_manifest(
             atomic_torch_save({"signature": signature, "statistics": statistics_list}, checkpoint_path)
         if stop_context.stop_requested:
             atomic_torch_save({"signature": signature, "statistics": statistics_list}, checkpoint_path)
-            logger.info("Stopped baseline branch capture; resume state saved", completed_prompts=done)
+            LoggerWrapper.info("Stopped baseline branch capture; resume state saved", completed_prompts=done)
             return False
 
     _write_baseline_branch_stats(
@@ -382,7 +380,7 @@ def _ensure_manifest_and_branch_stats(
                     statistics_list=statistics_list,
                     prompt_stream=prompt_stream,
                 )
-                logger.info("Stopped baseline capture; resume state saved", completed_prompts=done)
+                LoggerWrapper.info("Stopped baseline capture; resume state saved", completed_prompts=done)
                 return False
 
     if len(target_ids_list) != num_prompts:
@@ -409,7 +407,7 @@ def _ensure_manifest_and_branch_stats(
     )
     prompt_stream.flush_cache()
     checkpoint_path.unlink(missing_ok=True)
-    logger.info("Saved intervention manifest and baseline branch stats", prompts=num_prompts)
+    LoggerWrapper.info("Saved intervention manifest and baseline branch stats", prompts=num_prompts)
     return True
 
 
@@ -427,7 +425,7 @@ def _run_beta_condition(
 ) -> bool:
     outputs_path = output_dir / "beta_outputs.npz"
     if outputs_path.exists() and stage_provenance_is_complete(output_dir, stage="intervention_beta") and not no_resume:
-        logger.info("Skipping completed beta condition", beta=beta, output_dir=str(output_dir))
+        LoggerWrapper.info("Skipping completed beta condition", beta=beta, output_dir=str(output_dir))
         return True
 
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -496,7 +494,7 @@ def _run_beta_condition(
                 {"signature": signature, "scores": scores, "logits": logits_list},
                 checkpoint_path,
             )
-            logger.info(
+            LoggerWrapper.info(
                 "Stopped beta gradient pass; resume state saved",
                 beta=beta,
                 completed_prompts=done,
@@ -540,7 +538,7 @@ def _run_beta_condition(
     )
     write_provenance_metadata(output_dir / "run_meta.json", metadata=metadata)
     checkpoint_path.unlink(missing_ok=True)
-    logger.info("Saved beta gradient outputs", beta=beta, output_dir=str(output_dir))
+    LoggerWrapper.info("Saved beta gradient outputs", beta=beta, output_dir=str(output_dir))
     return True
 
 
@@ -559,7 +557,7 @@ def run_intervention_measurement(
 ) -> bool:
     """Run single-load baseline capture and per-beta gradient measurements."""
     if intervention_is_complete(output_dir=output_dir, intervention_config=intervention_config) and not no_resume:
-        logger.info("Skipping completed intervention measurement", output_dir=str(output_dir))
+        LoggerWrapper.info("Skipping completed intervention measurement", output_dir=str(output_dir))
         return True
 
     validate_rope_intervention_prerequisites(

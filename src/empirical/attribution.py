@@ -6,7 +6,6 @@ from typing import Any
 
 import einops
 from jaxtyping import Float, Int
-import structlog
 import torch
 from torch import Tensor, nn
 from tqdm import tqdm
@@ -21,6 +20,7 @@ from src.util.execution import (
     peak_gpu_memory_bytes,
     reset_peak_gpu_memory,
 )
+from src.util.logging import LoggerWrapper
 from src.util.provenance import (
     ProvenanceMetadata,
     git_commit,
@@ -28,8 +28,6 @@ from src.util.provenance import (
     stage_provenance_is_complete,
     write_provenance_metadata,
 )
-
-logger = structlog.get_logger()
 
 
 def attribution_is_complete(*, output_dir: Path) -> bool:
@@ -89,7 +87,7 @@ def run_attribution_measurement(
 ) -> bool:
     """Measure and save the corpus-mean final-output attribution profile."""
     if attribution_is_complete(output_dir=output_dir) and not no_resume:
-        logger.info("Skipping completed attribution measurement", output_dir=str(output_dir))
+        LoggerWrapper.info("Skipping completed attribution measurement", output_dir=str(output_dir))
         return True
 
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -115,7 +113,7 @@ def run_attribution_measurement(
     if saved is not None:
         saved.pop("signature", None)
         state = saved
-        logger.info(
+        LoggerWrapper.info(
             "Resuming attribution measurement",
             batches_processed=int(state["batches_processed"]),
             sample_count=int(state["sample_count"]),
@@ -167,7 +165,7 @@ def run_attribution_measurement(
                 state=state,
                 prompt_stream=prompt_stream,
             )
-            logger.info(
+            LoggerWrapper.info(
                 "Stopped attribution measurement; resume state saved",
                 batches_processed=batches_done,
                 sample_count=int(state["sample_count"]),
@@ -210,7 +208,7 @@ def run_attribution_measurement(
     write_provenance_metadata(output_dir / "run_meta.json", metadata=metadata)
     prompt_stream.flush_cache()
     checkpoint_path.unlink(missing_ok=True)
-    logger.info(
+    LoggerWrapper.info(
         "Saved output attribution",
         samples=sample_count,
         output_dir=str(output_dir),

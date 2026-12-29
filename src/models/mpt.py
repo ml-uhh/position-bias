@@ -3,15 +3,12 @@
 from typing import override
 
 import einops
-import structlog
 import torch
 from torch import nn
 from transformers import Cache
 from transformers.models.mpt.configuration_mpt import MptConfig
 from transformers.models.mpt.modeling_mpt import MptAttention
 from transformers.utils.deprecation import deprecate_kwarg
-
-logger = structlog.get_logger()
 
 
 class MptAttentionWrapper(MptAttention):  # type: ignore[misc]

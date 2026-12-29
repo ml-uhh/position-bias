@@ -6,15 +6,13 @@ from typing import Annotated, Any
 
 import numpy as np
 from numpy.typing import NDArray
-import structlog
 import typer
 
 from src.metrics.metrics import normalized_wasserstein_1
 from src.util.checkpoint import atomic_write_csv, atomic_write_npz
+from src.util.logging import LoggerWrapper, LoggingConfig
 from src.util.profiles import normalize_profile
 from src.util.provenance import read_provenance_metadata, write_provenance_metadata
-
-logger = structlog.get_logger()
 
 
 def paper_rollout_profiles(
@@ -118,6 +116,7 @@ def main(
     ] = None,
 ) -> None:
     """Evaluate blank-out profiles against a saved rollout NPZ bundle on CPU."""
+    LoggerWrapper.initialize(LoggingConfig())
     resolved_blankout_dir = (
         blankout_dir
         if blankout_dir is not None
@@ -128,7 +127,7 @@ def main(
     resolved_rollout_profiles = resolve_rollout_profiles(run_dir, rollout_profiles)
     rows = evaluate_blankout_directory(resolved_blankout_dir, resolved_rollout_profiles)
     for row in rows:
-        logger.info("Blank-out evaluation metric", **row)
+        LoggerWrapper.info("Blank-out evaluation metric", **row)
 
 
 if __name__ == "__main__":

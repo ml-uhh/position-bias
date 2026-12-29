@@ -9,3 +9,5 @@ __pycache__/
 wandb/
 results/
 paper_outputs/
+*.log
+logs/

@@ -3,14 +3,11 @@
 from typing import override
 
 import einops
-import structlog
 import torch
 import torch.nn.functional as F  # noqa: N812
 from transformers import Cache
 from transformers.models.bloom.configuration_bloom import BloomConfig
 from transformers.models.bloom.modeling_bloom import BloomAttention, dropout_add
-
-logger = structlog.get_logger()
 
 
 class BloomAttentionWrapper(BloomAttention):  # type: ignore[misc]

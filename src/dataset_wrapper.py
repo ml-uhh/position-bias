@@ -6,16 +6,14 @@ from typing import TYPE_CHECKING, Any
 
 import datasets
 from einops import rearrange
-import structlog
 import torch
 from torch.utils.data import DataLoader, IterableDataset
 from transformers import PreTrainedTokenizer
 
+from src.util.logging import LoggerWrapper
+
 if TYPE_CHECKING:
     from src.util.configs import EvalConfig
-
-logger = structlog.get_logger()
-
 
 class DatasetWrapper(IterableDataset):  # type: ignore[misc]
     """Dataset wrapper that filters sequences by token length."""
@@ -104,7 +102,7 @@ def setup_dataloader(
     tokenizer: PreTrainedTokenizer,
 ) -> DataLoader:
     """Create a wrapped dataset and DataLoader for evaluation."""
-    logger.info("Creating DataLoader")
+    LoggerWrapper.info("Creating DataLoader")
     wrapped_dataset = load_wrapped_dataset(eval_config, tokenizer)
     return DataLoader(
         wrapped_dataset,

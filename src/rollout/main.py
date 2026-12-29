@@ -9,7 +9,6 @@ from jaxtyping import Float
 import numpy as np
 from numpy.typing import NDArray
 import pydantic
-import structlog
 import typer
 
 from src.metrics.metrics import (
@@ -50,10 +49,9 @@ from src.rollout.util import (
     row_entropy,
 )
 from src.util.checkpoint import atomic_write_csv, atomic_write_npy, atomic_write_npz
+from src.util.logging import LoggerWrapper, LoggingConfig
 from src.util.profiles import load_measured_profile, normalize_profile
 from src.util.pydantic import load_config
-
-logger = structlog.get_logger()
 
 app = typer.Typer(
     no_args_is_help=True,
@@ -85,6 +83,10 @@ class RolloutConfig(pydantic.BaseModel):
     save_dir: Path | None = pydantic.Field(
         default=None,
         description="Optional default output directory for standalone rollouts.",
+    )
+    logging_config: LoggingConfig = pydantic.Field(
+        default_factory=LoggingConfig,
+        description="Structured console and file logging configuration.",
     )
 
     model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
@@ -542,6 +544,7 @@ def evaluate_command(
 ) -> None:
     """Evaluate corpus rollouts on CPU for ALiBi or RoPE models with one canonical schema."""
     config = load_config(rollout_config, RolloutConfig) if rollout_config is not None else None
+    LoggerWrapper.initialize(config.logging_config if config is not None else LoggingConfig())
     resolved_forward, resolved_output, resolved_measured = _resolve_evaluation_paths(
         run_dir=run_dir,
         forward_stats=forward_stats,
@@ -581,7 +584,7 @@ def evaluate_command(
             approximation_rows=approximation_rows,
         )
         for row in approximation_rows:
-            logger.info("Approximation ladder row", **row)
+            LoggerWrapper.info("Approximation ladder row", **row)
         return
 
     measured = load_measured_profile(resolved_measured, layer)
@@ -596,7 +599,7 @@ def evaluate_command(
     )
     for row in metric_rows:
         if row["aggregation"] == "mean_field":
-            logger.info("Rollout metric", variant=row["variant"], w1=row["wasserstein_normalized"])
+            LoggerWrapper.info("Rollout metric", variant=row["variant"], w1=row["wasserstein_normalized"])
 
 
 @app.command("standalone")
@@ -612,21 +615,22 @@ def standalone_command(
 ) -> None:
     """Compute a standalone theoretical rollout matrix, per-layer distributions, and plots."""
     config = load_config(config_file, RolloutConfig)
+    LoggerWrapper.initialize(config.logging_config)
     resolved_save_dir = save_dir if save_dir is not None else config.save_dir
     results = compute_model_results(config)
 
-    logger.info("=== Summary ===")
-    logger.info(config)
-    logger.info(
+    LoggerWrapper.info("=== Summary ===")
+    LoggerWrapper.info(config)
+    LoggerWrapper.info(
         f"row sums max |sum-1| in P: {float(np.max(np.abs(results.scores_product.sum(axis=1) - 1.0))):.3e}",
     )
-    logger.info(f"min_i P[i,i]: {float(np.min(np.diag(results.scores_product))):.6f}")
-    logger.info(f"max_i P[i,0]: {float(np.max(results.scores_product[:, 0])):.6f}")
-    logger.info(
+    LoggerWrapper.info(f"min_i P[i,i]: {float(np.min(np.diag(results.scores_product))):.6f}")
+    LoggerWrapper.info(f"max_i P[i,0]: {float(np.max(results.scores_product[:, 0])):.6f}")
+    LoggerWrapper.info(
         f"mean row entropy: {float(np.mean(row_entropy(results.scores_product, eps=1e-12))):.6f} nats",
     )
     deltas = np.array([max_offdiag_mass(kernel) for kernel in results.attention_kernels], dtype=np.float64)
-    logger.info(f"sum_t lambda_t * delta_t: {float(np.sum(results.lambdas * deltas)):.6f}")
+    LoggerWrapper.info(f"sum_t lambda_t * delta_t: {float(np.sum(results.lambdas * deltas)):.6f}")
 
     plot_lambda_schedule(results.lambdas, save_dir=resolved_save_dir)
     plot_last_row_distribution(results.scores_product, save_dir=resolved_save_dir)
@@ -636,7 +640,7 @@ def standalone_command(
         per_layer_rows = rollout_per_layer_last_rows(results.layer_operators)
         atomic_write_npy(resolved_save_dir / "per_layer_distributions.npy", per_layer_rows)
         atomic_write_npy(resolved_save_dir / "rollout_matrix.npy", results.scores_product)
-        logger.info(f"Rollout matrix saved to {resolved_save_dir / 'rollout_matrix.npy'}")
+        LoggerWrapper.info(f"Rollout matrix saved to {resolved_save_dir / 'rollout_matrix.npy'}")
 
 
 @app.command("monotonicity")
@@ -666,6 +670,7 @@ def monotonicity_command(
     if (profiles is None) == (rollout_config is None):
         raise ValueError("Provide exactly one of --profiles or --rollout-config")
     if profiles is not None:
+        LoggerWrapper.initialize(LoggingConfig())
         if profiles.suffix == ".npy":
             kernels = np.asarray(np.load(profiles, allow_pickle=False), dtype=np.float64)
         else:
@@ -677,12 +682,13 @@ def monotonicity_command(
     else:
         assert rollout_config is not None
         config = load_config(rollout_config, RolloutConfig)
+        LoggerWrapper.initialize(config.logging_config)
         kernels = compute_attention_kernels(config, archive=None)
 
     rows = analyze_kernels(kernels, threshold=threshold)
     if output is not None:
         write_monotonicity_csv(rows, output_path=output)
-    logger.info("Computed monotonicity summary", threshold=threshold, **rows[-1])
+    LoggerWrapper.info("Computed monotonicity summary", threshold=threshold, **rows[-1])
 
 
 if __name__ == "__main__":

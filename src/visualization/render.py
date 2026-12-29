@@ -8,14 +8,12 @@ from typing import Annotated, Any, Literal
 import matplotlib.pyplot as plt
 import numpy as np
 import pydantic
-import structlog
 import typer
 
 from src.util.checkpoint import atomic_write_csv
+from src.util.logging import LoggerWrapper, LoggingConfig
 from src.util.profiles import normalize_profile
 from src.util.pydantic import load_config
-
-logger = structlog.get_logger()
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_RESULTS = ROOT / "results"
@@ -57,6 +55,10 @@ class PaperRenderConfig(pydantic.BaseModel):
     intervention_betas: tuple[float, ...] = pydantic.Field(
         default=(0.8, 1.2),
         description="Beta scaling values reported in the intervention table.",
+    )
+    logging_config: LoggingConfig = pydantic.Field(
+        default_factory=LoggingConfig,
+        description="Structured console and file logging configuration.",
     )
 
     model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
@@ -426,6 +428,7 @@ def main(
 ) -> None:
     """Render all available paper tables and figures from canonical result directories."""
     config = load_config(config_path, PaperRenderConfig)
+    LoggerWrapper.initialize(config.logging_config)
     output_dir.mkdir(parents=True, exist_ok=True)
     render_model_table(config, output_dir)
     render_rollout_table(config, results_dir, output_dir, 256, config.main_datasets)
@@ -437,7 +440,7 @@ def main(
     render_intervention_table(config, results_dir, output_dir)
     render_profiles_and_lambdas(config, results_dir, output_dir)
     render_context_profiles(config, results_dir, output_dir)
-    logger.info("Rendered available tables and figures", output_dir=str(output_dir))
+    LoggerWrapper.info("Rendered available tables and figures", output_dir=str(output_dir))
 
 
 if __name__ == "__main__":

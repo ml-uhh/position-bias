@@ -5,10 +5,9 @@ from typing import Literal
 from jaxtyping import Float
 import numpy as np
 from scipy.stats import wasserstein_distance
-import structlog
 import torch
 
-logger = structlog.get_logger()
+from src.util.logging import LoggerWrapper
 
 NormType = Literal["frobenius", "spectral"]
 LambdaVariant = Literal["relative_norm", "norm_shapley"]
@@ -132,9 +131,9 @@ def effective_attention_strength(
     attention_norm = compute_norm(attention_output, norm_type)
 
     if torch.isnan(residual_norm).any():
-        logger.warning("NaN values found in residual_norm")
+        LoggerWrapper.warning("NaN values found in residual_norm")
     if torch.isnan(attention_norm).any():
-        logger.warning("NaN values found in attention_norm")
+        LoggerWrapper.warning("NaN values found in attention_norm")
 
     zero_residual_mask = residual_norm == 0
     zero_attention_mask = attention_norm == 0
@@ -143,10 +142,8 @@ def effective_attention_strength(
     if both_zero_mask.any():
         num_degenerate = both_zero_mask.sum().item()
         total_positions = both_zero_mask.numel()
-        logger.warning(
-            f"Degenerate case: both residual and attention norms are zero "
-            f"at {num_degenerate}/{total_positions} positions. "
-            f"This may indicate bfloat16 underflow or all-zero activations.",
+        LoggerWrapper.warning(
+            f"Degenerate case: both residual and attention norms are zero at {num_degenerate}/{total_positions} positions. This may indicate bfloat16 underflow or all-zero activations.",
             function_name="effective_attention_strength",
         )
 

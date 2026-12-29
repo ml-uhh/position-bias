@@ -3,7 +3,6 @@
 from typing import Any, override
 
 import einops
-import structlog
 import torch
 import torch.nn.functional as F  # noqa: N812
 from transformers import Cache
@@ -12,8 +11,6 @@ from transformers.models.falcon.modeling_falcon import (
     FalconAttention,
     apply_rotary_pos_emb,
 )
-
-logger = structlog.get_logger()
 
 
 class FalconAttentionWrapper(FalconAttention):  # type: ignore[misc]

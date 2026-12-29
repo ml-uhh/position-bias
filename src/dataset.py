@@ -4,9 +4,6 @@ from abc import ABC
 from typing import Annotated, Literal
 
 import pydantic
-import structlog
-
-log = structlog.get_logger()
 
 
 class BaseDatasetConfig(pydantic.BaseModel, ABC):

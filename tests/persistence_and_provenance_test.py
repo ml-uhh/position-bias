@@ -707,6 +707,7 @@ def test_cpu_modules_have_no_torch_import() -> None:
         repo_root / "src" / "intervention" / "shapley.py",
         repo_root / "src" / "intervention" / "beta_report.py",
         repo_root / "src" / "blankout" / "evaluate.py",
+        repo_root / "src" / "util" / "logging.py",
         repo_root / "src" / "util" / "profiles.py",
         repo_root / "src" / "util" / "provenance.py",
     )

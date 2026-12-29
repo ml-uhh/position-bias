@@ -17,7 +17,6 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.special import log_softmax
 from scipy.stats import spearmanr
-import structlog
 import typer
 
 from src.intervention.shapley import mean_shapley_schedule
@@ -27,10 +26,9 @@ from src.rollout.kernel import load_kernel_file
 from src.rollout.main import RolloutConfig, compute_attention_kernels
 from src.util.checkpoint import atomic_write_json, read_npz_arrays
 from src.util.configs import DEFAULT_INTERVENTION_CONFIG_PATH, InterventionConfig
+from src.util.logging import LoggerWrapper
 from src.util.provenance import read_provenance_metadata
 from src.util.pydantic import load_config
-
-logger = structlog.get_logger()
 
 DEFAULT_TAIL_FRACTION = 0.1
 NEGATIVE_ENTRY_TOL = -1e-6
@@ -584,6 +582,7 @@ def main(
         raise ValueError("Provide exactly one of --baseline-rollout-config or --kernel-npz")
 
     icfg = load_config(intervention_config, InterventionConfig)
+    LoggerWrapper.initialize(icfg.logging_config)
     beta_values = icfg.betas
     is_sweep = icfg.sweep
     stem = "beta_sweep_results" if is_sweep else "beta_results"
@@ -680,7 +679,7 @@ def main(
     if kernel_npz is not None:
         metrics_out["kernel_source"] = str(kernel_npz)
     atomic_write_json(metrics_out, root / f"{stem}_metrics.json")
-    logger.info(f"Wrote {stem}_metrics.json", root=str(root))
+    LoggerWrapper.info(f"Wrote {stem}_metrics.json", root=str(root))
 
 
 if __name__ == "__main__":

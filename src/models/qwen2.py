@@ -3,7 +3,6 @@
 from typing import TYPE_CHECKING, override
 
 import einops
-import structlog
 import torch
 from torch import nn
 from transformers import Cache
@@ -28,9 +27,6 @@ from src.models.source_contributions import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-logger = structlog.get_logger()
-
 
 class Qwen2AttentionWrapper(Qwen2Attention):  # type: ignore[misc]
     """Wrapper around Qwen2Attention to store statistics."""

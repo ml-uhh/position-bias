@@ -3,7 +3,6 @@
 from pathlib import Path
 from typing import Any, cast
 
-import structlog
 import torch
 from torch import nn
 from transformers.models.bloom.modeling_bloom import BloomBlock, BloomForCausalLM
@@ -25,8 +24,7 @@ from src.models.mpt import MptAttentionWrapper
 from src.models.qwen2 import Qwen2AttentionWrapper
 from src.models.qwen3 import Qwen3AttentionWrapper
 from src.models.smollm3 import SmolLM3AttentionWrapper
-
-logger = structlog.get_logger()
+from src.util.logging import LoggerWrapper
 
 
 def wrap_attention_layers(model: nn.Module, sequence_length: int) -> None:  # noqa: C901, PLR0912
@@ -120,7 +118,7 @@ def wrap_attention_layers(model: nn.Module, sequence_length: int) -> None:  # no
                 ).to(device=device, dtype=dtype)
                 layer.self_attn.load_state_dict(attn_weights)
         case _:
-            logger.warning(
+            LoggerWrapper.warning(
                 f"Model type {type(model)} not supported for wrapping attention layers.",
             )
 
@@ -148,7 +146,7 @@ def save_wrapper_stats(
     """Save per-layer wrapper statistics (QK and optional attention probabilities)."""
     attention_layers = wrapped_attention_layers(model)
     if attention_layers is None:
-        logger.warning(
+        LoggerWrapper.warning(
             f"Model type {type(model)} not supported for saving wrapper statistics.",
         )
         return
@@ -167,7 +165,7 @@ def save_wrapper_stats(
     has_probs = False
 
     for layer_idx, attn in enumerate(attention_layers):
-        logger.info(f"Saving stats for layer {layer_idx}")
+        LoggerWrapper.info(f"Saving stats for layer {layer_idx}")
         wrapper = cast("Any", attn)
         qk_mean = wrapper.qk_sum / wrapper.qk_count
         qk_var = wrapper.qk_sum_sq / wrapper.qk_count - qk_mean**2
@@ -214,11 +212,11 @@ def save_attribution_stats(
 
     """
     if attribution.numel() == 0:
-        logger.warning("Attribution tensor is empty. Skipping save.")
+        LoggerWrapper.warning("Attribution tensor is empty. Skipping save.")
         return
     torch.save(attribution, save_path / "input_grad_l2_mean.pt")
     if per_head_attribution is not None:
         if per_head_attribution.numel() == 0:
-            logger.warning("Per-head attribution tensor is empty. Skipping save.")
+            LoggerWrapper.warning("Per-head attribution tensor is empty. Skipping save.")
             return
         torch.save(per_head_attribution, save_path / "input_grad_l2_per_head.pt")

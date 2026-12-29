@@ -8,7 +8,6 @@ import einops
 from jaxtyping import Float, Int
 import numpy as np
 from numpy.typing import NDArray
-import structlog
 import torch
 from torch import Tensor
 from tqdm import tqdm
@@ -26,6 +25,7 @@ from src.util.execution import (
     reset_peak_gpu_memory,
 )
 from src.util.hooks import BranchActivationCapture, TransportActivationCapture
+from src.util.logging import LoggerWrapper
 from src.util.provenance import (
     ProvenanceMetadata,
     git_commit,
@@ -33,8 +33,6 @@ from src.util.provenance import (
     stage_provenance_is_complete,
     write_provenance_metadata,
 )
-
-logger = structlog.get_logger()
 
 
 def forward_is_complete(*, output_dir: Path) -> bool:
@@ -262,7 +260,7 @@ def run_forward_measurement(
 ) -> bool:
     """Measure forward branch geometry and optional RoPE transport kernels."""
     if forward_is_complete(output_dir=output_dir) and not no_resume:
-        logger.info("Skipping completed forward measurement", output_dir=str(output_dir))
+        LoggerWrapper.info("Skipping completed forward measurement", output_dir=str(output_dir))
         return True
 
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -292,7 +290,7 @@ def run_forward_measurement(
         if saved is not None:
             saved.pop("signature", None)
             state = saved
-            logger.info(
+            LoggerWrapper.info(
                 "Resuming forward measurement",
                 batches_processed=int(state["batches_processed"]),
                 sample_count=int(state["sample_count"]),
@@ -337,7 +335,7 @@ def run_forward_measurement(
                     state=state,
                     prompt_stream=prompt_stream,
                 )
-                logger.info(
+                LoggerWrapper.info(
                     "Stopped forward measurement; resume state saved",
                     batches_processed=batches_done,
                     sample_count=int(state["sample_count"]),
@@ -383,7 +381,7 @@ def run_forward_measurement(
     write_provenance_metadata(output_dir / "run_meta.json", metadata=metadata)
     prompt_stream.flush_cache()
     checkpoint_path.unlink(missing_ok=True)
-    logger.info(
+    LoggerWrapper.info(
         "Saved forward statistics",
         mode=forward_config.mode,
         samples=int(state["sample_count"]),

@@ -3,14 +3,12 @@
 from types import TracebackType
 from typing import Self
 
-import structlog
 from transformers import PreTrainedModel, PreTrainedTokenizer
 
 from src.models.architecture import load_causal_lm
 from src.util.configs import EvalConfig
 from src.util.hooks import AttentionScaleHook
-
-logger = structlog.get_logger()
+from src.util.logging import LoggerWrapper
 
 
 def load_causal_model(eval_config: EvalConfig) -> tuple[PreTrainedModel, PreTrainedTokenizer]:
@@ -37,7 +35,7 @@ class BetaScale:
     def __enter__(self) -> Self:
         """Register the beta-scaling forward hook on every target attention module."""
         self._hook.open()
-        logger.info("BetaScale entered", beta=self.beta)
+        LoggerWrapper.info("BetaScale entered", beta=self.beta)
         return self
 
     def __exit__(

@@ -3,7 +3,6 @@
 from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING
 
-import structlog
 import torch
 from torch import nn
 from transformers import (
@@ -30,11 +29,10 @@ from src.models.qwen3 import Qwen3AttentionWrapper
 from src.models.smollm3 import SmolLM3AttentionWrapper
 from src.models.wrap import wrap_attention_layers
 from src.util.causal_mask import disable_causal_mask
+from src.util.logging import LoggerWrapper
 
 if TYPE_CHECKING:
     from src.util.configs import EvalConfig
-
-logger = structlog.get_logger()
 
 RopeAttentionWrapper = Qwen2AttentionWrapper | Qwen3AttentionWrapper | SmolLM3AttentionWrapper
 
@@ -166,7 +164,7 @@ def load_causal_lm(
 ) -> tuple[PreTrainedModel, PreTrainedTokenizer]:
     """Load an eval-mode causal LM and tokenizer from an `EvalConfig`."""
     model_config = eval_config.hf_model_config
-    logger.info("Loading model and tokenizer", model_id=model_config.model_id)
+    LoggerWrapper.info("Loading model and tokenizer", model_id=model_config.model_id)
     tokenizer = AutoTokenizer.from_pretrained(
         model_config.model_id,
         padding_side="left",
@@ -190,7 +188,7 @@ def load_causal_lm(
 
     if eval_config.disable_causal_mask:
         disable_causal_mask(model)
-        logger.info("Causal masking disabled (fully bidirectional attention).")
+        LoggerWrapper.info("Causal masking disabled (fully bidirectional attention).")
 
     if wrap_attention:
         wrap_attention_layers(model, eval_config.sequence_length)
