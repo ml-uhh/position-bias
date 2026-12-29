@@ -53,6 +53,38 @@ def test_dataset_wrapper_filters_char_and_token_lengths_on_map_and_iterable_data
         assert torch.equal(items[0]["input_ids"], torch.tensor([1, 2, 3, 4, 5, 6]))
 
 
+def test_dataset_wrapper_character_prefilter_precedes_tokenization() -> None:
+    """Verify the character-length prefilter excludes short texts before tokenization."""
+
+    class _SubCharacterTokenizer:
+        """Tokenizer expanding each character into two token IDs."""
+
+        def __call__(
+            self,
+            text: str,
+            *,
+            padding: bool = False,
+            truncation: bool = True,
+            max_length: int,
+            return_tensors: str = "pt",
+        ) -> dict[str, torch.Tensor]:
+            assert padding is False
+            assert return_tensors == "pt"
+            token_count = len(text) * 2
+            if truncation:
+                token_count = min(token_count, max_length)
+            ids = torch.arange(1, token_count + 1, dtype=torch.long).unsqueeze(0)
+            mask = torch.ones_like(ids)
+            return {"input_ids": ids, "attention_mask": mask}
+
+    ds = datasets.Dataset.from_dict({"text": ["abcd", "abcdef"]})
+    items = list(DatasetWrapper(ds, _SubCharacterTokenizer(), seq_length=6))
+    assert len(items) == 1
+    assert items[0]["input_ids"].shape == (6,)
+    assert items[0]["attention_mask"].shape == (6,)
+    assert torch.equal(items[0]["input_ids"], torch.tensor([1, 2, 3, 4, 5, 6]))
+
+
 def test_dataset_wrapper_closes_underlying_iterator_on_early_stop() -> None:
     """Verify DatasetWrapper closes its underlying iterator when stopped early."""
 

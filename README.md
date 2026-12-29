@@ -94,6 +94,22 @@ the residual and attention branches using the norm-Shapley formula. Gradient
 and blank-out profiles are used only for evaluation, not for construction of
 the rollout kernels or mixing schedules.
 
+## Reproducibility Protocol Notes
+
+### ALiBi rollout slope convention
+
+All ten committed ALiBi rollout configurations under `config/rollout/alibi/{256,2048}/` evaluate the content-free kernel of Appendix F, Equation (16) at unit softmax temperature (`softmax_temperature: 1.0`) with uniform head weights and the uniform geometric slope schedule `m_h = 2^(-8h / H)` for `h = 1, ..., H`.
+For power-of-two head counts (`bloom-7b1` and `mpt-7b` with `H = 32`, and `mpt-30b` with `H = 64`), `2^(-8h / H)` coincides identically with Hugging Face's power-of-two ALiBi slope construction.
+During empirical GPU forward passes, Hugging Face's `modeling_bloom.build_alibi_tensor` constructs `bloom-176b` (`H = 112`) slopes from 64 base geometric powers at `H_base = 64` concatenated with 48 odd-index powers at `2 * H_base = 128`, and `FalconAttention` in `tiiuae/falcon-rw-7b` (`H = 64`, `d_head = 64`) multiplies combined `(Q K^T + alibi)` logits by `1 / sqrt(d_head) = 1 / 8`.
+Using the uniform geometric schedule `m_h = 2^(-8h / H)` across all five ALiBi rollout configs applies one architecture-uniform theoretical prior in Section 6 and reproduces every reported rollout profile and Wasserstein distance in Tables 2–9 and Figures 1–2.
+
+### Streaming prompt selection and character-length prefilter
+
+Empirical stages stream documents in deterministic order with seed `42` and batch size `1` from the pinned Hugging Face dataset revisions in `config/empirical/`.
+`DatasetWrapper` first applies a character-length prefilter `len(sample["text"]) >= sequence_length` on the raw `"text"` field.
+Each retained document is tokenized with `padding=False`, `truncation=True`, and `max_length=sequence_length`, and prompts whose resulting `input_ids` length equals `sequence_length` (`256` or `2048` tokens) are yielded.
+Applying both the character-length prefilter and the exact post-truncation token-length check reproduces the identical prompt stream across all stages.
+
 ## Running Experiments
 
 ### Full experiment suites

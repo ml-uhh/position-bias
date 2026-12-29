@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from src.util.configs import EvalConfig
 
 class DatasetWrapper(IterableDataset):  # type: ignore[misc]
-    """Dataset wrapper that filters sequences by token length."""
+    """Iterable dataset wrapper applying a character-length prefilter and exact token-length truncation."""
 
     def __init__(
         self,
@@ -25,14 +25,14 @@ class DatasetWrapper(IterableDataset):  # type: ignore[misc]
         seq_length: int,
     ) -> None:
         """
-        Initialize the dataset wrapper.
+        Initialize the dataset wrapper and prefilter records with ``len(x["text"]) >= seq_length``.
 
-        Store the dataset, tokenizer and sequence length and prefilter the dataset so that only entries with sufficient text length are retained.
+        During iteration, retained records are tokenized with ``padding=False``, ``truncation=True``, and ``max_length=seq_length``, yielding sequences whose tokenized length equals ``seq_length``.
 
         Args:
-            dataset: The source iterable dataset.
-            tokenizer: Tokenizer to use for length checking.
-            seq_length: Required sequence length (tokens).
+            dataset: Source Hugging Face map or iterable dataset containing a ``"text"`` column.
+            tokenizer: Tokenizer producing PyTorch input tensors.
+            seq_length: Target sequence length in tokens (also used as the minimum character count prefilter).
 
         """
         self.dataset = dataset

@@ -412,3 +412,33 @@ def test_metrics_and_profiles_edge_cases(tmp_path: Path) -> None:
         assert torch.isfinite(attn_s).all()
         assert torch.isfinite(res_s).all()
         assert float((attn_s + res_s).item()) == pytest.approx(1.0, abs=1e-6)
+
+
+def test_alibi_rollout_configs_follow_uniform_geometric_slope_convention() -> None:
+    """Verify all committed ALiBi rollout configs use unscaled 2^(-8h / H) slopes."""
+    paths = sorted(Path("config/rollout/alibi").rglob("*.yaml"))
+    assert len(paths) == 10
+    for path in paths:
+        cfg = load_config(path, RolloutConfig)
+        assert isinstance(cfg.kernel_config, AlibiKernelConfig)
+        attn = cfg.kernel_config.attention_config
+        num_heads = attn.num_heads
+        assert num_heads in (32, 64, 112)
+        assert attn.head_weights is None
+        assert attn.softmax_temperature == 1.0
+        assert len(attn.alibi_slopes) == 1
+        expected = 2.0 ** (-8.0 * np.arange(1, num_heads + 1, dtype=np.float64) / num_heads)
+        assert np.array_equal(np.asarray(attn.alibi_slopes[0], dtype=np.float64), expected)
+
+
+def test_readme_documents_alibi_slopes_and_character_prefilter() -> None:
+    """Verify README.md documents the ALiBi slope convention and character prefilter."""
+    readme_text = Path("README.md").read_text(encoding="utf-8")
+    for expected in (
+        "## Reproducibility Protocol Notes",
+        "2^(-8h / H)",
+        "bloom-176b",
+        "falcon-rw-7b",
+        'len(sample["text"]) >= sequence_length',
+    ):
+        assert expected in readme_text
