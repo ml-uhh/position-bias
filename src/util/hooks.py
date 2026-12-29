@@ -8,9 +8,13 @@ import einops
 from jaxtyping import Float
 import torch
 from torch import Tensor, nn
+from transformers.models.bloom.modeling_bloom import BloomAttention
+from transformers.models.falcon.modeling_falcon import FalconAttention
 
 from src.models.architecture import (
+    AlibiAttentionModule,
     RopeAttentionWrapper,
+    alibi_attention_modules,
     architecture_layers,
     attention_branch_modules,
     source_attention_wrappers,
@@ -163,6 +167,180 @@ class BranchActivationCapture:
     def branch_inner_products(self) -> Float[Tensor, "batch layers 3"]:
         """Return per-sample, per-layer `[||r||^2, ||a||^2, <r, a>]` in CPU float64."""
         return _compute_branch_inner_products(self.layer_pairs())
+
+    def __enter__(self) -> Self:
+        """Register hooks for the duration of the context."""
+        return self.open()
+
+    def __exit__(
+        self,
+        _exc_type: type[BaseException] | None,
+        _exc_value: BaseException | None,
+        _traceback: TracebackType | None,
+    ) -> None:
+        """Remove hooks and clear captured tensors when exiting the context."""
+        self.close()
+
+
+class AlibiAttentionCapture:
+    """Capture ALiBi branch activations and head-averaged attention kernels in bounded memory."""
+
+    def __init__(
+        self,
+        *,
+        decoder_layers: Sequence[nn.Module],
+        branch_modules: Sequence[nn.Module],
+        attention_modules: Sequence[AlibiAttentionModule],
+    ) -> None:
+        """Store matched decoder layers, branch modules, and ALiBi attention modules."""
+        if not decoder_layers:
+            raise ValueError("decoder_layers must be non-empty.")
+        if len(decoder_layers) != len(branch_modules) or len(decoder_layers) != len(
+            attention_modules
+        ):
+            raise ValueError(
+                f"Expected equal numbers of decoder layers, branch modules, and attention modules, got {len(decoder_layers)}, {len(branch_modules)}, and {len(attention_modules)}."
+            )
+        self._decoder_layers = list(decoder_layers)
+        self._branch_modules = list(branch_modules)
+        self._attention_modules = list(attention_modules)
+        self._handles: list[torch.utils.hooks.RemovableHandle] = []
+        self._residuals: list[Float[Tensor, "batch seq hidden"] | None] = [None] * len(
+            self._decoder_layers
+        )
+        self._attention_outputs: list[Float[Tensor, "batch seq hidden"] | None] = [None] * len(
+            self._decoder_layers
+        )
+        self._attention_kernels: list[Float[Tensor, "batch seq seq"] | None] = [None] * len(
+            self._decoder_layers
+        )
+
+    @classmethod
+    def from_model(cls, model: nn.Module) -> Self:
+        """Create a streaming ALiBi attention capture context resolved from a supported model."""
+        decoder_layers, branch_modules, attention_modules = alibi_attention_modules(model)
+        return cls(
+            decoder_layers=decoder_layers,
+            branch_modules=branch_modules,
+            attention_modules=attention_modules,
+        )
+
+    @property
+    def num_layers(self) -> int:
+        """Return the number of hooked decoder layers."""
+        return len(self._decoder_layers)
+
+    def clear(self) -> None:
+        """Release all captured tensors for the current batch."""
+        self._residuals = [None] * self.num_layers
+        self._attention_outputs = [None] * self.num_layers
+        self._attention_kernels = [None] * self.num_layers
+
+    def open(self) -> Self:
+        """Register layer, branch, and streaming attention-probability hooks."""
+        if self._handles:
+            raise RuntimeError("AlibiAttentionCapture hooks are already registered.")
+        self.clear()
+        for layer_idx, (layer, branch_module, attention_module) in enumerate(
+            zip(self._decoder_layers, self._branch_modules, self._attention_modules, strict=True),
+        ):
+
+            def capture_residual(
+                _module: nn.Module,
+                args: tuple[object, ...],
+                *,
+                index: int = layer_idx,
+            ) -> None:
+                residual = args[0]
+                if not isinstance(residual, Tensor):
+                    raise TypeError(
+                        f"Layer {index} decoder input must be a Tensor, got {type(residual).__name__}."
+                    )
+                self._residuals[index] = residual.detach()
+
+            def capture_branch_output(
+                _module: nn.Module,
+                _args: tuple[object, ...],
+                output: HookOutput,
+                *,
+                index: int = layer_idx,
+            ) -> None:
+                self._attention_outputs[index] = extract_attention_tensor(output).detach()
+
+            def enable_attentions(
+                _module: nn.Module,
+                args: tuple[object, ...],
+                kwargs: dict[str, object],
+            ) -> tuple[tuple[object, ...], dict[str, object]]:
+                return args, {**kwargs, "output_attentions": True}
+
+            def capture_attention_kernel(
+                _module: nn.Module,
+                _args: tuple[object, ...],
+                output: tuple[object, ...],
+                *,
+                index: int = layer_idx,
+            ) -> tuple[object, ...]:
+                if len(output) < 2 or not isinstance(output[1], Tensor):
+                    raise RuntimeError(
+                        f"Layer {index} ALiBi attention module did not return attention probabilities."
+                    )
+                head_mean = einops.reduce(
+                    output[1].detach().to(dtype=torch.float64),
+                    "batch heads query key -> batch query key",
+                    "mean",
+                ).cpu()
+                self._attention_kernels[index] = row_normalize_with_identity(head_mean)
+                # Return None in slot 1 so the outer model loop releases the 4D attention tensor immediately.
+                return (output[0], None, *output[2:])
+
+            self._handles.append(layer.register_forward_pre_hook(capture_residual))
+            # Register branch capture first so Falcon and MPT read the original output tuple.
+            self._handles.append(branch_module.register_forward_hook(capture_branch_output))
+            if isinstance(attention_module, BloomAttention | FalconAttention):
+                self._handles.append(
+                    attention_module.register_forward_pre_hook(
+                        enable_attentions,
+                        with_kwargs=True,
+                    )
+                )
+            self._handles.append(attention_module.register_forward_hook(capture_attention_kernel))
+        return self
+
+    def close(self) -> None:
+        """Remove all registered hooks and release captured tensors."""
+        for handle in self._handles:
+            handle.remove()
+        self._handles.clear()
+        self.clear()
+
+    def layer_pairs(
+        self,
+    ) -> list[tuple[Float[Tensor, "batch seq hidden"], Float[Tensor, "batch seq hidden"]]]:
+        """Return validated `(residual, attention_output)` pairs in layer order."""
+        pairs: list[tuple[Float[Tensor, "batch seq hidden"], Float[Tensor, "batch seq hidden"]]] = []
+        for layer_idx, (residual, attention_output) in enumerate(
+            zip(self._residuals, self._attention_outputs, strict=True),
+        ):
+            if residual is None or attention_output is None:
+                raise RuntimeError(f"Layer {layer_idx} activation pair was not captured.")
+            if residual.shape != attention_output.shape:
+                raise ValueError(
+                    f"Layer {layer_idx} residual shape {tuple(residual.shape)} differs from attention shape {tuple(attention_output.shape)}."
+                )
+            pairs.append((residual, attention_output))
+        return pairs
+
+    def branch_inner_products(self) -> Float[Tensor, "batch layers 3"]:
+        """Return per-sample, per-layer `[||r||^2, ||a||^2, <r, a>]` in CPU float64."""
+        return _compute_branch_inner_products(self.layer_pairs())
+
+    def attention_kernels(self) -> Float[Tensor, "batch layers seq seq"]:
+        """Return stacked row-normalized head-averaged attention kernels in CPU float64."""
+        kernels = [value for value in self._attention_kernels if value is not None]
+        if len(kernels) != self.num_layers:
+            raise RuntimeError("ALiBi attention kernels are missing for one or more layers.")
+        return torch.stack(kernels, dim=1)
 
     def __enter__(self) -> Self:
         """Register hooks for the duration of the context."""

@@ -128,9 +128,9 @@ uv run -m src.empirical.main config/empirical/rope/fineweb-edu/256/qwen2.5-7b.ya
 uv run -m src.rollout.main evaluate config/rollout/alibi/256/falcon-rw-7b.yaml results/fineweb-edu/256/falcon-rw-7b
 uv run -m src.rollout.main evaluate config/rollout/rope/256/qwen2.5-7b.yaml results/fineweb-edu/256/qwen2.5-7b
 
-# Stochastic monotonicity verification (CPU; reuse saved forward stats or a kernel-only forward run)
+# Stochastic monotonicity verification (CPU; reads corpus-averaged kernels from saved forward stats)
 uv run -m src.rollout.main monotonicity \
-  --rollout-config config/rollout/alibi/256/falcon-rw-7b.yaml \
+  --profiles results/fineweb-edu/256/falcon-rw-7b/forward/forward_stats.npz \
   --output results/fineweb-edu/256/falcon-rw-7b/monotonicity/monotonicity.csv
 uv run -m src.rollout.main monotonicity \
   --profiles results/fineweb-edu/256/qwen2.5-7b/forward/forward_stats.npz \
@@ -163,7 +163,7 @@ four high-memory GPUs.
 Each model, corpus, and sequence length uses `results/<dataset>/<length>/<model>/` with the following subdirectories:
 
 - `attribution/`: `output_prob_input_grad_l2_mean.npy` (corpus-mean next-token probability gradient profile) and `run_meta.json`.
-- `forward/`: `forward_stats.npz` (per-sample `relative_norm` and `norm_shapley` mixing weights, sufficient branch inner products, and RoPE transport kernels/summaries) and `run_meta.json`.
+- `forward/`: `forward_stats.npz` (per-sample `relative_norm` and `norm_shapley` mixing weights, sufficient branch inner products, corpus-averaged ALiBi attention kernels on 256-token runs, and RoPE transport kernels and summaries) and `run_meta.json`.
 - `rollout/`: `rollout_results.npz`, `metrics.csv`, `lambda_schedule.pdf`, `profile_comparison.pdf`, and `approximation_metrics.csv`.
 - `blankout/`: `blankout_profiles.npz`, `metrics.csv`, and `run_meta.json`.
 - `monotonicity/`: layerwise and aggregate monotonicity statistics (`monotonicity.csv` for ALiBi and `samples-<N>/monotonicity.csv` for RoPE).

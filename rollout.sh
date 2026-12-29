@@ -19,15 +19,14 @@ run_rollout() {
 }
 
 run_alibi_monotonicity() {
-  local rollout_config="$1"
-  local run_dir="$2"
+  local run_dir="$1"
   local output_csv="${run_dir}/monotonicity/monotonicity.csv"
   if [[ -f "${output_csv}" ]]; then
     echo "Skipping existing ALiBi monotonicity: ${output_csv}"
     return 0
   fi
   uv run -m src.rollout.main monotonicity \
-    --rollout-config "${rollout_config}" \
+    --profiles "${run_dir}/forward/forward_stats.npz" \
     --output "${output_csv}"
 }
 
@@ -111,23 +110,23 @@ run_rollout config/rollout/rope/2048/smollm3-3b-base.yaml results/wikipedia/2048
 # ---------------------------------------------------------------------------
 # 3. Stochastic monotonicity verification (n=256, all 3 datasets)
 # ---------------------------------------------------------------------------
-run_alibi_monotonicity config/rollout/alibi/256/falcon-rw-7b.yaml results/fineweb-edu/256/falcon-rw-7b
-run_alibi_monotonicity config/rollout/alibi/256/mpt-7b.yaml results/fineweb-edu/256/mpt-7b
-run_alibi_monotonicity config/rollout/alibi/256/mpt-30b.yaml results/fineweb-edu/256/mpt-30b
-run_alibi_monotonicity config/rollout/alibi/256/bloom-7b1.yaml results/fineweb-edu/256/bloom-7b1
-run_alibi_monotonicity config/rollout/alibi/256/bloom-176b.yaml results/fineweb-edu/256/bloom-176b
+run_alibi_monotonicity results/fineweb-edu/256/falcon-rw-7b
+run_alibi_monotonicity results/fineweb-edu/256/mpt-7b
+run_alibi_monotonicity results/fineweb-edu/256/mpt-30b
+run_alibi_monotonicity results/fineweb-edu/256/bloom-7b1
+run_alibi_monotonicity results/fineweb-edu/256/bloom-176b
 
-run_alibi_monotonicity config/rollout/alibi/256/falcon-rw-7b.yaml results/dclm-baseline/256/falcon-rw-7b
-run_alibi_monotonicity config/rollout/alibi/256/mpt-7b.yaml results/dclm-baseline/256/mpt-7b
-run_alibi_monotonicity config/rollout/alibi/256/mpt-30b.yaml results/dclm-baseline/256/mpt-30b
-run_alibi_monotonicity config/rollout/alibi/256/bloom-7b1.yaml results/dclm-baseline/256/bloom-7b1
-run_alibi_monotonicity config/rollout/alibi/256/bloom-176b.yaml results/dclm-baseline/256/bloom-176b
+run_alibi_monotonicity results/dclm-baseline/256/falcon-rw-7b
+run_alibi_monotonicity results/dclm-baseline/256/mpt-7b
+run_alibi_monotonicity results/dclm-baseline/256/mpt-30b
+run_alibi_monotonicity results/dclm-baseline/256/bloom-7b1
+run_alibi_monotonicity results/dclm-baseline/256/bloom-176b
 
-run_alibi_monotonicity config/rollout/alibi/256/falcon-rw-7b.yaml results/wikipedia/256/falcon-rw-7b
-run_alibi_monotonicity config/rollout/alibi/256/mpt-7b.yaml results/wikipedia/256/mpt-7b
-run_alibi_monotonicity config/rollout/alibi/256/mpt-30b.yaml results/wikipedia/256/mpt-30b
-run_alibi_monotonicity config/rollout/alibi/256/bloom-7b1.yaml results/wikipedia/256/bloom-7b1
-run_alibi_monotonicity config/rollout/alibi/256/bloom-176b.yaml results/wikipedia/256/bloom-176b
+run_alibi_monotonicity results/wikipedia/256/falcon-rw-7b
+run_alibi_monotonicity results/wikipedia/256/mpt-7b
+run_alibi_monotonicity results/wikipedia/256/mpt-30b
+run_alibi_monotonicity results/wikipedia/256/bloom-7b1
+run_alibi_monotonicity results/wikipedia/256/bloom-176b
 
 run_rope_monotonicity results/fineweb-edu/256/qwen2.5-7b
 run_rope_monotonicity results/fineweb-edu/256/qwen2.5-32b

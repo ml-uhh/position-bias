@@ -79,6 +79,11 @@ def test_all_committed_configs_load_and_validate() -> None:  # noqa: PLR0915
             assert cfg.num_batches == 1000
             assert cfg.forward_config is not None
             assert cfg.attribution_config is not None
+            if family == "alibi":
+                expected_mode = "alibi_attention" if expected_len == 256 else "branch_only"
+            else:
+                expected_mode = "rope_transport"
+            assert cfg.forward_config.mode == expected_mode
             if dataset == "fineweb-edu" and length_str == "256":
                 assert cfg.blankout_config is not None
             if family == "rope":

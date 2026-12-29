@@ -1,4 +1,4 @@
-"""Unified forward branch-geometry and RoPE transport-kernel measurement."""
+"""Unified forward branch-geometry, ALiBi attention-kernel, and RoPE transport-kernel measurement."""
 
 from pathlib import Path
 import time
@@ -24,7 +24,11 @@ from src.util.execution import (
     peak_gpu_memory_bytes,
     reset_peak_gpu_memory,
 )
-from src.util.hooks import BranchActivationCapture, TransportActivationCapture
+from src.util.hooks import (
+    AlibiAttentionCapture,
+    BranchActivationCapture,
+    TransportActivationCapture,
+)
 from src.util.logging import LoggerWrapper
 from src.util.provenance import (
     ProvenanceMetadata,
@@ -64,13 +68,17 @@ def _build_capture(
     model: PreTrainedModel,
     *,
     forward_config: ForwardMeasurementConfig,
-) -> BranchActivationCapture | TransportActivationCapture:
-    if forward_config.mode == "branch_only":
-        return BranchActivationCapture.from_model(model)
-    return TransportActivationCapture.from_model(
-        model,
-        query_chunk_size=forward_config.query_chunk_size,
-    )
+) -> BranchActivationCapture | AlibiAttentionCapture | TransportActivationCapture:
+    match forward_config.mode:
+        case "branch_only":
+            return BranchActivationCapture.from_model(model)
+        case "alibi_attention":
+            return AlibiAttentionCapture.from_model(model)
+        case "rope_transport" | "rope_kernel_only":
+            return TransportActivationCapture.from_model(
+                model,
+                query_chunk_size=forward_config.query_chunk_size,
+            )
 
 
 def _init_accumulators(
@@ -87,7 +95,7 @@ def _init_accumulators(
         "sample_count": 0,
         "batches_processed": 0,
     }
-    if mode in ("rope_transport", "rope_kernel_only"):
+    if mode in ("alibi_attention", "rope_transport", "rope_kernel_only"):
         state["transport_kernel_sum"] = torch.zeros(
             num_layers,
             sequence_length,
@@ -106,7 +114,7 @@ def _init_accumulators(
 
 
 def _record_branch_batch(
-    capture: BranchActivationCapture | TransportActivationCapture,
+    capture: BranchActivationCapture | AlibiAttentionCapture | TransportActivationCapture,
     state: dict[str, Any],
     *,
     target_device: torch.device | None,
@@ -129,6 +137,20 @@ def _record_branch_batch(
         state["per_sample_lambdas"][name].append(batch_lambda)
     state["branch_inner_products"].append(capture.branch_inner_products())
     return stacked
+
+
+def _record_alibi_batch(
+    capture: AlibiAttentionCapture,
+    state: dict[str, Any],
+) -> int:
+    stacked_lambdas = _record_branch_batch(capture, state, target_device=None)
+    attention_kernels = capture.attention_kernels()
+    state["transport_kernel_sum"] += einops.reduce(
+        attention_kernels,
+        "batch layers query key -> layers query key",
+        "sum",
+    )
+    return int(next(iter(stacked_lambdas.values())).shape[0])
 
 
 def _record_transport_batch(
@@ -193,6 +215,15 @@ def _build_forward_payload(
             payload[f"lambdas_{name}"] = torch.cat(state["per_sample_lambdas"][name], dim=0).numpy()
         return payload
 
+    if forward_config.mode == "alibi_attention":
+        payload["branch_inner_products"] = torch.cat(state["branch_inner_products"], dim=0).numpy()
+        for name in get_args(LambdaVariant):
+            payload[f"lambdas_{name}"] = torch.cat(state["per_sample_lambdas"][name], dim=0).numpy()
+        payload["mean_transport_kernel"] = (
+            (state["transport_kernel_sum"] / sample_count).float().numpy()
+        )
+        return payload
+
     is_kernel_only = forward_config.mode == "rope_kernel_only"
     payload["kernel_only"] = np.asarray(is_kernel_only)
     payload["mean_transport_kernel"] = (
@@ -225,7 +256,7 @@ def _save_forward_checkpoint(
 
 def _forward_batch_step(
     model: PreTrainedModel,
-    capture: BranchActivationCapture | TransportActivationCapture,
+    capture: BranchActivationCapture | AlibiAttentionCapture | TransportActivationCapture,
     batch: dict[str, Tensor],
     state: dict[str, Any],
     *,
@@ -242,6 +273,8 @@ def _forward_batch_step(
             state,
             kernel_only=mode == "rope_kernel_only",
         )
+    if isinstance(capture, AlibiAttentionCapture):
+        return _record_alibi_batch(capture, state)
     stacked = _record_branch_batch(capture, state, target_device=None)
     return int(next(iter(stacked.values())).shape[0])
 
@@ -258,7 +291,7 @@ def run_forward_measurement(
     no_resume: bool,
     stop_context: GracefulStopContext,
 ) -> bool:
-    """Measure forward branch geometry and optional RoPE transport kernels."""
+    """Measure forward branch geometry, ALiBi attention kernels, and optional RoPE transport kernels."""
     if forward_is_complete(output_dir=output_dir) and not no_resume:
         LoggerWrapper.info("Skipping completed forward measurement", output_dir=str(output_dir))
         return True

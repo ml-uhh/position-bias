@@ -31,5 +31,5 @@ wandb_config:
   job_type: evaluating
 
 forward_config:
-  mode: branch_only
+  mode: alibi_attention
 attribution_config: {}

@@ -100,7 +100,7 @@ class GradientMemoryScope:
                     )
                     self._enabled_hf_checkpointing = True
 
-            context = save_on_cpu(pin_memory=True)
+            context = save_on_cpu(pin_memory=torch.cuda.is_available())
             context.__enter__()
             self._save_on_cpu_context = context
         except BaseException:

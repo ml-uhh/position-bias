@@ -579,7 +579,7 @@ def test_gradient_memory_scope_packs_to_cpu_and_restores_on_exception(
     class _RecordingSaveOnCPU(real_save_on_cpu):
         def __init__(self, pin_memory: bool = False, device_type: str = "cuda") -> None:
             events.append(f"init:pin={pin_memory}")
-            super().__init__(pin_memory=pin_memory, device_type=device_type)
+            super().__init__(pin_memory=False, device_type=device_type)
             real_pack = self.pack_hook
 
             def recording_pack(tensor: torch.Tensor) -> tuple[torch.device, torch.Tensor]:
@@ -608,9 +608,20 @@ def test_gradient_memory_scope_packs_to_cpu_and_restores_on_exception(
             use_cache=False,
         ).logits[:, -1, :].float()
         torch.autograd.grad(logits.max(dim=-1).values.sum(), embeddings)
-    assert events == ["init:pin=True", "enter", "exit"]
+    assert events == ["init:pin=False", "enter", "exit"]
     assert packed_devices
     assert all(device == "cpu" for device in packed_devices)
+
+    events.clear()
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    with scope:
+        logits = model(
+            inputs_embeds=embeddings,
+            attention_mask=attention_mask,
+            use_cache=False,
+        ).logits[:, -1, :].float()
+        torch.autograd.grad(logits.max(dim=-1).values.sum(), embeddings)
+    assert events == ["init:pin=True", "enter", "exit"]
 
     events.clear()
 

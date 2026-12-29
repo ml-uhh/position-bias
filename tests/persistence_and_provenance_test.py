@@ -360,7 +360,7 @@ def _run_tiny_pipeline(
     )
 
     for arch, model_name, family, mode in (
-        ("bloom", "tiny-bloom", "alibi", "branch_only"),
+        ("bloom", "tiny-bloom", "alibi", "alibi_attention"),
         ("qwen2", "tiny-qwen2", "rope", "rope_transport"),
     ):
         model = _build_tiny_model(arch)
@@ -408,7 +408,7 @@ def _run_tiny_pipeline(
         rollout_main.evaluate_command(rollout_config=rollout_cfg_path, run_dir=run_dir)
         if family == "alibi":
             rollout_main.monotonicity_command(
-                rollout_config=rollout_cfg_path,
+                profiles=run_dir / "forward" / "forward_stats.npz",
                 output=run_dir / "monotonicity" / "monotonicity.csv",
             )
         else:

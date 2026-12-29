@@ -11,7 +11,7 @@ from src.util.logging import LoggingConfig
 DEFAULT_INTERVENTION_CONFIG_PATH = Path("config/intervention.yaml")
 DEFAULT_RENDER_CONFIG_PATH = Path("config/render.yaml")
 
-ForwardMode = Literal["branch_only", "rope_transport", "rope_kernel_only"]
+ForwardMode = Literal["branch_only", "alibi_attention", "rope_transport", "rope_kernel_only"]
 
 
 def _validate_beta_tuple(betas: tuple[float, ...]) -> tuple[float, ...]:
@@ -97,7 +97,7 @@ class ForwardMeasurementConfig(pydantic.BaseModel):
     """Configuration for forward branch geometry and optional RoPE transport capture."""
 
     mode: ForwardMode = pydantic.Field(
-        description="Forward capture mode selecting branch statistics, RoPE transport, or kernel-only collection.",
+        description="Forward capture mode selecting branch statistics, ALiBi attention kernels, RoPE transport, or RoPE kernel-only collection.",
     )
     num_batches: pydantic.PositiveInt | None = pydantic.Field(
         default=None,
