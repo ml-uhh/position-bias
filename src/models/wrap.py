@@ -27,96 +27,116 @@ from src.models.smollm3 import SmolLM3AttentionWrapper
 from src.util.logging import LoggerWrapper
 
 
-def wrap_attention_layers(model: nn.Module, sequence_length: int) -> None:  # noqa: C901, PLR0912
+def _replace_attention_module[WrapperT: nn.Module](
+    current: nn.Module,
+    replacement: WrapperT,
+    reference_weight: torch.Tensor,
+) -> WrapperT:
+    state = current.state_dict()
+    wrapped = replacement.to(
+        device=reference_weight.device,
+        dtype=reference_weight.dtype,
+    )
+    wrapped.load_state_dict(state)
+    return wrapped
+
+
+def _wrap_bloom_layers(model: BloomForCausalLM, sequence_length: int) -> None:
+    for layer_idx, layer in enumerate(model.transformer.h):
+        assert isinstance(layer, BloomBlock)
+        layer.self_attention = _replace_attention_module(
+            layer.self_attention,
+            BloomAttentionWrapper(
+                config=model.config,
+                layer_idx=layer_idx,
+                sequence_length=sequence_length,
+            ),
+            layer.self_attention.query_key_value.weight,
+        )
+
+
+def _wrap_falcon_layers(model: FalconForCausalLM, sequence_length: int) -> None:
+    for layer_idx, layer in enumerate(model.transformer.h):
+        assert isinstance(layer, FalconDecoderLayer)
+        layer.self_attention = _replace_attention_module(
+            layer.self_attention,
+            FalconAttentionWrapper(
+                config=model.config,
+                layer_idx=layer_idx,
+                sequence_length=sequence_length,
+            ),
+            layer.self_attention.query_key_value.weight,
+        )
+
+
+def _wrap_mpt_layers(model: MptForCausalLM, sequence_length: int) -> None:
+    for layer_idx, layer in enumerate(model.transformer.blocks):
+        assert isinstance(layer, MptBlock)
+        layer.attn = _replace_attention_module(
+            layer.attn,
+            MptAttentionWrapper(
+                config=model.config,
+                layer_idx=layer_idx,
+                sequence_length=sequence_length,
+            ),
+            layer.attn.Wqkv.weight,
+        )
+
+
+def _wrap_qwen2_layers(model: Qwen2ForCausalLM) -> None:
+    for layer_idx, layer in enumerate(model.model.layers):
+        assert isinstance(layer, Qwen2DecoderLayer)
+        layer.self_attn = _replace_attention_module(
+            layer.self_attn,
+            Qwen2AttentionWrapper(config=model.config, layer_idx=layer_idx),
+            layer.self_attn.q_proj.weight,
+        )
+
+
+def _wrap_qwen3_layers(model: Qwen3ForCausalLM) -> None:
+    for layer_idx, layer in enumerate(model.model.layers):
+        assert isinstance(layer, Qwen3DecoderLayer)
+        layer.self_attn = _replace_attention_module(
+            layer.self_attn,
+            Qwen3AttentionWrapper(config=model.config, layer_idx=layer_idx),
+            layer.self_attn.q_proj.weight,
+        )
+
+
+def _wrap_smollm3_layers(model: SmolLM3ForCausalLM) -> None:
+    for layer_idx, layer in enumerate(model.model.layers):
+        assert isinstance(layer, SmolLM3DecoderLayer)
+        layer.self_attn = _replace_attention_module(
+            layer.self_attn,
+            SmolLM3AttentionWrapper(config=model.config, layer_idx=layer_idx),
+            layer.self_attn.q_proj.weight,
+        )
+
+
+def wrap_attention_layers(model: nn.Module, sequence_length: int) -> None:
     """
     Replace supported model attention layers with wrapper implementations.
 
-    Traverses the model and replaces backbone-specific attention layers with corresponding wrapper classes configured to collect statistics.
+    Traverses the model and replaces backbone-specific attention layers with corresponding wrapper classes.
 
     Args:
         model: The model to modify in-place.
-        sequence_length: Sequence length used to allocate wrapper buffers.
+        sequence_length: Sequence length used to allocate ALiBi wrapper buffers.
 
     """
     match model:
         case BloomForCausalLM():
-            for layer_idx, layer in enumerate(model.transformer.h):
-                assert isinstance(layer, BloomBlock)
-
-                attn_weights = layer.self_attention.state_dict()
-                device = layer.self_attention.query_key_value.weight.device
-                dtype = layer.self_attention.query_key_value.weight.dtype
-                layer.self_attention = BloomAttentionWrapper(
-                    config=model.config,
-                    layer_idx=layer_idx,
-                    sequence_length=sequence_length,
-                ).to(device=device, dtype=dtype)
-                layer.self_attention.load_state_dict(attn_weights)
+            _wrap_bloom_layers(model, sequence_length)
         case FalconForCausalLM():
-            for layer_idx, layer in enumerate(model.transformer.h):
-                assert isinstance(layer, FalconDecoderLayer)
-
-                attn_weights = layer.self_attention.state_dict()
-                device = layer.self_attention.query_key_value.weight.device
-                dtype = layer.self_attention.query_key_value.weight.dtype
-                layer.self_attention = FalconAttentionWrapper(
-                    config=model.config,
-                    layer_idx=layer_idx,
-                    sequence_length=sequence_length,
-                ).to(device=device, dtype=dtype)
-                layer.self_attention.load_state_dict(attn_weights)
+            _wrap_falcon_layers(model, sequence_length)
         case MptForCausalLM():
-            for layer_idx, layer in enumerate(model.transformer.blocks):
-                assert isinstance(layer, MptBlock)
-
-                attn_weights = layer.attn.state_dict()
-                device = layer.attn.Wqkv.weight.device
-                dtype = layer.attn.Wqkv.weight.dtype
-                layer.attn = MptAttentionWrapper(
-                    config=model.config,
-                    layer_idx=layer_idx,
-                    sequence_length=sequence_length,
-                ).to(device=device, dtype=dtype)
-                layer.attn.load_state_dict(attn_weights)
+            _wrap_mpt_layers(model, sequence_length)
         case Qwen2ForCausalLM():
-            for layer_idx, layer in enumerate(model.model.layers):
-                assert isinstance(layer, Qwen2DecoderLayer)
-
-                attn_weights = layer.self_attn.state_dict()
-                device = layer.self_attn.q_proj.weight.device
-                dtype = layer.self_attn.q_proj.weight.dtype
-                layer.self_attn = Qwen2AttentionWrapper(
-                    config=model.config,
-                    layer_idx=layer_idx,
-                    sequence_length=sequence_length,
-                ).to(device=device, dtype=dtype)
-                layer.self_attn.load_state_dict(attn_weights)
+            _wrap_qwen2_layers(model)
         case Qwen3ForCausalLM():
-            for layer_idx, layer in enumerate(model.model.layers):
-                assert isinstance(layer, Qwen3DecoderLayer)
-
-                attn_weights = layer.self_attn.state_dict()
-                device = layer.self_attn.q_proj.weight.device
-                dtype = layer.self_attn.q_proj.weight.dtype
-                layer.self_attn = Qwen3AttentionWrapper(
-                    config=model.config,
-                    layer_idx=layer_idx,
-                    sequence_length=sequence_length,
-                ).to(device=device, dtype=dtype)
-                layer.self_attn.load_state_dict(attn_weights)
+            _wrap_qwen3_layers(model)
         case SmolLM3ForCausalLM():
-            for layer_idx, layer in enumerate(model.model.layers):
-                assert isinstance(layer, SmolLM3DecoderLayer)
-
-                attn_weights = layer.self_attn.state_dict()
-                device = layer.self_attn.q_proj.weight.device
-                dtype = layer.self_attn.q_proj.weight.dtype
-                layer.self_attn = SmolLM3AttentionWrapper(
-                    config=model.config,
-                    layer_idx=layer_idx,
-                    sequence_length=sequence_length,
-                ).to(device=device, dtype=dtype)
-                layer.self_attn.load_state_dict(attn_weights)
+            _wrap_smollm3_layers(model)
         case _:
             LoggerWrapper.warning(
                 f"Model type {type(model)} not supported for wrapping attention layers.",
@@ -150,6 +170,16 @@ def save_wrapper_stats(
             f"Model type {type(model)} not supported for saving wrapper statistics.",
         )
         return
+
+    if not attention_layers:
+        LoggerWrapper.warning(
+            f"Model type {type(model)} has zero attention layers for saving wrapper statistics.",
+        )
+        return
+    if not hasattr(attention_layers[0], "qk_sum"):
+        raise TypeError(
+            f"Attention layers on {type(model).__name__} do not collect QK wrapper buffers.",
+        )
 
     config = cast("Any", model.config)
     shape = (

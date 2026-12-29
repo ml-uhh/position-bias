@@ -15,6 +15,7 @@ from transformers.models.qwen2 import modeling_qwen2
 from src.dataset_wrapper import close_dataloader_iterator, setup_dataloader
 from src.empirical import attribution as empirical_attribution, main as empirical_main
 from src.models.architecture import load_causal_lm
+from src.models.qwen2 import Qwen2AttentionWrapper
 from src.util.causal_mask import disable_causal_mask
 from src.util.configs import AttributionMeasurementConfig, EvalConfig, HFModelConfig
 from src.util.pydantic import save_config
@@ -276,7 +277,7 @@ def test_load_causal_lm_and_setup_dataloader_offline(
     assert loaded_model.config.use_cache is False
     assert model_calls[-1]["dtype"] is torch.bfloat16
     assert model_calls[-1]["attn_implementation"] == "eager"
-    assert hasattr(cast("Any", loaded_model).model.layers[0].self_attn, "qk_sum")
+    assert isinstance(cast("Any", loaded_model).model.layers[0].self_attn, Qwen2AttentionWrapper)
 
     loader = setup_dataloader(cfg_unmasked, loaded_tok)
     batch = next(iter(loader))

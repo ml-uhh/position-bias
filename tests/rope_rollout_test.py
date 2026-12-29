@@ -26,7 +26,7 @@ from transformers.models.smollm3.modeling_smollm3 import SmolLM3ForCausalLM
 
 from src.blankout.evaluate import evaluate_blankout_directory
 from src.empirical import main as empirical_main
-from src.models.architecture import load_causal_lm
+from src.models.architecture import load_causal_lm, source_attention_wrappers
 from src.models.wrap import (
     save_attribution_stats,
     save_wrapper_stats,
@@ -191,13 +191,20 @@ def test_wrap_attention_layers_preserves_logits_and_saves_stats(tmp_path: Path) 
 
         out_dir = tmp_path / name
         out_dir.mkdir()
-        save_wrapper_stats(model, out_dir, seq_len)
-        qk_mean = torch.load(out_dir / "qk_mean.pt", map_location="cpu", weights_only=True)
-        qk_var = torch.load(out_dir / "qk_var.pt", map_location="cpu", weights_only=True)
-        assert qk_mean.shape == (2, 2, seq_len, seq_len)
-        assert qk_var.shape == (2, 2, seq_len, seq_len)
-        assert torch.isfinite(qk_mean).all()
-        assert torch.isfinite(qk_var).all()
+        if name in ("bloom", "falcon", "mpt"):
+            save_wrapper_stats(model, out_dir, seq_len)
+            qk_mean = torch.load(out_dir / "qk_mean.pt", map_location="cpu", weights_only=True)
+            qk_var = torch.load(out_dir / "qk_var.pt", map_location="cpu", weights_only=True)
+            assert qk_mean.shape == (2, 2, seq_len, seq_len)
+            assert qk_var.shape == (2, 2, seq_len, seq_len)
+            assert torch.isfinite(qk_mean).all()
+            assert torch.isfinite(qk_var).all()
+        else:
+            _blocks, wrappers = source_attention_wrappers(model)
+            assert len(wrappers) == 2
+            assert all(not hasattr(wrapper, "qk_sum") for wrapper in wrappers)
+            with pytest.raises(TypeError, match="do not collect QK wrapper buffers"):
+                save_wrapper_stats(model, out_dir, seq_len)
 
     attr_dir = tmp_path / "attr"
     attr_dir.mkdir()

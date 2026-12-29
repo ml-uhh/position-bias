@@ -2,7 +2,6 @@
 
 from typing import TYPE_CHECKING, override
 
-import einops
 import torch
 from torch import nn
 from transformers import Cache
@@ -28,8 +27,9 @@ from src.models.source_contributions import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+
 class Qwen2AttentionWrapper(Qwen2Attention):  # type: ignore[misc]
-    """Wrapper around Qwen2Attention to store statistics."""
+    """Wrapper around Qwen2Attention for transient source-projection capture."""
 
     o_proj: nn.Linear
     capture_source_projection_state: bool
@@ -39,7 +39,6 @@ class Qwen2AttentionWrapper(Qwen2Attention):  # type: ignore[misc]
     def __init__(
         self,
         config: Qwen2Config,
-        sequence_length: int,
         layer_idx: int,
     ) -> None:
         """
@@ -47,27 +46,10 @@ class Qwen2AttentionWrapper(Qwen2Attention):  # type: ignore[misc]
 
         Args:
             config: Qwen2 model configuration.
-            sequence_length: Maximum sequence length for which buffers are allocated.
             layer_idx: Layer index in the model.
 
         """
         super().__init__(config, layer_idx)
-
-        self.qk_sum = torch.zeros(
-            (self.config.num_attention_heads, sequence_length, sequence_length),
-        )
-        self.qk_sum_sq = torch.zeros(
-            (self.config.num_attention_heads, sequence_length, sequence_length),
-        )
-        self.qk_count = 0
-        self.attention_probs = torch.zeros(
-            (self.config.num_attention_heads, sequence_length, sequence_length),
-        )
-        self.attention_probs_sq = torch.zeros(
-            (self.config.num_attention_heads, sequence_length, sequence_length),
-        )
-        self.attention_probs_count = 0
-        self.last_attention_probs: torch.Tensor | None = None
         initialize_source_contribution_state(self)
 
     def clear_source_projection_state(self) -> None:
@@ -98,15 +80,15 @@ class Qwen2AttentionWrapper(Qwen2Attention):  # type: ignore[misc]
         **kwargs: Unpack[FlashAttentionKwargs],
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
         """
-        Forward pass with attention statistics collection.
+        Run attention and optionally retain source-projection tensors for hooks.
 
         Args:
             hidden_states: Input hidden states.
-            position_embeddings: Position embeddings (cos, sin).
+            position_embeddings: Rotary position embeddings `(cos, sin)`.
             attention_mask: Attention mask.
             past_key_values: Cached key-values for generation.
             cache_position: Cache position for static cache.
-            **kwargs: Additional keyword arguments for flash attention.
+            **kwargs: Additional keyword arguments for attention backends.
 
         Returns:
             Attention output and attention weights.
@@ -136,65 +118,6 @@ class Qwen2AttentionWrapper(Qwen2Attention):  # type: ignore[misc]
                 cache_kwargs,
             )
 
-        key_states_full = repeat_kv(key_states, self.num_key_value_groups)
-        qk_prod_batch = torch.matmul(
-            query_states.detach().cpu(),
-            key_states_full.detach().cpu().transpose(2, 3),
-        )
-        qk_prod = einops.reduce(qk_prod_batch, "b h q k -> h q k", "mean")
-        self.qk_sum += qk_prod
-        self.qk_sum_sq += qk_prod**2
-        self.qk_count += 1
-
-        # Rollout is defined in terms of the expected attention kernel
-        # E[softmax(L)], not softmax(E[L]). Accumulate the former directly,
-        # including Qwen2's logit scaling and the exact additive mask supplied
-        # to this layer. Keeping only the first moment avoids another large
-        # (layers, heads, sequence, sequence) variance buffer.
-        attention_logits = qk_prod_batch.to(torch.float32) * self.scaling
-        if attention_mask is not None:
-            mask = attention_mask.detach().to(device="cpu", dtype=torch.float32)
-            attention_logits = (
-                attention_logits
-                + mask[
-                    :,
-                    :,
-                    : attention_logits.shape[-2],
-                    : attention_logits.shape[-1],
-                ]
-            )
-        else:
-            # Match the SDPA fast path. Transformers omits the materialized
-            # additive mask there and communicates causality via ``is_causal``
-            # (falling back to the attention module's decoder flag).
-            is_causal = kwargs.get("is_causal")
-            if is_causal is None:
-                is_causal = getattr(self, "is_causal", True)
-            query_length = attention_logits.shape[-2]
-            key_length = attention_logits.shape[-1]
-            if query_length > 1 and is_causal:
-                query_positions = torch.arange(query_length).unsqueeze(1)
-                key_positions = torch.arange(key_length).unsqueeze(0)
-                causal_offset = key_length - query_length
-                causal_mask = key_positions > query_positions + causal_offset
-                attention_logits.masked_fill_(
-                    causal_mask.unsqueeze(0).unsqueeze(0),
-                    -torch.inf,
-                )
-        attention_probs = torch.softmax(attention_logits, dim=-1)
-        # Keep the head-averaged kernels from the current batch so callers can
-        # form a complete rollout for each sample before averaging over the
-        # corpus. This is deliberately not accumulated across batches.
-        self.last_attention_probs = attention_probs.mean(dim=1)
-        attention_probs_mean = einops.reduce(
-            attention_probs,
-            "b h q k -> h q k",
-            "mean",
-        )
-        self.attention_probs += attention_probs_mean
-        self.attention_probs_sq += attention_probs_mean**2
-        self.attention_probs_count += 1
-
         attention_interface: Callable = eager_attention_forward  # type: ignore[type-arg]
         if self.config._attn_implementation != "eager":  # noqa: SLF001
             attention_interface = ALL_ATTENTION_FUNCTIONS[
@@ -213,17 +136,17 @@ class Qwen2AttentionWrapper(Qwen2Attention):  # type: ignore[misc]
             **kwargs,
         )
 
-        attn_output = attn_output.reshape(*input_shape, -1).contiguous()
-        attn_output = self.o_proj(attn_output)
         if self.capture_source_projection_state:
-            source_attention_probs = (
-                attn_weights
-                if attn_weights is not None
-                else attention_probs.to(device=value_states.device)
-            )
+            if attn_weights is None:
+                raise RuntimeError(
+                    "Capturing source-projection state requires attention weights from eager attention.",
+                )
             capture_source_contribution_state(
                 self,
-                source_attention_probs,
+                attn_weights,
                 repeat_kv(value_states, self.num_key_value_groups),
             )
+
+        attn_output = attn_output.reshape(*input_shape, -1).contiguous()
+        attn_output = self.o_proj(attn_output)
         return attn_output, attn_weights

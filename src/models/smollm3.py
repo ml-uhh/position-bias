@@ -2,7 +2,6 @@
 
 from typing import TYPE_CHECKING, override
 
-import einops
 import torch
 from torch import nn
 from transformers import Cache
@@ -28,8 +27,9 @@ from src.models.source_contributions import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+
 class SmolLM3AttentionWrapper(SmolLM3Attention):  # type: ignore[misc]
-    """Wrapper around SmolLM3Attention to store statistics."""
+    """Wrapper around SmolLM3Attention for transient source-projection capture."""
 
     o_proj: nn.Linear
     capture_source_projection_state: bool
@@ -39,7 +39,6 @@ class SmolLM3AttentionWrapper(SmolLM3Attention):  # type: ignore[misc]
     def __init__(
         self,
         config: SmolLM3Config,
-        sequence_length: int,
         layer_idx: int,
     ) -> None:
         """
@@ -47,27 +46,10 @@ class SmolLM3AttentionWrapper(SmolLM3Attention):  # type: ignore[misc]
 
         Args:
             config: SmolLM3 model configuration.
-            sequence_length: Maximum sequence length for which buffers are allocated.
             layer_idx: Layer index in the model.
 
         """
         super().__init__(config, layer_idx)
-
-        self.qk_sum = torch.zeros(
-            (self.config.num_attention_heads, sequence_length, sequence_length),
-        )
-        self.qk_sum_sq = torch.zeros(
-            (self.config.num_attention_heads, sequence_length, sequence_length),
-        )
-        self.qk_count = 0
-        self.attention_probs = torch.zeros(
-            (self.config.num_attention_heads, sequence_length, sequence_length),
-        )
-        self.attention_probs_sq = torch.zeros(
-            (self.config.num_attention_heads, sequence_length, sequence_length),
-        )
-        self.attention_probs_count = 0
-        self.last_attention_probs: torch.Tensor | None = None
         initialize_source_contribution_state(self)
 
     def clear_source_projection_state(self) -> None:
@@ -94,8 +76,24 @@ class SmolLM3AttentionWrapper(SmolLM3Attention):  # type: ignore[misc]
         position_embeddings: tuple[torch.Tensor, torch.Tensor],
         attention_mask: torch.Tensor | None,
         past_key_values: Cache | None = None,
+        cache_position: torch.LongTensor | None = None,
         **kwargs: Unpack[FlashAttentionKwargs],
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """
+        Run attention and optionally retain source-projection tensors for hooks.
+
+        Args:
+            hidden_states: Input hidden states.
+            position_embeddings: Rotary position embeddings `(cos, sin)`.
+            attention_mask: Attention mask.
+            past_key_values: Cached key-values for generation.
+            cache_position: Cache position for static cache.
+            **kwargs: Additional keyword arguments for attention backends.
+
+        Returns:
+            Attention output and attention weights.
+
+        """
         input_shape = hidden_states.shape[:-1]
         hidden_shape = (*input_shape, -1, self.head_dim)
 
@@ -113,21 +111,13 @@ class SmolLM3AttentionWrapper(SmolLM3Attention):  # type: ignore[misc]
             )
 
         if past_key_values is not None:
+            cache_kwargs = {"cache_position": cache_position}
             key_states, value_states = past_key_values.update(
                 key_states,
                 value_states,
                 self.layer_idx,
+                cache_kwargs,
             )
-
-        key_states_full = repeat_kv(key_states, self.num_key_value_groups)
-        qk_prod = torch.matmul(
-            query_states.detach().cpu(),
-            key_states_full.detach().cpu().transpose(2, 3),
-        )
-        qk_prod = einops.reduce(qk_prod, "b h q k -> h q k", "mean")
-        self.qk_sum += qk_prod
-        self.qk_sum_sq += qk_prod**2
-        self.qk_count += 1
 
         attention_interface: Callable = eager_attention_forward  # type: ignore[type-arg]
         if self.config._attn_implementation != "eager":  # noqa: SLF001
@@ -147,20 +137,11 @@ class SmolLM3AttentionWrapper(SmolLM3Attention):  # type: ignore[misc]
             **kwargs,
         )
 
-        if attn_weights is not None:
-            prob_mean = einops.reduce(
-                attn_weights.detach().cpu().float(),
-                "b h q k -> h q k",
-                "mean",
-            )
-            self.attention_probs += prob_mean
-            self.attention_probs_sq += prob_mean**2
-            self.attention_probs_count += 1
-
         if self.capture_source_projection_state:
             if attn_weights is None:
-                raise RuntimeError("Eager attention did not return attention weights")
-            self.last_attention_probs = attn_weights.mean(dim=1).detach()
+                raise RuntimeError(
+                    "Capturing source-projection state requires attention weights from eager attention.",
+                )
             capture_source_contribution_state(
                 self,
                 attn_weights,
