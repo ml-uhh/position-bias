@@ -8,6 +8,7 @@ sequence_length: 256
 
 hf_model_config:
   model_id: Qwen/Qwen3-8B-Base
+  revision: 49e3418fbbbca6ecbdf9608b4d22e5a407081db4
   cache_dir: null
   device_map: auto
 
@@ -15,7 +16,7 @@ dataset_config:
   dataset_name: dclm-baseline
   repo_id: mlfoundations/dclm-baseline-1.0
   sample: null
-  revision: null
+  revision: a3b142c183aebe5af344955ae20836eb34dcf69b
   split: train
   streaming: true
 

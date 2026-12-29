@@ -180,6 +180,7 @@ def _measure_baseline_from_existing_manifest(
     num_prompts = int(input_ids_all.shape[0])
     signature: dict[str, Any] = {
         "model_id": eval_config.hf_model_config.model_id,
+        "model_revision": eval_config.hf_model_config.revision,
         "sequence_length": eval_config.sequence_length,
         "num_prompts": num_prompts,
         "seed": seed,
@@ -316,6 +317,7 @@ def _ensure_manifest_and_branch_stats(
     num_prompts = intervention_config.num_prompts
     signature: dict[str, Any] = {
         "model_id": eval_config.hf_model_config.model_id,
+        "model_revision": eval_config.hf_model_config.revision,
         "dataset": eval_config.dataset_config.model_dump(mode="json"),
         "sequence_length": eval_config.sequence_length,
         "num_prompts": num_prompts,
@@ -444,6 +446,7 @@ def _run_beta_condition(
     checkpoint_path = output_dir / "beta_gradient_checkpoint.pt"
     signature: dict[str, Any] = {
         "model_id": model_id,
+        "model_revision": eval_config.hf_model_config.revision,
         "beta": beta,
         "num_prompts": num_prompts,
         "seed": seed,
@@ -522,7 +525,10 @@ def _run_beta_condition(
         stage="intervention_beta",
         completed=True,
         model_id=model_id,
-        model_revision=extract_model_revision(model),
+        model_revision=extract_model_revision(
+            model,
+            fallback=eval_config.hf_model_config.revision,
+        ),
         dataset=eval_config.dataset_config.model_dump(mode="json"),
         sequence_length=eval_config.sequence_length,
         seed=seed,
@@ -604,7 +610,10 @@ def run_intervention_measurement(
         stage="intervention",
         completed=True,
         model_id=eval_config.hf_model_config.model_id,
-        model_revision=extract_model_revision(model),
+        model_revision=extract_model_revision(
+            model,
+            fallback=eval_config.hf_model_config.revision,
+        ),
         dataset=eval_config.dataset_config.model_dump(mode="json"),
         sequence_length=eval_config.sequence_length,
         seed=seed,

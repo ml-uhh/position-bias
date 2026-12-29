@@ -212,9 +212,14 @@ def load_causal_lm(
 ) -> tuple[PreTrainedModel, PreTrainedTokenizer]:
     """Load an eval-mode causal LM and tokenizer from an `EvalConfig`."""
     model_config = eval_config.hf_model_config
-    LoggerWrapper.info("Loading model and tokenizer", model_id=model_config.model_id)
+    LoggerWrapper.info(
+        "Loading model and tokenizer",
+        model_id=model_config.model_id,
+        revision=model_config.revision,
+    )
     tokenizer = AutoTokenizer.from_pretrained(
         model_config.model_id,
+        revision=model_config.revision,
         padding_side="left",
         cache_dir=model_config.cache_dir,
         device_map=model_config.device_map or "auto",
@@ -225,6 +230,7 @@ def load_causal_lm(
     use_eager = eager_attention or eval_config.disable_causal_mask
     model = AutoModelForCausalLM.from_pretrained(
         model_config.model_id,
+        revision=model_config.revision,
         cache_dir=model_config.cache_dir,
         device_map=model_config.device_map or "auto",
         max_memory=model_config.max_memory,

@@ -8,6 +8,7 @@ sequence_length: 256
 
 hf_model_config:
   model_id: eluzhnica/mpt-30b-peft-compatible
+  revision: 6e454c1992bb4df993f16a4667e8ff672dd87328
   cache_dir: null
   device_map: auto
 
@@ -15,7 +16,7 @@ dataset_config:
   dataset_name: fineweb-edu
   repo_id: HuggingFaceFW/fineweb-edu
   sample: sample-10BT
-  revision: v1.4.0
+  revision: 87f09149ef4734204d70ed1d046ddc9ca3f2b8f9
   split: train
   streaming: true
 

@@ -8,6 +8,7 @@ sequence_length: 256
 
 hf_model_config:
   model_id: Qwen/Qwen2.5-72B
+  revision: efba10c8e54e91e0d9570ab5f7b51a958474d4cb
   cache_dir: null
   device_map: auto
 
@@ -15,7 +16,7 @@ dataset_config:
   dataset_name: fineweb-edu
   repo_id: HuggingFaceFW/fineweb-edu
   sample: sample-10BT
-  revision: v1.4.0
+  revision: 87f09149ef4734204d70ed1d046ddc9ca3f2b8f9
   split: train
   streaming: true
 

@@ -182,16 +182,18 @@ def _check_blankout_metadata_matches(
     previous_meta: ProvenanceMetadata,
     meta_path: Path,
     eval_config: EvalConfig,
+    expected_model_revision: str | None,
     seed: int,
 ) -> None:
     if previous_meta.stage != "blankout":
         raise ValueError(f"Expected blankout provenance in {meta_path}, got {previous_meta.stage}.")
     if (
         previous_meta.model_id != eval_config.hf_model_config.model_id
+        or previous_meta.model_revision != expected_model_revision
         or previous_meta.dataset != eval_config.dataset_config.model_dump(mode="json")
         or previous_meta.sequence_length != eval_config.sequence_length
     ):
-        raise ValueError("Existing checkpoint uses a different model, corpus, or sequence length.")
+        raise ValueError("Existing checkpoint uses a different model, revision, corpus, or sequence length.")
     if previous_meta.seed != seed:
         raise ValueError("Existing checkpoint uses a different seed.")
 
@@ -236,11 +238,15 @@ def _validate_blankout_state(
         ),
         "prompt_sha256": [],
     }
+    expected_model_revision = extract_model_revision(
+        model,
+        fallback=eval_config.hf_model_config.revision,
+    )
     metadata = ProvenanceMetadata(
         stage="blankout",
         completed=False,
         model_id=eval_config.hf_model_config.model_id,
-        model_revision=extract_model_revision(model),
+        model_revision=expected_model_revision,
         dataset=eval_config.dataset_config.model_dump(mode="json"),
         sequence_length=eval_config.sequence_length,
         seed=seed,
@@ -262,6 +268,7 @@ def _validate_blankout_state(
         previous_meta=previous_meta,
         meta_path=meta_path,
         eval_config=eval_config,
+        expected_model_revision=expected_model_revision,
         seed=seed,
     )
     with np.load(result_path, allow_pickle=False) as saved:

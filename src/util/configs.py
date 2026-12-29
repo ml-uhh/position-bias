@@ -30,6 +30,11 @@ class HFModelConfig(pydantic.BaseModel):
     model_id: str = pydantic.Field(
         description="Hugging Face Hub model repository identifier.",
     )
+    revision: str | None = pydantic.Field(
+        default=None,
+        min_length=1,
+        description="Optional Hugging Face Hub git commit hash or revision identifier.",
+    )
     cache_dir: pydantic.DirectoryPath | None = pydantic.Field(
         default=None,
         description="Existing local directory used to cache Hugging Face model files.",
@@ -44,6 +49,14 @@ class HFModelConfig(pydantic.BaseModel):
     )
 
     model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
+
+    @pydantic.field_validator("revision")
+    @classmethod
+    def validate_revision(cls, value: str | None) -> str | None:
+        """Reject whitespace-only revision identifiers."""
+        if value is not None and not value.strip():
+            raise ValueError("revision must contain non-whitespace characters.")
+        return value
 
 
 class WandBConfig(pydantic.BaseModel):

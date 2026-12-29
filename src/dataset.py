@@ -5,6 +5,19 @@ from typing import Annotated, Literal
 
 import pydantic
 
+FINEWEB_EDU_REVISION = "87f09149ef4734204d70ed1d046ddc9ca3f2b8f9"
+DCLM_BASELINE_REVISION = "a3b142c183aebe5af344955ae20836eb34dcf69b"
+WIKIPEDIA_REVISION = "b04c8d1ceb2f5cd4588862100d08de323dccfbaa"
+
+
+def _validate_revision(value: str) -> str:
+    if not value.strip():
+        raise ValueError("revision must contain non-whitespace characters.")
+    return value
+
+
+DatasetRevision = Annotated[str, pydantic.AfterValidator(_validate_revision)]
+
 
 class BaseDatasetConfig(pydantic.BaseModel, ABC):
     """Abstract base class for dataset configurations."""
@@ -30,9 +43,10 @@ class FineWebEduConfig(BaseDatasetConfig):
         default="HuggingFaceFW/fineweb-edu",
         description="HuggingFace repository identifier for FineWeb-Edu.",
     )
-    revision: str = pydantic.Field(
-        default="v1.4.0",
-        description="Dataset version or git revision.",
+    revision: DatasetRevision = pydantic.Field(
+        default=FINEWEB_EDU_REVISION,
+        min_length=1,
+        description="Pinned Hugging Face dataset git commit hash for FineWeb-Edu v1.4.0.",
     )
     streaming: bool = pydantic.Field(
         default=True,
@@ -58,9 +72,10 @@ class DCLMBaselineConfig(BaseDatasetConfig):
         default="mlfoundations/dclm-baseline-1.0",
         description="HuggingFace repository identifier for DCLM Baseline.",
     )
-    revision: None = pydantic.Field(
-        default=None,
-        description="Optional Hugging Face dataset git revision.",
+    revision: DatasetRevision = pydantic.Field(
+        default=DCLM_BASELINE_REVISION,
+        min_length=1,
+        description="Pinned Hugging Face dataset git commit hash for DCLM-Baseline 1.0.",
     )
     streaming: bool = pydantic.Field(
         default=True,
@@ -87,9 +102,10 @@ class WikipediaConfig(BaseDatasetConfig):
         default="wikimedia/wikipedia",
         description="HuggingFace repository identifier for Wikipedia.",
     )
-    revision: None = pydantic.Field(
-        default=None,
-        description="Optional Hugging Face dataset git revision.",
+    revision: DatasetRevision = pydantic.Field(
+        default=WIKIPEDIA_REVISION,
+        min_length=1,
+        description="Pinned Hugging Face dataset git commit hash for Wikipedia 20231101.en.",
     )
     streaming: bool = pydantic.Field(
         default=True,

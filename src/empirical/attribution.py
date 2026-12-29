@@ -103,6 +103,7 @@ def run_attribution_measurement(
     checkpoint_path = output_dir / "output_attribution_checkpoint.pt"
     signature: dict[str, Any] = {
         "model_id": eval_config.hf_model_config.model_id,
+        "model_revision": eval_config.hf_model_config.revision,
         "dataset": eval_config.dataset_config.model_dump(mode="json"),
         "sequence_length": eval_config.sequence_length,
         "seed": seed,
@@ -193,7 +194,10 @@ def run_attribution_measurement(
         stage="attribution",
         completed=True,
         model_id=eval_config.hf_model_config.model_id,
-        model_revision=extract_model_revision(model),
+        model_revision=extract_model_revision(
+            model,
+            fallback=eval_config.hf_model_config.revision,
+        ),
         dataset=eval_config.dataset_config.model_dump(mode="json"),
         sequence_length=eval_config.sequence_length,
         seed=seed,

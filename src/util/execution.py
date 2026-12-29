@@ -44,10 +44,16 @@ def configure_determinism(seed: int) -> None:
     enable_full_determinism(seed, warn_only=True)
 
 
-def extract_model_revision(model: "PreTrainedModel") -> str | None:
-    """Return the commit hash recorded on `model.config` when present."""
+def extract_model_revision(
+    model: "PreTrainedModel",
+    *,
+    fallback: str | None = None,
+) -> str | None:
+    """Resolve the loaded model commit hash from `model.config` with `fallback` as default."""
     revision = getattr(model.config, "_commit_hash", None)
-    return str(revision) if isinstance(revision, str) and revision else None
+    if isinstance(revision, str) and revision:
+        return revision
+    return fallback
 
 
 def reset_peak_gpu_memory() -> None:
@@ -204,6 +210,7 @@ class CachedPromptStream:
         self._skip_batches = skip_batches
         self._signature: dict[str, Any] = {
             "model_id": eval_config.hf_model_config.model_id,
+            "model_revision": eval_config.hf_model_config.revision,
             "dataset": eval_config.dataset_config.model_dump(mode="json"),
             "sequence_length": eval_config.sequence_length,
             "batch_size": eval_config.batch_size,

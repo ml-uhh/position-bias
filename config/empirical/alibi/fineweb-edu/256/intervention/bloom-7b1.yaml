@@ -8,6 +8,7 @@ sequence_length: 256
 
 hf_model_config:
   model_id: bigscience/bloom-7b1
+  revision: 6232703e399354503377bf59dfbb8397fd569e4a
   cache_dir: null
   device_map: auto
 
@@ -15,7 +16,7 @@ dataset_config:
   dataset_name: fineweb-edu
   repo_id: HuggingFaceFW/fineweb-edu
   sample: sample-10BT
-  revision: v1.4.0
+  revision: 87f09149ef4734204d70ed1d046ddc9ca3f2b8f9
   split: train
   streaming: true
 

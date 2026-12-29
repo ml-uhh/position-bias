@@ -8,6 +8,7 @@ sequence_length: 256
 
 hf_model_config:
   model_id: HuggingFaceTB/SmolLM3-3B-Base
+  revision: d78a42f79198603e614095753484a04c10c2b940
   cache_dir: null
   device_map: auto
 
@@ -15,7 +16,7 @@ dataset_config:
   dataset_name: fineweb-edu
   repo_id: HuggingFaceFW/fineweb-edu
   sample: sample-10BT
-  revision: v1.4.0
+  revision: 87f09149ef4734204d70ed1d046ddc9ca3f2b8f9
   split: train
   streaming: true
 

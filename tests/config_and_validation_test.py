@@ -43,6 +43,9 @@ def _assert_causal_row_stochastic(matrix: np.ndarray) -> None:
     assert np.max(np.abs(matrix[upper])) <= 1e-12
 
 
+_COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+
+
 def _validate_empirical_configs(
     paper_models: dict[str, Any],
 ) -> tuple[set[Path], dict[str, str]]:
@@ -61,6 +64,9 @@ def _validate_empirical_configs(
         assert model_name in paper_models
         assert paper_models[model_name].family == family
         assert cfg.dataset_config.dataset_name == dataset
+        assert cfg.hf_model_config.revision is not None
+        assert _COMMIT_SHA_RE.fullmatch(cfg.hf_model_config.revision)
+        assert _COMMIT_SHA_RE.fullmatch(cfg.dataset_config.revision)
         assert cfg.sequence_length == expected_len
         assert cfg.has_enabled_measurements
         if "intervention" in path.parts:
