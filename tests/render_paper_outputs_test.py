@@ -26,6 +26,77 @@ def _write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
 
+def _assert_rendered_tables(output: Path) -> None:
+    for stem in (
+        "models",
+        "main_wasserstein_256",
+        "wasserstein_256",
+        "wasserstein_2048",
+        "blankout",
+        "approximation_errors",
+        "mixing_ablation",
+        "monotonicity",
+        "intervention_deltas",
+        "intervention_stability",
+    ):
+        assert (output / "tables" / f"{stem}.csv").exists()
+        assert not (output / "tables" / f"{stem}.tex").exists()
+    assert not (output / "tables" / "intervention.csv").exists()
+
+    with (output / "tables" / "models.csv").open(encoding="utf-8", newline="") as stream:
+        models_rows = {row["model"]: row for row in csv.DictReader(stream)}
+    assert models_rows["falcon-rw-7b"]["encoding"] == "ALiBi"
+    assert models_rows["qwen2.5-7b"]["encoding"] == "RoPE"
+
+    with (output / "tables" / "main_wasserstein_256.csv").open(
+        encoding="utf-8",
+        newline="",
+    ) as stream:
+        main_w256 = {row["model"]: row for row in csv.DictReader(stream)}
+    assert float(main_w256["falcon-rw-7b"]["norm_shapley"]) == pytest.approx(0.08, abs=1e-4)
+    assert float(main_w256["qwen2.5-7b"]["norm_shapley"]) == pytest.approx(0.09, abs=1e-4)
+
+    with (output / "tables" / "wasserstein_256.csv").open(encoding="utf-8", newline="") as stream:
+        w256 = {row["model"]: row for row in csv.DictReader(stream)}
+    assert float(w256["falcon-rw-7b"]["fineweb-edu_norm_shapley"]) == pytest.approx(0.08, abs=1e-4)
+    assert float(w256["qwen2.5-7b"]["fineweb-edu_norm_shapley"]) == pytest.approx(0.09, abs=1e-4)
+
+    with (output / "tables" / "approximation_errors.csv").open(
+        encoding="utf-8",
+        newline="",
+    ) as stream:
+        approx = {row["model"]: row for row in csv.DictReader(stream)}
+    assert float(approx["falcon-rw-7b"]["fineweb-edu_cross_layer"]) == pytest.approx(
+        10.0,
+        abs=1e-4,
+    )
+    assert float(approx["qwen2.5-7b"]["fineweb-edu_combined"]) == pytest.approx(40.0, abs=1e-4)
+
+    with (output / "tables" / "blankout.csv").open(encoding="utf-8", newline="") as stream:
+        blankout = {row["model"]: row for row in csv.DictReader(stream)}
+    assert float(blankout["Mean"]["norm_shapley"]) == pytest.approx(0.1, abs=1e-4)
+
+    with (output / "tables" / "mixing_ablation.csv").open(encoding="utf-8", newline="") as stream:
+        mixing = {row["model"]: row for row in csv.DictReader(stream)}
+    assert float(mixing["falcon-rw-7b"]["relative_norm"]) == pytest.approx(0.22, abs=1e-4)
+    assert float(mixing["qwen2.5-7b"]["relative_norm"]) == pytest.approx(0.19, abs=1e-4)
+    assert float(mixing["Mean"]["relative_norm"]) == pytest.approx(0.205, abs=1e-4)
+
+    with (output / "tables" / "intervention_deltas.csv").open(
+        encoding="utf-8",
+        newline="",
+    ) as stream:
+        deltas = list(csv.DictReader(stream))
+    assert float(deltas[0]["predicted_prefix"]) == pytest.approx(-2.0, abs=1e-4)
+
+    with (output / "tables" / "intervention_stability.csv").open(
+        encoding="utf-8",
+        newline="",
+    ) as stream:
+        stability = {row["model"]: row for row in csv.DictReader(stream)}
+    assert float(stability["qwen2.5-7b"]["beta_1.2_top1_pct"]) == pytest.approx(88.0, abs=1e-4)
+
+
 def test_render_paper_outputs_tables_and_figures(tmp_path: Path) -> None:
     """Render all tables and figures from unified ALiBi + RoPE canonical results."""
     render_cfg = render_paper_outputs.PaperRenderConfig(
@@ -221,28 +292,7 @@ def test_render_paper_outputs_tables_and_figures(tmp_path: Path) -> None:
     render_paper_outputs.main(results_dir=results, output_dir=output, config_path=config_path)
     plt.close("all")
 
-    for stem in (
-        "models",
-        "wasserstein_256",
-        "wasserstein_2048",
-        "blankout",
-        "approximation_errors",
-        "mixing_ablation",
-        "monotonicity",
-        "intervention",
-    ):
-        assert (output / "tables" / f"{stem}.csv").exists()
-        assert not (output / "tables" / f"{stem}.tex").exists()
-
-    with (output / "tables" / "wasserstein_256.csv").open(encoding="utf-8", newline="") as stream:
-        w256 = {row["model"]: row for row in csv.DictReader(stream)}
-    assert float(w256["falcon-rw-7b"]["norm_shapley"]) == pytest.approx(0.08, abs=1e-4)
-    assert float(w256["qwen2.5-7b"]["norm_shapley"]) == pytest.approx(0.09, abs=1e-4)
-
-    with (output / "tables" / "mixing_ablation.csv").open(encoding="utf-8", newline="") as stream:
-        mixing = {row["model"]: row for row in csv.DictReader(stream)}
-    assert float(mixing["falcon-rw-7b"]["relative_norm"]) == pytest.approx(0.22, abs=1e-4)
-    assert float(mixing["qwen2.5-7b"]["relative_norm"]) == pytest.approx(0.19, abs=1e-4)
+    _assert_rendered_tables(output)
 
     for fig_path in (
         output / "figures" / "profiles" / "falcon-rw-7b_fineweb-edu_256.pdf",

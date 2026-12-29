@@ -157,6 +157,7 @@ def test_render_config_loads_and_validates_models() -> None:
     assert len(config.models) == 10
     assert config.main_datasets == ["fineweb-edu", "dclm-baseline", "wikipedia"]
     assert config.context_datasets == ["wikipedia"]
+    assert len(config.licenses) == 10
 
     with pytest.raises(pydantic.ValidationError, match="non-empty"):
         render_paper_outputs.PaperRenderConfig(
@@ -263,21 +264,32 @@ def test_render_main_writes_tables_and_preserves_dotted_profile_filename(tmp_pat
 
     for stem in (
         "models",
+        "main_wasserstein_256",
         "wasserstein_256",
         "wasserstein_2048",
         "blankout",
         "approximation_errors",
         "mixing_ablation",
         "monotonicity",
-        "intervention",
+        "intervention_deltas",
+        "intervention_stability",
     ):
         assert (output_dir / "tables" / f"{stem}.csv").exists()
+
+    with (output_dir / "tables" / "main_wasserstein_256.csv").open(
+        encoding="utf-8",
+        newline="",
+    ) as stream:
+        main_rows = list(csv.DictReader(stream))
+    assert len(main_rows) == 1
+    assert main_rows[0]["model"] == model
+    assert float(main_rows[0]["norm_shapley"]) == pytest.approx(0.11, abs=1e-12)
 
     with (output_dir / "tables" / "wasserstein_256.csv").open(encoding="utf-8", newline="") as stream:
         rows = list(csv.DictReader(stream))
     assert len(rows) == 1
     assert rows[0]["model"] == model
-    assert float(rows[0]["norm_shapley"]) == pytest.approx(0.11, abs=1e-12)
+    assert float(rows[0]["fineweb-edu_norm_shapley"]) == pytest.approx(0.11, abs=1e-12)
 
     intervention_path = (
         results_dir / "fineweb-edu" / "256" / model / "intervention" / "beta_results_metrics.json"

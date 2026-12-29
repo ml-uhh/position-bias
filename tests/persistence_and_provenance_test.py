@@ -581,6 +581,89 @@ def _assert_stage_provenance_and_arrays(results: Path) -> None:
         }
 
 
+def _assert_rendered_intervention_tables(tables_dir: Path) -> None:
+    intervention_deltas = _read_csv(tables_dir / "intervention_deltas.csv")
+    assert len(intervention_deltas) == 4
+    for row in intervention_deltas:
+        model_expected = EXPECTED_PIPELINE_OUTPUTS[row["model"]]["intervention"]
+        beta_key = row["beta"]
+        assert float(row["predicted_prefix"]) == pytest.approx(
+            model_expected["delta_prefix_predicted"][beta_key] * 100.0,
+            abs=1e-10,
+        )
+        assert float(row["measured_recency"]) == pytest.approx(
+            model_expected["delta_recency_measured"][beta_key] * 100.0,
+            abs=1e-10,
+        )
+
+    intervention_stability = {
+        row["model"]: row for row in _read_csv(tables_dir / "intervention_stability.csv")
+    }
+    assert set(intervention_stability) == set(EXPECTED_PIPELINE_OUTPUTS)
+    for model_name, expected in EXPECTED_PIPELINE_OUTPUTS.items():
+        for beta_key in ("0.8", "1.2"):
+            assert float(intervention_stability[model_name][f"beta_{beta_key}_kl"]) == pytest.approx(
+                expected["intervention"]["stability"][beta_key]["mean_kl"],
+                abs=1e-6,
+            )
+            assert float(
+                intervention_stability[model_name][f"beta_{beta_key}_top1_pct"],
+            ) == pytest.approx(
+                expected["intervention"]["stability"][beta_key]["top1_unchanged_fraction"] * 100.0,
+                abs=1e-6,
+            )
+
+
+def _assert_rendered_tables(tables_dir: Path) -> None:
+    for stem in (
+        "models",
+        "main_wasserstein_256",
+        "wasserstein_256",
+        "blankout",
+        "approximation_errors",
+        "mixing_ablation",
+        "monotonicity",
+        "intervention_deltas",
+        "intervention_stability",
+    ):
+        assert (tables_dir / f"{stem}.csv").exists()
+
+    main_w256 = {row["model"]: row for row in _read_csv(tables_dir / "main_wasserstein_256.csv")}
+    w256 = {row["model"]: row for row in _read_csv(tables_dir / "wasserstein_256.csv")}
+    blankout_table = {row["model"]: row for row in _read_csv(tables_dir / "blankout.csv")}
+    approx_table = {row["model"]: row for row in _read_csv(tables_dir / "approximation_errors.csv")}
+    mixing_table = {row["model"]: row for row in _read_csv(tables_dir / "mixing_ablation.csv")}
+    mono_table = {row["model"]: row for row in _read_csv(tables_dir / "monotonicity.csv")}
+    for model_name, expected in EXPECTED_PIPELINE_OUTPUTS.items():
+        assert float(main_w256[model_name]["norm_shapley"]) == pytest.approx(
+            expected["rollout"]["norm_shapley"],
+            abs=1e-12,
+        )
+        assert float(w256[model_name]["fineweb-edu_norm_shapley"]) == pytest.approx(
+            expected["rollout"]["norm_shapley"],
+            abs=1e-12,
+        )
+        assert float(blankout_table[model_name]["norm_shapley"]) == pytest.approx(
+            expected["blankout"]["norm_shapley"]["w1_to_blankout"],
+            abs=1e-12,
+        )
+        assert float(approx_table[model_name]["fineweb-edu_combined"]) == pytest.approx(
+            expected["approximation"]["combined"] * 1e3,
+            abs=1e-9,
+        )
+        assert float(mixing_table[model_name]["relative_norm"]) == pytest.approx(
+            expected["rollout"]["relative_norm"],
+            abs=1e-12,
+        )
+        assert float(mono_table[model_name]["violation_rate"]) == pytest.approx(
+            expected["monotonicity"]["threshold_violation_rate"],
+            abs=1e-12,
+        )
+    assert "Mean" in blankout_table
+    assert "Mean" in mixing_table
+    _assert_rendered_intervention_tables(tables_dir)
+
+
 def test_end_to_end_pipeline_numerical_outputs(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -630,63 +713,7 @@ def test_end_to_end_pipeline_numerical_outputs(
         )
         _assert_intervention_matches(intv_metrics, expected["intervention"])
 
-    tables_dir = output / "tables"
-    for stem in (
-        "models",
-        "wasserstein_256",
-        "blankout",
-        "approximation_errors",
-        "mixing_ablation",
-        "monotonicity",
-        "intervention",
-    ):
-        assert (tables_dir / f"{stem}.csv").exists()
-
-    w256 = {row["model"]: row for row in _read_csv(tables_dir / "wasserstein_256.csv")}
-    blankout_table = {row["model"]: row for row in _read_csv(tables_dir / "blankout.csv")}
-    approx_table = {row["model"]: row for row in _read_csv(tables_dir / "approximation_errors.csv")}
-    mixing_table = {row["model"]: row for row in _read_csv(tables_dir / "mixing_ablation.csv")}
-    mono_table = {row["model"]: row for row in _read_csv(tables_dir / "monotonicity.csv")}
-    for model_name, expected in EXPECTED_PIPELINE_OUTPUTS.items():
-        assert float(w256[model_name]["norm_shapley"]) == pytest.approx(
-            expected["rollout"]["norm_shapley"],
-            abs=1e-12,
-        )
-        assert float(blankout_table[model_name]["norm_shapley"]) == pytest.approx(
-            expected["blankout"]["norm_shapley"]["w1_to_blankout"],
-            abs=1e-12,
-        )
-        assert float(approx_table[model_name]["combined"]) == pytest.approx(
-            expected["approximation"]["combined"],
-            abs=1e-12,
-        )
-        assert float(mixing_table[model_name]["relative_norm"]) == pytest.approx(
-            expected["rollout"]["relative_norm"],
-            abs=1e-12,
-        )
-        assert float(mono_table[model_name]["violation_rate"]) == pytest.approx(
-            expected["monotonicity"]["threshold_violation_rate"],
-            abs=1e-12,
-        )
-
-    intervention_rows = _read_csv(tables_dir / "intervention.csv")
-    assert len(intervention_rows) == 4
-    for row in intervention_rows:
-        model_expected = EXPECTED_PIPELINE_OUTPUTS[row["model"]]["intervention"]
-        beta_key = row["beta"]
-        assert float(row["predicted_prefix"]) == pytest.approx(
-            model_expected["delta_prefix_predicted"][beta_key],
-            abs=1e-12,
-        )
-        assert float(row["measured_recency"]) == pytest.approx(
-            model_expected["delta_recency_measured"][beta_key],
-            abs=1e-12,
-        )
-        assert float(row["kl"]) == pytest.approx(
-            model_expected["stability"][beta_key]["mean_kl"],
-            abs=1e-6,
-        )
-
+    _assert_rendered_tables(output / "tables")
     _assert_stage_provenance_and_arrays(results)
 
 
@@ -759,6 +786,7 @@ def test_render_ignores_noncanonical_filenames(tmp_path: Path) -> None:
     )
 
     render_paper_outputs.render_monotonicity_table(config, results, output)
-    render_paper_outputs.render_intervention_table(config, results, output)
+    render_paper_outputs.render_intervention_tables(config, results, output)
     assert not (output / "tables" / "monotonicity.csv").exists()
-    assert not (output / "tables" / "intervention.csv").exists()
+    assert not (output / "tables" / "intervention_deltas.csv").exists()
+    assert not (output / "tables" / "intervention_stability.csv").exists()

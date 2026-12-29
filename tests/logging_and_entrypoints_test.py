@@ -167,19 +167,34 @@ def _assert_expected_pipeline_outputs(
             abs=1e-12,
         )
 
-    w1_table = _read_csv(paper_output_dir / "tables" / "wasserstein_256.csv")
-    assert len(w1_table) == 1
-    assert w1_table[0]["model"] == "tiny-bloom"
-    assert w1_table[0]["dataset"] == "fineweb-edu"
-    assert float(w1_table[0]["attention_only"]) == pytest.approx(
+    main_w1_table = _read_csv(paper_output_dir / "tables" / "main_wasserstein_256.csv")
+    assert len(main_w1_table) == 1
+    assert main_w1_table[0]["model"] == "tiny-bloom"
+    assert float(main_w1_table[0]["attention_only"]) == pytest.approx(
         EXPECTED_ROLLOUT_METRICS["attention_only"],
         abs=1e-12,
     )
-    assert float(w1_table[0]["fixed_half"]) == pytest.approx(
+    assert float(main_w1_table[0]["fixed_half"]) == pytest.approx(
         EXPECTED_ROLLOUT_METRICS["fixed_half"],
         abs=1e-12,
     )
-    assert float(w1_table[0]["norm_shapley"]) == pytest.approx(
+    assert float(main_w1_table[0]["norm_shapley"]) == pytest.approx(
+        EXPECTED_ROLLOUT_METRICS["norm_shapley"],
+        abs=1e-12,
+    )
+
+    w1_table = _read_csv(paper_output_dir / "tables" / "wasserstein_256.csv")
+    assert len(w1_table) == 1
+    assert w1_table[0]["model"] == "tiny-bloom"
+    assert float(w1_table[0]["fineweb-edu_attention_only"]) == pytest.approx(
+        EXPECTED_ROLLOUT_METRICS["attention_only"],
+        abs=1e-12,
+    )
+    assert float(w1_table[0]["fineweb-edu_fixed_half"]) == pytest.approx(
+        EXPECTED_ROLLOUT_METRICS["fixed_half"],
+        abs=1e-12,
+    )
+    assert float(w1_table[0]["fineweb-edu_norm_shapley"]) == pytest.approx(
         EXPECTED_ROLLOUT_METRICS["norm_shapley"],
         abs=1e-12,
     )
@@ -188,7 +203,7 @@ def _assert_expected_pipeline_outputs(
     assert models_table == [
         {
             "model": "tiny-bloom",
-            "encoding": "ALIBI",
+            "encoding": "ALiBi",
             "parameters": "7B",
             "depth": "2",
         },

@@ -234,6 +234,83 @@ def _populate_synthetic_render_results(results_dir: Path) -> None:
         )
 
 
+def _assert_expected_render_tables(output_dir: Path) -> None:
+    model_rows = _read_csv_rows(output_dir / "tables" / "models.csv")
+    expected_model_rows = [
+        {
+            "model": name,
+            "encoding": "ALiBi" if family == "alibi" else "RoPE",
+            "parameters": params,
+            "depth": str(depth),
+        }
+        for name, (family, params, depth) in EXPECTED_PAPER_MODELS.items()
+    ]
+    assert model_rows == expected_model_rows
+
+    main_w256 = {
+        row["model"]: row for row in _read_csv_rows(output_dir / "tables" / "main_wasserstein_256.csv")
+    }
+    assert float(main_w256["falcon-rw-7b"]["attention_only"]) == pytest.approx(0.61)
+    assert float(main_w256["falcon-rw-7b"]["fixed_half"]) == pytest.approx(0.59)
+    assert float(main_w256["falcon-rw-7b"]["norm_shapley"]) == pytest.approx(0.08)
+    assert float(main_w256["qwen2.5-7b"]["attention_only"]) == pytest.approx(0.63)
+    assert float(main_w256["qwen2.5-7b"]["fixed_half"]) == pytest.approx(0.58)
+    assert float(main_w256["qwen2.5-7b"]["norm_shapley"]) == pytest.approx(0.09)
+
+    w256 = {row["model"]: row for row in _read_csv_rows(output_dir / "tables" / "wasserstein_256.csv")}
+    assert float(w256["falcon-rw-7b"]["fineweb-edu_attention_only"]) == pytest.approx(0.61)
+    assert float(w256["falcon-rw-7b"]["fineweb-edu_fixed_half"]) == pytest.approx(0.59)
+    assert float(w256["falcon-rw-7b"]["fineweb-edu_norm_shapley"]) == pytest.approx(0.08)
+    assert float(w256["qwen2.5-7b"]["fineweb-edu_attention_only"]) == pytest.approx(0.63)
+    assert float(w256["qwen2.5-7b"]["fineweb-edu_fixed_half"]) == pytest.approx(0.58)
+    assert float(w256["qwen2.5-7b"]["fineweb-edu_norm_shapley"]) == pytest.approx(0.09)
+
+    w2048_list = _read_csv_rows(output_dir / "tables" / "wasserstein_2048.csv")
+    assert list(w2048_list[0]) == ["model", "attention_only", "fixed_half", "norm_shapley"]
+    w2048 = {row["model"]: row for row in w2048_list}
+    assert set(w2048) == {"falcon-rw-7b", "qwen2.5-7b"}
+    assert float(w2048["qwen2.5-7b"]["norm_shapley"]) == pytest.approx(0.09)
+
+    blankout_rows = {row["model"]: row for row in _read_csv_rows(output_dir / "tables" / "blankout.csv")}
+    assert float(blankout_rows["falcon-rw-7b"]["norm_shapley"]) == pytest.approx(0.1)
+    assert float(blankout_rows["qwen2.5-7b"]["blankout_vs_gradient"]) == pytest.approx(0.05)
+    assert float(blankout_rows["Mean"]["norm_shapley"]) == pytest.approx(0.1)
+
+    approx_rows = {
+        row["model"]: row for row in _read_csv_rows(output_dir / "tables" / "approximation_errors.csv")
+    }
+    assert float(approx_rows["falcon-rw-7b"]["fineweb-edu_cross_layer"]) == pytest.approx(10.0)
+    assert float(approx_rows["qwen2.5-7b"]["fineweb-edu_combined"]) == pytest.approx(40.0)
+
+    mixing_rows = {row["model"]: row for row in _read_csv_rows(output_dir / "tables" / "mixing_ablation.csv")}
+    assert float(mixing_rows["falcon-rw-7b"]["relative_norm"]) == pytest.approx(0.22)
+    assert float(mixing_rows["qwen2.5-7b"]["relative_norm"]) == pytest.approx(0.19)
+    assert float(mixing_rows["Mean"]["relative_norm"]) == pytest.approx(0.205)
+
+    mono_rows = {row["model"]: row for row in _read_csv_rows(output_dir / "tables" / "monotonicity.csv")}
+    assert float(mono_rows["falcon-rw-7b"]["violation_rate"]) == pytest.approx(0.01)
+    assert float(mono_rows["qwen2.5-7b"]["unconditional_shortfall"]) == pytest.approx(0.0002)
+
+    intv_deltas = _read_csv_rows(output_dir / "tables" / "intervention_deltas.csv")
+    assert [(row["model"], float(row["beta"])) for row in intv_deltas] == [
+        ("falcon-rw-7b", 0.8),
+        ("falcon-rw-7b", 1.2),
+        ("qwen2.5-7b", 0.8),
+        ("qwen2.5-7b", 1.2),
+    ]
+    assert float(intv_deltas[0]["predicted_prefix"]) == pytest.approx(-2.0)
+
+    intv_stability = {
+        row["model"]: row for row in _read_csv_rows(output_dir / "tables" / "intervention_stability.csv")
+    }
+    assert float(intv_stability["qwen2.5-7b"]["beta_1.2_top1_pct"]) == pytest.approx(88.0)
+
+    license_rows = _read_csv_rows(output_dir / "tables" / "licenses.csv")
+    assert len(license_rows) == 10
+    assert license_rows[0]["resource"] == "Falcon"
+    assert license_rows[-1]["resource"] == "Wikipedia"
+
+
 def test_paper_render_outputs_match_expected(tmp_path: Path) -> None:
     """Verify default render execution produces the expected tables and PDF figures."""
     results_dir = tmp_path / "results"
@@ -243,57 +320,7 @@ def test_paper_render_outputs_match_expected(tmp_path: Path) -> None:
     render_paper_outputs.main(results_dir=results_dir, output_dir=output_dir)
     plt.close("all")
 
-    model_rows = _read_csv_rows(output_dir / "tables" / "models.csv")
-    expected_model_rows = [
-        {
-            "model": name,
-            "encoding": "ALIBI" if family == "alibi" else "RoPE",
-            "parameters": params,
-            "depth": str(depth),
-        }
-        for name, (family, params, depth) in EXPECTED_PAPER_MODELS.items()
-    ]
-    assert model_rows == expected_model_rows
-
-    w256 = {row["model"]: row for row in _read_csv_rows(output_dir / "tables" / "wasserstein_256.csv")}
-    assert float(w256["falcon-rw-7b"]["attention_only"]) == pytest.approx(0.61)
-    assert float(w256["falcon-rw-7b"]["fixed_half"]) == pytest.approx(0.59)
-    assert float(w256["falcon-rw-7b"]["norm_shapley"]) == pytest.approx(0.08)
-    assert float(w256["qwen2.5-7b"]["attention_only"]) == pytest.approx(0.63)
-    assert float(w256["qwen2.5-7b"]["fixed_half"]) == pytest.approx(0.58)
-    assert float(w256["qwen2.5-7b"]["norm_shapley"]) == pytest.approx(0.09)
-
-    w2048 = {row["model"]: row for row in _read_csv_rows(output_dir / "tables" / "wasserstein_2048.csv")}
-    assert set(w2048) == {"falcon-rw-7b", "qwen2.5-7b"}
-    assert float(w2048["qwen2.5-7b"]["norm_shapley"]) == pytest.approx(0.09)
-
-    blankout_rows = {row["model"]: row for row in _read_csv_rows(output_dir / "tables" / "blankout.csv")}
-    assert float(blankout_rows["falcon-rw-7b"]["norm_shapley"]) == pytest.approx(0.1)
-    assert float(blankout_rows["qwen2.5-7b"]["blankout_vs_gradient"]) == pytest.approx(0.05)
-
-    approx_rows = {
-        row["model"]: row for row in _read_csv_rows(output_dir / "tables" / "approximation_errors.csv")
-    }
-    assert float(approx_rows["falcon-rw-7b"]["cross_layer"]) == pytest.approx(0.01)
-    assert float(approx_rows["qwen2.5-7b"]["combined"]) == pytest.approx(0.04)
-
-    mixing_rows = {row["model"]: row for row in _read_csv_rows(output_dir / "tables" / "mixing_ablation.csv")}
-    assert float(mixing_rows["falcon-rw-7b"]["relative_norm"]) == pytest.approx(0.22)
-    assert float(mixing_rows["qwen2.5-7b"]["relative_norm"]) == pytest.approx(0.19)
-
-    mono_rows = {row["model"]: row for row in _read_csv_rows(output_dir / "tables" / "monotonicity.csv")}
-    assert float(mono_rows["falcon-rw-7b"]["violation_rate"]) == pytest.approx(0.01)
-    assert float(mono_rows["qwen2.5-7b"]["unconditional_shortfall"]) == pytest.approx(0.0002)
-
-    intv_rows = _read_csv_rows(output_dir / "tables" / "intervention.csv")
-    assert [(row["model"], float(row["beta"])) for row in intv_rows] == [
-        ("falcon-rw-7b", 0.8),
-        ("falcon-rw-7b", 1.2),
-        ("qwen2.5-7b", 0.8),
-        ("qwen2.5-7b", 1.2),
-    ]
-    assert float(intv_rows[0]["predicted_prefix"]) == pytest.approx(-0.02)
-    assert float(intv_rows[3]["top1"]) == pytest.approx(0.88)
+    _assert_expected_render_tables(output_dir)
 
     for rel_path in (
         "figures/profiles/falcon-rw-7b_fineweb-edu_256.pdf",
@@ -516,6 +543,7 @@ def test_paper_render_config_yaml_and_validation() -> None:
     assert config.context_datasets == EXPECTED_CONTEXT_DATASETS
     assert config.intervention_models == EXPECTED_INTERVENTION_MODELS
     assert config.intervention_betas == EXPECTED_INTERVENTION_BETAS
+    assert len(config.licenses) == 10
 
     with pytest.raises(pydantic.ValidationError, match="non-empty"):
         render_paper_outputs.PaperRenderConfig(

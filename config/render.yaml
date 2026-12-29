@@ -94,3 +94,55 @@ intervention_models:
 intervention_betas:
   - 0.8
   - 1.2
+
+licenses:
+  - resource: Falcon
+    kind: model
+    license: Apache 2.0
+    link: https://huggingface.co/tiiuae/falcon-rw-7b
+    citation: Penedo et al. (2023)
+  - resource: MPT
+    kind: model
+    license: Apache 2.0
+    link: https://huggingface.co/eluzhnica/mpt-30b-peft-compatible
+    citation: Mosaic (2023a;b)
+  - resource: BLOOM
+    kind: model
+    license: BigScience RAIL License v1.0
+    link: https://huggingface.co/bigscience/bloom
+    citation: Scao et al. (2022)
+  - resource: Qwen2.5 (7B, 32B)
+    kind: model
+    license: Apache 2.0
+    link: https://huggingface.co/Qwen/Qwen2.5-32B
+    citation: Qwen Team (2024)
+  - resource: Qwen2.5 (72B)
+    kind: model
+    license: Qwen License Agreement
+    link: https://huggingface.co/Qwen/Qwen2.5-72B
+    citation: Qwen Team (2024)
+  - resource: Qwen3-8B-Base
+    kind: model
+    license: Apache 2.0
+    link: https://huggingface.co/Qwen/Qwen3-8B-Base
+    citation: Qwen Team (2025)
+  - resource: SmolLM3-3B-Base
+    kind: model
+    license: Apache 2.0
+    link: https://huggingface.co/HuggingFaceTB/SmolLM3-3B-Base
+    citation: Hugging Face Smol Models Team (2025)
+  - resource: FineWeb-Edu
+    kind: dataset
+    license: ODC-By-1.0
+    link: https://huggingface.co/datasets/HuggingFaceFW/fineweb-edu
+    citation: Penedo et al. (2024)
+  - resource: DCLM-Baseline
+    kind: dataset
+    license: CC-by-4.0
+    link: https://huggingface.co/datasets/mlfoundations/dclm-baseline-1.0
+    citation: Li et al. (2024)
+  - resource: Wikipedia
+    kind: dataset
+    license: CC-by-SA-3.0
+    link: https://huggingface.co/datasets/wikimedia/wikipedia
+    citation: Wikimedia Foundation (2026)

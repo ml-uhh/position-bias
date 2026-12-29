@@ -32,6 +32,22 @@ DEFAULT_DATASET_LABELS: dict[str, str] = {
     "dclm-baseline": "DCLM-Baseline",
     "wikipedia": "Wikipedia",
 }
+APPROXIMATION_ERROR_SCALE = 1e3
+PERCENT_SCALE = 100.0
+ROLLOUT_TABLE_VARIANTS: tuple[str, ...] = ("attention_only", "fixed_half", "norm_shapley")
+APPROXIMATION_COMPONENTS: tuple[str, ...] = ("cross_layer", "within_layer", "combined")
+BLANKOUT_COLUMNS: tuple[str, ...] = (
+    "attention_only",
+    "fixed_half",
+    "norm_shapley",
+    "blankout_vs_gradient",
+)
+MIXING_ABLATION_COLUMNS: tuple[str, ...] = (
+    "attention_only",
+    "fixed_half",
+    "relative_norm",
+    "norm_shapley",
+)
 CONTROLLED_PROFILE_COLOR = "#4477AA"
 MEASURED_PROFILE_COLOR = "#66CCEE"
 LAMBDA_MODEL_PALETTE: tuple[str, ...] = (
@@ -87,6 +103,28 @@ class PaperModelMetadata(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
 
 
+class PaperLicenseEntry(pydantic.BaseModel):
+    """License metadata entry for one model family or dataset in Table 10."""
+
+    resource: str = pydantic.Field(
+        description="Display name of the model family or evaluation dataset.",
+    )
+    kind: Literal["model", "dataset"] = pydantic.Field(
+        description="Resource category distinguishing pretrained models from evaluation datasets.",
+    )
+    license: str = pydantic.Field(
+        description="License identifier governing distribution and use of the resource.",
+    )
+    link: str = pydantic.Field(
+        description="Public repository URL hosting the model checkpoint or dataset.",
+    )
+    citation: str = pydantic.Field(
+        description="Primary bibliographic citation associated with the resource.",
+    )
+
+    model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
+
+
 class PaperRenderConfig(pydantic.BaseModel):
     """Render configuration listing paper models, datasets, and intervention subset."""
 
@@ -129,6 +167,10 @@ class PaperRenderConfig(pydantic.BaseModel):
     intervention_betas: tuple[float, ...] = pydantic.Field(
         default=(0.8, 1.2),
         description="Beta scaling values reported in the intervention table.",
+    )
+    licenses: tuple[PaperLicenseEntry, ...] = pydantic.Field(
+        default=(),
+        description="Ordered model and dataset license entries rendered in Table 10.",
     )
     logging_config: LoggingConfig = pydantic.Field(
         default_factory=LoggingConfig,
@@ -247,12 +289,26 @@ def write_table(output_dir: Path, stem: str, rows: list[dict[str, Any]]) -> None
     atomic_write_csv(output_dir / "tables" / f"{stem}.csv", rows)
 
 
+def _append_mean_row(
+    *,
+    rows: Sequence[Mapping[str, Any]],
+    label_key: str,
+    metric_keys: Sequence[str],
+) -> list[dict[str, Any]]:
+    if not rows:
+        return []
+    mean_row: dict[str, Any] = {label_key: "Mean"}
+    for key in metric_keys:
+        mean_row[key] = float(np.mean([float(row[key]) for row in rows]))
+    return [dict(row) for row in rows] + [mean_row]
+
+
 def render_model_table(config: PaperRenderConfig, output_dir: Path) -> None:
     """Render the model inventory table."""
     rows = [
         {
             "model": model,
-            "encoding": "ALIBI" if spec.family == "alibi" else "RoPE",
+            "encoding": "ALiBi" if spec.family == "alibi" else "RoPE",
             "parameters": spec.parameters,
             "depth": spec.depth,
         }
@@ -261,32 +317,89 @@ def render_model_table(config: PaperRenderConfig, output_dir: Path) -> None:
     write_table(output_dir, "models", rows)
 
 
-def render_rollout_table(
+def render_main_rollout_table(
     config: PaperRenderConfig,
     results_dir: Path,
     output_dir: Path,
-    length: int,
-    datasets: list[str],
 ) -> None:
-    """Render the Wasserstein distance table for one sequence length."""
+    """Render the primary 256-token Wasserstein distance table."""
+    if not config.main_datasets:
+        return
+    primary_dataset = config.main_datasets[0]
     rows: list[dict[str, Any]] = []
     for model in config.models:
-        for dataset in datasets:
-            directory = results_dir / dataset / str(length) / model / "rollout"
+        directory = results_dir / primary_dataset / "256" / model / "rollout"
+        try:
+            metrics = rollout_metrics(directory)
+        except (FileNotFoundError, KeyError):
+            continue
+        rows.append(
+            {
+                "model": model,
+                "attention_only": metrics["attention_only"],
+                "fixed_half": metrics["fixed_half"],
+                "norm_shapley": metrics["norm_shapley"],
+            },
+        )
+    write_table(output_dir, "main_wasserstein_256", rows)
+
+
+def render_rollout_grid_table(
+    config: PaperRenderConfig,
+    results_dir: Path,
+    output_dir: Path,
+) -> None:
+    """Render the multi-dataset 256-token Wasserstein pivot table."""
+    collected: dict[tuple[str, str], dict[str, float]] = {}
+    for model in config.models:
+        for dataset in config.main_datasets:
+            directory = results_dir / dataset / "256" / model / "rollout"
+            try:
+                collected[(model, dataset)] = rollout_metrics(directory)
+            except (FileNotFoundError, KeyError):
+                continue
+    active_datasets = [
+        dataset
+        for dataset in config.main_datasets
+        if any((model, dataset) in collected for model in config.models)
+    ]
+    rows: list[dict[str, Any]] = []
+    for model in config.models:
+        if not any((model, dataset) in collected for dataset in active_datasets):
+            continue
+        row: dict[str, Any] = {"model": model}
+        for dataset in active_datasets:
+            metrics = collected.get((model, dataset))
+            for variant in ROLLOUT_TABLE_VARIANTS:
+                column = f"{dataset}_{variant}"
+                row[column] = metrics[variant] if metrics is not None else ""
+        rows.append(row)
+    write_table(output_dir, "wasserstein_256", rows)
+
+
+def render_context_rollout_table(
+    config: PaperRenderConfig,
+    results_dir: Path,
+    output_dir: Path,
+) -> None:
+    """Render the 2048-token long-context Wasserstein distance table."""
+    include_dataset = len(config.context_datasets) > 1
+    rows: list[dict[str, Any]] = []
+    for model in config.models:
+        for dataset in config.context_datasets:
+            directory = results_dir / dataset / "2048" / model / "rollout"
             try:
                 metrics = rollout_metrics(directory)
             except (FileNotFoundError, KeyError):
                 continue
-            rows.append(
-                {
-                    "model": model,
-                    "dataset": dataset,
-                    "attention_only": metrics["attention_only"],
-                    "fixed_half": metrics["fixed_half"],
-                    "norm_shapley": metrics["norm_shapley"],
-                },
-            )
-    write_table(output_dir, f"wasserstein_{length}", rows)
+            row: dict[str, Any] = {"model": model}
+            if include_dataset:
+                row["dataset"] = dataset
+            row["attention_only"] = metrics["attention_only"]
+            row["fixed_half"] = metrics["fixed_half"]
+            row["norm_shapley"] = metrics["norm_shapley"]
+            rows.append(row)
+    write_table(output_dir, "wasserstein_2048", rows)
 
 
 def render_blankout_table(
@@ -294,7 +407,7 @@ def render_blankout_table(
     results_dir: Path,
     output_dir: Path,
 ) -> None:
-    """Render the blank-out validation table."""
+    """Render the blank-out validation table with a Mean summary row."""
     rows: list[dict[str, Any]] = []
     for model in config.models:
         path = results_dir / "fineweb-edu" / "256" / model / "blankout" / "metrics.csv"
@@ -312,7 +425,12 @@ def render_blankout_table(
                 ),
             },
         )
-    write_table(output_dir, "blankout", rows)
+    table_rows = _append_mean_row(
+        rows=rows,
+        label_key="model",
+        metric_keys=BLANKOUT_COLUMNS,
+    )
+    write_table(output_dir, "blankout", table_rows)
 
 
 def render_approximation_table(
@@ -320,23 +438,34 @@ def render_approximation_table(
     results_dir: Path,
     output_dir: Path,
 ) -> None:
-    """Render the corpus-rollout approximation-error table."""
-    rows: list[dict[str, Any]] = []
+    """Render the corpus-rollout approximation-error pivot table scaled by 1e3."""
+    collected: dict[tuple[str, str], dict[str, float]] = {}
     for model in config.models:
         for dataset in config.main_datasets:
             path = results_dir / dataset / "256" / model / "rollout" / "approximation_metrics.csv"
             if not path.exists():
                 continue
             target = next(item for item in read_csv(path) if item["variant"] == "norm_shapley")
-            rows.append(
-                {
-                    "model": model,
-                    "dataset": dataset,
-                    "cross_layer": float(target["cross_layer"]),
-                    "within_layer": float(target["within_layer"]),
-                    "combined": float(target["combined"]),
-                },
-            )
+            collected[(model, dataset)] = {
+                component: float(target[component]) * APPROXIMATION_ERROR_SCALE
+                for component in APPROXIMATION_COMPONENTS
+            }
+    active_datasets = [
+        dataset
+        for dataset in config.main_datasets
+        if any((model, dataset) in collected for model in config.models)
+    ]
+    rows: list[dict[str, Any]] = []
+    for model in config.models:
+        if not any((model, dataset) in collected for dataset in active_datasets):
+            continue
+        row: dict[str, Any] = {"model": model}
+        for dataset in active_datasets:
+            metrics = collected.get((model, dataset))
+            for component in APPROXIMATION_COMPONENTS:
+                column = f"{dataset}_{component}"
+                row[column] = metrics[component] if metrics is not None else ""
+        rows.append(row)
     write_table(output_dir, "approximation_errors", rows)
 
 
@@ -345,7 +474,7 @@ def render_mixing_table(
     results_dir: Path,
     output_dir: Path,
 ) -> None:
-    """Render the mixing-schedule ablation table from unified rollout metrics."""
+    """Render the mixing-schedule ablation table with a Mean summary row."""
     rows: list[dict[str, Any]] = []
     for model in config.models:
         main_dir = results_dir / "fineweb-edu" / "256" / model / "rollout"
@@ -362,7 +491,12 @@ def render_mixing_table(
                 "norm_shapley": metrics["norm_shapley"],
             },
         )
-    write_table(output_dir, "mixing_ablation", rows)
+    table_rows = _append_mean_row(
+        rows=rows,
+        label_key="model",
+        metric_keys=MIXING_ABLATION_COLUMNS,
+    )
+    write_table(output_dir, "mixing_ablation", table_rows)
 
 
 def render_monotonicity_table(
@@ -390,13 +524,16 @@ def render_monotonicity_table(
     write_table(output_dir, "monotonicity", rows)
 
 
-def render_intervention_table(
+def render_intervention_tables(
     config: PaperRenderConfig,
     results_dir: Path,
     output_dir: Path,
 ) -> None:
-    """Render the attention-branch intervention table."""
-    rows: list[dict[str, Any]] = []
+    """Render percentage-point intervention deltas and pivoted stability tables."""
+    if not config.intervention_betas:
+        return
+    delta_rows: list[dict[str, Any]] = []
+    stability_rows: list[dict[str, Any]] = []
     for model in config.intervention_models:
         path = (
             results_dir
@@ -409,28 +546,48 @@ def render_intervention_table(
         if not path.exists():
             continue
         values = json.loads(path.read_text(encoding="utf-8"))
+        stability_row: dict[str, Any] = {"model": model}
         for beta in config.intervention_betas:
             key = str(beta)
             prefix_ci = values["ci_prefix"][key]
             recency_ci = values["ci_recency"][key]
             stability = values["stability"][key]
-            rows.append(
+            delta_rows.append(
                 {
                     "model": model,
                     "beta": beta,
-                    "predicted_prefix": float(values["delta_prefix_predicted"][key]),
-                    "measured_prefix": float(values["delta_prefix_measured"][key]),
-                    "prefix_ci_low": float(prefix_ci[0]),
-                    "prefix_ci_high": float(prefix_ci[1]),
-                    "predicted_recency": float(values["delta_recency_predicted"][key]),
-                    "measured_recency": float(values["delta_recency_measured"][key]),
-                    "recency_ci_low": float(recency_ci[0]),
-                    "recency_ci_high": float(recency_ci[1]),
-                    "kl": float(stability["mean_kl"]),
-                    "top1": float(stability["top1_unchanged_fraction"]),
+                    "predicted_prefix": float(values["delta_prefix_predicted"][key]) * PERCENT_SCALE,
+                    "measured_prefix": float(values["delta_prefix_measured"][key]) * PERCENT_SCALE,
+                    "prefix_ci_low": float(prefix_ci[0]) * PERCENT_SCALE,
+                    "prefix_ci_high": float(prefix_ci[1]) * PERCENT_SCALE,
+                    "predicted_recency": float(values["delta_recency_predicted"][key]) * PERCENT_SCALE,
+                    "measured_recency": float(values["delta_recency_measured"][key]) * PERCENT_SCALE,
+                    "recency_ci_low": float(recency_ci[0]) * PERCENT_SCALE,
+                    "recency_ci_high": float(recency_ci[1]) * PERCENT_SCALE,
                 },
             )
-    write_table(output_dir, "intervention", rows)
+            stability_row[f"beta_{key}_kl"] = float(stability["mean_kl"])
+            stability_row[f"beta_{key}_top1_pct"] = (
+                float(stability["top1_unchanged_fraction"]) * PERCENT_SCALE
+            )
+        stability_rows.append(stability_row)
+    write_table(output_dir, "intervention_deltas", delta_rows)
+    write_table(output_dir, "intervention_stability", stability_rows)
+
+
+def render_license_table(config: PaperRenderConfig, output_dir: Path) -> None:
+    """Render the model and dataset license manifest table."""
+    rows = [
+        {
+            "resource": entry.resource,
+            "kind": entry.kind,
+            "license": entry.license,
+            "link": entry.link,
+            "citation": entry.citation,
+        }
+        for entry in config.licenses
+    ]
+    write_table(output_dir, "licenses", rows)
 
 
 def _apply_paper_style() -> None:
@@ -853,13 +1010,15 @@ def main(
     LoggerWrapper.initialize(config.logging_config)
     output_dir.mkdir(parents=True, exist_ok=True)
     render_model_table(config, output_dir)
-    render_rollout_table(config, results_dir, output_dir, 256, config.main_datasets)
-    render_rollout_table(config, results_dir, output_dir, 2048, config.context_datasets)
+    render_main_rollout_table(config, results_dir, output_dir)
+    render_rollout_grid_table(config, results_dir, output_dir)
+    render_context_rollout_table(config, results_dir, output_dir)
     render_blankout_table(config, results_dir, output_dir)
     render_approximation_table(config, results_dir, output_dir)
     render_mixing_table(config, results_dir, output_dir)
     render_monotonicity_table(config, results_dir, output_dir)
-    render_intervention_table(config, results_dir, output_dir)
+    render_intervention_tables(config, results_dir, output_dir)
+    render_license_table(config, output_dir)
     render_profiles_and_lambdas(config, results_dir, output_dir)
     render_context_profiles(config, results_dir, output_dir)
     LoggerWrapper.info("Rendered available tables and figures", output_dir=str(output_dir))
