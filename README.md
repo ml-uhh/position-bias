@@ -161,24 +161,17 @@ four high-memory GPUs.
 
 ## Experiment outputs
 
-Each model, corpus, and sequence length uses the directory
-`results/<dataset>/<length>/<model>/` with the following subdirectories:
+Each model, corpus, and sequence length uses `results/<dataset>/<length>/<model>/` with the following subdirectories:
 
-- `attribution/`: corpus-mean next-token probability gradient profile;
-- `forward/`: unified `forward_stats.npz` containing per-sample
-  `relative_norm` / `norm_shapley` mixing weights (and, for RoPE, the
-  corpus-mean transport kernel, mixed kernels, and per-sample rollout summaries);
-- `rollout/`: unified `rollout_results.npz`, `metrics.csv`,
-  `lambda_schedule.pdf`, `profile_comparison.pdf`, and
-  `approximation_metrics.csv`;
-- `blankout/`: blank-out and matched gradient profiles and metrics;
-- `monotonicity/`: layerwise and aggregate monotonicity statistics
-  (`monotonicity.csv` for ALiBi, `samples-<N>/monotonicity.csv` for RoPE);
-- `intervention/`: prompt manifest, baseline branch statistics, per-beta
-  gradient profiles and logits, and `beta_results_metrics.json`.
+- `attribution/`: `output_prob_input_grad_l2_mean.npy` (corpus-mean next-token probability gradient profile) and `run_meta.json`.
+- `forward/`: `forward_stats.npz` (per-sample `relative_norm` and `norm_shapley` mixing weights, sufficient branch inner products, and RoPE transport kernels/summaries) and `run_meta.json`.
+- `rollout/`: `rollout_results.npz`, `metrics.csv`, `lambda_schedule.pdf`, `profile_comparison.pdf`, and `approximation_metrics.csv`.
+- `blankout/`: `blankout_profiles.npz`, `metrics.csv`, and `run_meta.json`.
+- `monotonicity/`: layerwise and aggregate monotonicity statistics (`monotonicity.csv` for ALiBi and `samples-<N>/monotonicity.csv` for RoPE).
+- `intervention/`: `prompt_manifest.npz`, `baseline_branch_stats.npz`, `run_meta.json`, per-beta `beta_<beta>/beta_outputs.npz` and `beta_<beta>/run_meta.json`, and `beta_results_metrics.json`.
 
-Generated paper assets are stored in `paper_outputs/tables/` and
-`paper_outputs/figures/`.
+Every `.npy` and `.npz` output archive uses `allow_pickle=False`, and every empirical stage writes a validated `run_meta.json` provenance record.
+Generated paper assets are stored in `paper_outputs/tables/` and `paper_outputs/figures/`.
 
 ## Tests
 

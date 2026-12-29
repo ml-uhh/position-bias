@@ -1,8 +1,6 @@
 """Matched-prompt token blank-out and probability-gradient validation measurement."""
 
-import csv
 import hashlib
-import json
 from pathlib import Path
 import time
 from typing import Any
@@ -19,22 +17,34 @@ from transformers import PreTrainedModel
 
 from src.blankout.evaluate import paper_rollout_profiles
 from src.metrics.metrics import normalized_wasserstein_1
-from src.util.checkpoint import atomic_write_json, atomic_write_npz
+from src.util.checkpoint import atomic_write_csv, atomic_write_npz
 from src.util.configs import BlankoutMeasurementConfig, EvalConfig
-from src.util.execution import CachedPromptStream, GracefulStopContext
+from src.util.execution import (
+    CachedPromptStream,
+    GracefulStopContext,
+    extract_model_revision,
+    peak_gpu_memory_bytes,
+    reset_peak_gpu_memory,
+)
 from src.util.profiles import normalize_profile
+from src.util.provenance import (
+    ProvenanceMetadata,
+    git_commit,
+    package_versions,
+    read_provenance_metadata,
+    stage_provenance_is_complete,
+    write_provenance_metadata,
+)
 
 logger = structlog.get_logger()
 
 
 def blankout_is_complete(*, output_dir: Path) -> bool:
     """Return whether `output_dir` holds a completed blank-out run."""
-    manifest_path = output_dir / "manifest.json"
-    result_path = output_dir / "blankout_profiles.npz"
-    if not manifest_path.exists() or not result_path.exists():
-        return False
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    return bool(manifest.get("completed"))
+    return (output_dir / "blankout_profiles.npz").exists() and stage_provenance_is_complete(
+        output_dir,
+        stage="blankout",
+    )
 
 
 def blank_positions(
@@ -129,10 +139,10 @@ def save_blankout_results(
     gradients: list[NDArray[np.float64]],
     ids: list[NDArray[np.int64]],
     targets: list[int],
-    meta: dict[str, Any],
+    metadata: ProvenanceMetadata,
     rollout_path: Path | None,
 ) -> None:
-    """Persist aggregated blank-out and gradient profiles, metrics CSV, and manifest JSON."""
+    """Persist aggregated blank-out and gradient profiles, metrics CSV, and `run_meta.json`."""
     braw = np.stack(blanks)
     graw = np.stack(gradients)
     b_profile = normalize_profile(einops.reduce(braw, "batch seq -> seq", "mean"))
@@ -142,10 +152,8 @@ def save_blankout_results(
         "matched_probability_gradient": g_profile,
     }
     if rollout_path is not None:
-        with np.load(rollout_path) as saved:
+        with np.load(rollout_path, allow_pickle=False) as saved:
             profiles.update(paper_rollout_profiles(saved))
-            if "measured" in saved:
-                profiles["archival_gradient_reference"] = normalize_profile(saved["measured"])
     rows = [
         {
             "profile": name,
@@ -162,19 +170,35 @@ def save_blankout_results(
         **profiles,
     }
     atomic_write_npz(output_dir / "blankout_profiles.npz", compressed=True, arrays=arrays)
-    csv_path = output_dir / "metrics.csv"
-    temporary_csv = csv_path.with_suffix(".csv.tmp")
-    with temporary_csv.open("w", newline="", encoding="utf-8") as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(rows[0].keys()))
-        writer.writeheader()
-        writer.writerows(rows)
-    temporary_csv.replace(csv_path)
-    meta["completed_samples"] = len(blanks)
-    atomic_write_json(meta, output_dir / "manifest.json")
+    atomic_write_csv(output_dir / "metrics.csv", rows)
+    write_provenance_metadata(
+        output_dir / "run_meta.json",
+        metadata=metadata.model_copy(update={"sample_count": len(blanks)}),
+    )
+
+
+def _check_blankout_metadata_matches(
+    *,
+    previous_meta: ProvenanceMetadata,
+    meta_path: Path,
+    eval_config: EvalConfig,
+    seed: int,
+) -> None:
+    if previous_meta.stage != "blankout":
+        raise ValueError(f"Expected blankout provenance in {meta_path}, got {previous_meta.stage}.")
+    if (
+        previous_meta.model_id != eval_config.hf_model_config.model_id
+        or previous_meta.dataset != eval_config.dataset_config.model_dump(mode="json")
+        or previous_meta.sequence_length != eval_config.sequence_length
+    ):
+        raise ValueError("Existing checkpoint uses a different model, corpus, or sequence length.")
+    if previous_meta.seed != seed:
+        raise ValueError("Existing checkpoint uses a different seed.")
 
 
 def _validate_blankout_state(
     *,
+    model: PreTrainedModel,
     output_dir: Path,
     eval_config: EvalConfig,
     blankout_config: BlankoutMeasurementConfig,
@@ -185,56 +209,73 @@ def _validate_blankout_state(
     list[NDArray[np.float64]],
     list[NDArray[np.int64]],
     list[int],
+    ProvenanceMetadata,
+    list[str],
     dict[str, Any],
 ]:
     if eval_config.disable_causal_mask:
         raise ValueError("Blank-out validation requires the causal model.")
     if blankout_config.rollout_profiles is not None:
-        with np.load(blankout_config.rollout_profiles) as saved:
+        with np.load(blankout_config.rollout_profiles, allow_pickle=False) as saved:
             for key, profile in paper_rollout_profiles(saved).items():
                 if profile.shape != (eval_config.sequence_length,):
                     raise ValueError(f"Wrong sequence length in saved rollout: {key}.")
 
     result_path = output_dir / "blankout_profiles.npz"
-    manifest_path = output_dir / "manifest.json"
-    meta: dict[str, Any] = {
+    meta_path = output_dir / "run_meta.json"
+    details: dict[str, Any] = {
         "protocol": "zero embedding; fixed original argmax next-token logit; absolute logit change",
         "gradient_target": "original argmax next-token probability; input embedding L2 gradient norm",
         "aggregation": "normalize corpus mean of raw per-prompt scores",
-        "config": eval_config.model_dump(mode="json"),
-        "seed": seed,
         "requested_samples": blankout_config.num_samples,
         "position_batch_size": blankout_config.position_batch_size,
-        "rollout_profiles": str(blankout_config.rollout_profiles),
-        "completed": False,
-        "torch_version": torch.__version__,
+        "rollout_profiles": (
+            str(blankout_config.rollout_profiles)
+            if blankout_config.rollout_profiles is not None
+            else None
+        ),
         "prompt_sha256": [],
     }
+    metadata = ProvenanceMetadata(
+        stage="blankout",
+        completed=False,
+        model_id=eval_config.hf_model_config.model_id,
+        model_revision=extract_model_revision(model),
+        dataset=eval_config.dataset_config.model_dump(mode="json"),
+        sequence_length=eval_config.sequence_length,
+        seed=seed,
+        sample_count=0,
+        runtime_seconds=0.0,
+        peak_gpu_memory_bytes=0,
+        git_commit=git_commit(),
+        package_versions=package_versions(),
+        details=details,
+    )
     output_has_files = output_dir.exists() and any(output_dir.iterdir())
     if not output_has_files or no_resume:
-        return [], [], [], [], meta
+        return [], [], [], [], metadata, [], details
 
-    if not result_path.exists() or not manifest_path.exists():
+    if not result_path.exists() or not meta_path.exists():
         raise ValueError("Output directory is non-empty and lacks a complete resumable checkpoint.")
-    previous_meta = json.loads(manifest_path.read_text(encoding="utf-8"))
-    previous_config = previous_meta.get("config", {})
-    current_config = eval_config.model_dump(mode="json")
-    signature_fields = ("sequence_length", "hf_model_config", "dataset_config")
-    if any(previous_config.get(field) != current_config.get(field) for field in signature_fields):
-        raise ValueError("Existing checkpoint uses a different model, corpus, or sequence length.")
-    if previous_meta.get("seed") != seed:
-        raise ValueError("Existing checkpoint uses a different seed.")
-    with np.load(result_path) as saved:
+    previous_meta = read_provenance_metadata(meta_path)
+    _check_blankout_metadata_matches(
+        previous_meta=previous_meta,
+        meta_path=meta_path,
+        eval_config=eval_config,
+        seed=seed,
+    )
+    with np.load(result_path, allow_pickle=False) as saved:
         blanks = list(saved["blankout_raw"])
         gradients = list(saved["probability_gradient_raw"])
         ids = list(saved["input_ids"])
         targets = [int(value) for value in saved["target_ids"]]
     if len(blanks) > blankout_config.num_samples:
         raise ValueError("Existing checkpoint has more samples than requested.")
-    meta["prompt_sha256"] = list(previous_meta.get("prompt_sha256", []))
-    meta["resumed_from_samples"] = len(blanks)
+    prompt_hashes = [str(value) for value in previous_meta.details.get("prompt_sha256", [])]
+    details["prompt_sha256"] = prompt_hashes
+    details["resumed_from_samples"] = len(blanks)
     logger.info("Resuming blank-out measurement", completed_samples=len(blanks))
-    return blanks, gradients, ids, targets, meta
+    return blanks, gradients, ids, targets, metadata, prompt_hashes, details
 
 
 def run_blankout_measurement(
@@ -254,7 +295,8 @@ def run_blankout_measurement(
         logger.info("Skipping completed blank-out measurement", output_dir=str(output_dir))
         return True
 
-    blanks, gradients, ids, targets, meta = _validate_blankout_state(
+    blanks, gradients, ids, targets, metadata, prompt_hashes, details = _validate_blankout_state(
+        model=model,
         output_dir=output_dir,
         eval_config=eval_config,
         blankout_config=blankout_config,
@@ -262,6 +304,7 @@ def run_blankout_measurement(
         no_resume=no_resume,
     )
     output_dir.mkdir(parents=True, exist_ok=True)
+    reset_peak_gpu_memory()
     started = time.monotonic()
     start_prompt = len(blanks)
     progress = tqdm(
@@ -274,6 +317,7 @@ def run_blankout_measurement(
         desc="Blank-out validation",
     )
     stopped = False
+    completed = False
     try:
         for _prompt_index, sample in progress:
             token_ids = sample["input_ids"]
@@ -291,18 +335,26 @@ def run_blankout_measurement(
             gradients.append(g_scores.numpy())
             ids.append(token_ids[0].cpu().numpy())
             targets.append(target)
-            meta["prompt_sha256"].append(
+            prompt_hashes.append(
                 hashlib.sha256(ids[-1].astype("<i8").tobytes()).hexdigest(),
             )
-            meta["elapsed_seconds"] = time.monotonic() - started
+            details["prompt_sha256"] = list(prompt_hashes)
             if checkpoint_every and len(blanks) % checkpoint_every == 0:
+                metadata = metadata.model_copy(
+                    update={
+                        "completed": False,
+                        "runtime_seconds": time.monotonic() - started,
+                        "peak_gpu_memory_bytes": peak_gpu_memory_bytes(),
+                        "details": dict(details),
+                    },
+                )
                 save_blankout_results(
                     output_dir=output_dir,
                     blanks=blanks,
                     gradients=gradients,
                     ids=ids,
                     targets=targets,
-                    meta=meta,
+                    metadata=metadata,
                     rollout_path=blankout_config.rollout_profiles,
                 )
                 prompt_stream.flush_cache()
@@ -317,17 +369,24 @@ def run_blankout_measurement(
         if not stopped:
             if len(blanks) != blankout_config.num_samples:
                 raise RuntimeError("Dataset ended before the requested blank-out sample count.")
-            meta["completed"] = True
+            completed = True
     finally:
         if blanks:
-            meta["elapsed_seconds"] = time.monotonic() - started
+            metadata = metadata.model_copy(
+                update={
+                    "completed": completed,
+                    "runtime_seconds": time.monotonic() - started,
+                    "peak_gpu_memory_bytes": peak_gpu_memory_bytes(),
+                    "details": dict(details),
+                },
+            )
             save_blankout_results(
                 output_dir=output_dir,
                 blanks=blanks,
                 gradients=gradients,
                 ids=ids,
                 targets=targets,
-                meta=meta,
+                metadata=metadata,
                 rollout_path=blankout_config.rollout_profiles,
             )
             prompt_stream.flush_cache()

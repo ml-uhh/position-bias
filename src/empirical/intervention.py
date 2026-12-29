@@ -6,6 +6,7 @@ from typing import Any
 
 import einops
 from jaxtyping import Float, Int
+import numpy as np
 import structlog
 import torch
 from torch import Tensor, nn
@@ -14,15 +15,29 @@ from transformers import PreTrainedModel, Qwen2ForCausalLM, Qwen3ForCausalLM
 from transformers.models.smollm3.modeling_smollm3 import SmolLM3ForCausalLM
 
 from src.intervention.intervention import BetaScale
-from src.util.checkpoint import atomic_torch_save, atomic_write_json, load_validated_checkpoint
+from src.util.checkpoint import (
+    atomic_torch_save,
+    atomic_write_json,
+    atomic_write_npz,
+    load_validated_checkpoint,
+    read_npz_arrays,
+)
 from src.util.configs import EvalConfig, InterventionMeasurementConfig
 from src.util.execution import (
     CachedPromptStream,
     GracefulStopContext,
-    git_commit,
-    package_versions,
+    extract_model_revision,
+    peak_gpu_memory_bytes,
+    reset_peak_gpu_memory,
 )
 from src.util.hooks import BranchActivationCapture
+from src.util.provenance import (
+    ProvenanceMetadata,
+    git_commit,
+    package_versions,
+    stage_provenance_is_complete,
+    write_provenance_metadata,
+)
 
 logger = structlog.get_logger()
 
@@ -56,13 +71,20 @@ def intervention_is_complete(
     output_dir: Path,
     intervention_config: InterventionMeasurementConfig,
 ) -> bool:
-    """Return whether manifest, baseline branch statistics, and all beta outputs exist."""
-    required = [
-        output_dir / "prompt_manifest.pt",
-        output_dir / "baseline_branch_stats.pt",
-        *[output_dir / f"beta_{beta}" / "gradient_profile.pt" for beta in intervention_config.betas],
-    ]
-    return all(path.exists() for path in required)
+    """Return whether manifest, baseline branch statistics, provenance, and all beta outputs exist."""
+    if not (output_dir / "prompt_manifest.npz").exists():
+        return False
+    if not (output_dir / "baseline_branch_stats.npz").exists():
+        return False
+    if not stage_provenance_is_complete(output_dir, stage="intervention"):
+        return False
+    for beta in intervention_config.betas:
+        beta_dir = output_dir / f"beta_{beta}"
+        if not (beta_dir / "beta_outputs.npz").exists():
+            return False
+        if not stage_provenance_is_complete(beta_dir, stage="intervention_beta"):
+            return False
+    return True
 
 
 def capture_branch_statistics(
@@ -152,8 +174,11 @@ def _measure_baseline_from_existing_manifest(
     no_resume: bool,
     stop_context: GracefulStopContext,
 ) -> bool:
-    input_ids_all: Int[Tensor, "prompts seq"] = manifest_data["input_ids"]
-    attention_mask_all: Int[Tensor, "prompts seq"] = manifest_data["attention_mask"]
+    input_ids_all: Int[Tensor, "prompts seq"] = torch.from_numpy(manifest_data["input_ids"])
+    attention_mask_all: Int[Tensor, "prompts seq"] = torch.from_numpy(
+        manifest_data["attention_mask"],
+    )
+    prompt_ids = [str(item) for item in manifest_data["prompt_ids"].tolist()]
     num_prompts = int(input_ids_all.shape[0])
     signature: dict[str, Any] = {
         "model_id": eval_config.hf_model_config.model_id,
@@ -185,17 +210,37 @@ def _measure_baseline_from_existing_manifest(
             logger.info("Stopped baseline branch capture; resume state saved", completed_prompts=done)
             return False
 
-    payload = {
-        "statistics": torch.stack(statistics_list),
-        "prompt_ids": manifest_data["prompt_ids"],
-        "model_id": eval_config.hf_model_config.model_id,
-        "sequence_length": eval_config.sequence_length,
-        "definition": "frobenius_norm_shapley",
-        "columns": ["residual_squared_norm", "attention_squared_norm", "inner_product"],
-    }
-    atomic_torch_save(payload, branch_stats_path)
+    _write_baseline_branch_stats(
+        branch_stats_path=branch_stats_path,
+        statistics_list=statistics_list,
+        prompt_ids=prompt_ids,
+        eval_config=eval_config,
+    )
     checkpoint_path.unlink(missing_ok=True)
     return True
+
+
+def _write_baseline_branch_stats(
+    *,
+    branch_stats_path: Path,
+    statistics_list: list[Tensor],
+    prompt_ids: list[str],
+    eval_config: EvalConfig,
+) -> None:
+    atomic_write_npz(
+        branch_stats_path,
+        compressed=False,
+        arrays={
+            "statistics": torch.stack(statistics_list).to(torch.float64).cpu().numpy(),
+            "prompt_ids": np.asarray(prompt_ids),
+            "model_id": np.asarray(eval_config.hf_model_config.model_id),
+            "sequence_length": np.asarray(eval_config.sequence_length),
+            "definition": np.asarray("frobenius_norm_shapley"),
+            "columns": np.asarray(
+                ["residual_squared_norm", "attention_squared_norm", "inner_product"],
+            ),
+        },
+    )
 
 
 def _save_baseline_checkpoint(
@@ -250,14 +295,14 @@ def _ensure_manifest_and_branch_stats(
     no_resume: bool,
     stop_context: GracefulStopContext,
 ) -> bool:
-    manifest_path = output_dir / "prompt_manifest.pt"
-    branch_stats_path = output_dir / "baseline_branch_stats.pt"
+    manifest_path = output_dir / "prompt_manifest.npz"
+    branch_stats_path = output_dir / "baseline_branch_stats.npz"
     if manifest_path.exists() and branch_stats_path.exists() and not no_resume:
         return True
 
     checkpoint_path = output_dir / "baseline_checkpoint.pt"
     if manifest_path.exists() and not branch_stats_path.exists() and not no_resume:
-        manifest_data = torch.load(manifest_path, map_location="cpu", weights_only=False)
+        manifest_data = read_npz_arrays(manifest_path)
         return _measure_baseline_from_existing_manifest(
             model,
             eval_config=eval_config,
@@ -346,26 +391,21 @@ def _ensure_manifest_and_branch_stats(
         )
 
     prompt_ids = [f"prompt:{idx}" for idx in range(num_prompts)]
-    atomic_torch_save(
-        {
-            "input_ids": torch.stack(input_ids_list),
-            "attention_mask": torch.stack(attention_mask_list),
-            "target_ids": torch.tensor(target_ids_list, dtype=torch.long),
-            "prompt_ids": prompt_ids,
-            "seed": seed,
-        },
+    atomic_write_npz(
         manifest_path,
-    )
-    atomic_torch_save(
-        {
-            "statistics": torch.stack(statistics_list),
-            "prompt_ids": prompt_ids,
-            "model_id": eval_config.hf_model_config.model_id,
-            "sequence_length": eval_config.sequence_length,
-            "definition": "frobenius_norm_shapley",
-            "columns": ["residual_squared_norm", "attention_squared_norm", "inner_product"],
+        compressed=False,
+        arrays={
+            "input_ids": torch.stack(input_ids_list).cpu().numpy(),
+            "attention_mask": torch.stack(attention_mask_list).cpu().numpy(),
+            "target_ids": np.asarray(target_ids_list, dtype=np.int64),
+            "prompt_ids": np.asarray(prompt_ids),
         },
-        branch_stats_path,
+    )
+    _write_baseline_branch_stats(
+        branch_stats_path=branch_stats_path,
+        statistics_list=statistics_list,
+        prompt_ids=prompt_ids,
+        eval_config=eval_config,
     )
     prompt_stream.flush_cache()
     checkpoint_path.unlink(missing_ok=True)
@@ -379,26 +419,28 @@ def _run_beta_condition(
     *,
     beta: float,
     output_dir: Path,
-    model_id: str,
+    eval_config: EvalConfig,
     seed: int,
     checkpoint_every: int,
     no_resume: bool,
     stop_context: GracefulStopContext,
 ) -> bool:
-    final_profile_path = output_dir / "gradient_profile.pt"
-    if final_profile_path.exists() and not no_resume:
+    outputs_path = output_dir / "beta_outputs.npz"
+    if outputs_path.exists() and stage_provenance_is_complete(output_dir, stage="intervention_beta") and not no_resume:
         logger.info("Skipping completed beta condition", beta=beta, output_dir=str(output_dir))
         return True
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    if torch.cuda.is_available():
-        torch.cuda.reset_peak_memory_stats()
+    reset_peak_gpu_memory()
     start_time = time.monotonic()
 
-    input_ids_all: Int[Tensor, "prompts seq"] = manifest_data["input_ids"]
-    attention_mask_all: Int[Tensor, "prompts seq"] = manifest_data["attention_mask"]
-    target_ids_all: Int[Tensor, " prompts"] = manifest_data["target_ids"]
-    prompt_ids: list[str] = manifest_data["prompt_ids"]
+    model_id = eval_config.hf_model_config.model_id
+    input_ids_all: Int[Tensor, "prompts seq"] = torch.from_numpy(manifest_data["input_ids"])
+    attention_mask_all: Int[Tensor, "prompts seq"] = torch.from_numpy(
+        manifest_data["attention_mask"],
+    )
+    target_ids_all: Int[Tensor, " prompts"] = torch.from_numpy(manifest_data["target_ids"])
+    prompt_ids = [str(item) for item in manifest_data["prompt_ids"].tolist()]
     num_prompts = int(input_ids_all.shape[0])
 
     checkpoint_path = output_dir / "beta_gradient_checkpoint.pt"
@@ -467,26 +509,36 @@ def _run_beta_condition(
     gradient_profile = gradient_profile / gradient_profile.sum()
     final_logits_all = torch.stack(logits_list)
 
-    atomic_torch_save(raw_gradient_profiles, output_dir / "raw_gradient_profiles.pt")
-    atomic_torch_save(gradient_profile, output_dir / "gradient_profile.pt")
-    atomic_torch_save(final_logits_all, output_dir / "final_logits.pt")
+    atomic_write_npz(
+        outputs_path,
+        compressed=False,
+        arrays={
+            "raw_gradient_profiles": raw_gradient_profiles.cpu().numpy(),
+            "gradient_profile": gradient_profile.cpu().numpy(),
+            "final_logits": final_logits_all.cpu().numpy(),
+        },
+    )
     atomic_write_json(prompt_ids, output_dir / "prompt_ids.json")
 
-    run_meta: dict[str, Any] = {
-        "beta": beta,
-        "seed": seed,
-        "num_prompts": num_prompts,
-        "prompt_ids": prompt_ids,
-        "model_id": model_id,
-        "model_revision": getattr(model.config, "_commit_hash", None),
-        "git_commit": git_commit(),
-        "runtime_seconds": time.monotonic() - start_time,
-        "peak_gpu_memory_bytes": (
-            int(torch.cuda.max_memory_allocated()) if torch.cuda.is_available() else 0
-        ),
-        "package_versions": package_versions(),
-    }
-    atomic_write_json(run_meta, output_dir / "run_meta.json")
+    metadata = ProvenanceMetadata(
+        stage="intervention_beta",
+        completed=True,
+        model_id=model_id,
+        model_revision=extract_model_revision(model),
+        dataset=eval_config.dataset_config.model_dump(mode="json"),
+        sequence_length=eval_config.sequence_length,
+        seed=seed,
+        sample_count=num_prompts,
+        runtime_seconds=time.monotonic() - start_time,
+        peak_gpu_memory_bytes=peak_gpu_memory_bytes(),
+        git_commit=git_commit(),
+        package_versions=package_versions(),
+        details={
+            "beta": beta,
+            "prompt_ids": prompt_ids,
+        },
+    )
+    write_provenance_metadata(output_dir / "run_meta.json", metadata=metadata)
     checkpoint_path.unlink(missing_ok=True)
     logger.info("Saved beta gradient outputs", beta=beta, output_dir=str(output_dir))
     return True
@@ -516,6 +568,8 @@ def run_intervention_measurement(
         forward_enabled_in_run=forward_enabled_in_run,
     )
     output_dir.mkdir(parents=True, exist_ok=True)
+    reset_peak_gpu_memory()
+    start_time = time.monotonic()
 
     baseline_done = _ensure_manifest_and_branch_stats(
         model,
@@ -531,18 +585,14 @@ def run_intervention_measurement(
     if not baseline_done:
         return False
 
-    manifest_data = torch.load(
-        output_dir / "prompt_manifest.pt",
-        map_location="cpu",
-        weights_only=False,
-    )
+    manifest_data = read_npz_arrays(output_dir / "prompt_manifest.npz")
     for beta_value in intervention_config.betas:
         completed = _run_beta_condition(
             model,
             manifest_data,
             beta=beta_value,
             output_dir=output_dir / f"beta_{beta_value}",
-            model_id=eval_config.hf_model_config.model_id,
+            eval_config=eval_config,
             seed=seed,
             checkpoint_every=checkpoint_every,
             no_resume=no_resume,
@@ -550,4 +600,27 @@ def run_intervention_measurement(
         )
         if not completed:
             return False
+
+    prompt_ids = [str(item) for item in manifest_data["prompt_ids"].tolist()]
+    metadata = ProvenanceMetadata(
+        stage="intervention",
+        completed=True,
+        model_id=eval_config.hf_model_config.model_id,
+        model_revision=extract_model_revision(model),
+        dataset=eval_config.dataset_config.model_dump(mode="json"),
+        sequence_length=eval_config.sequence_length,
+        seed=seed,
+        sample_count=len(prompt_ids),
+        runtime_seconds=time.monotonic() - start_time,
+        peak_gpu_memory_bytes=peak_gpu_memory_bytes(),
+        git_commit=git_commit(),
+        package_versions=package_versions(),
+        details={
+            "betas": list(intervention_config.betas),
+            "definition": "frobenius_norm_shapley",
+            "columns": ["residual_squared_norm", "attention_squared_norm", "inner_product"],
+            "prompt_ids": prompt_ids,
+        },
+    )
+    write_provenance_metadata(output_dir / "run_meta.json", metadata=metadata)
     return True

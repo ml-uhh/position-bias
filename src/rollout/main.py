@@ -1,7 +1,6 @@
 """Unified pure-CPU rollout engine and Typer CLI for ALiBi and RoPE models."""
 
 from collections.abc import Mapping
-import csv
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, get_args
@@ -50,6 +49,7 @@ from src.rollout.util import (
     plot_last_row_distribution,
     row_entropy,
 )
+from src.util.checkpoint import atomic_write_csv, atomic_write_npy, atomic_write_npz
 from src.util.profiles import load_measured_profile, normalize_profile
 from src.util.pydantic import load_config
 
@@ -441,19 +441,14 @@ def _save_corpus_results(
     ]
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    with (output_dir / "metrics.csv").open("w", newline="", encoding="utf-8") as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(metric_rows[0]))
-        writer.writeheader()
-        writer.writerows(metric_rows)
+    atomic_write_csv(output_dir / "metrics.csv", metric_rows)
 
-    np.savez(
-        output_dir / "rollout_results.npz",
-        allow_pickle=False,
-        variant_names=np.asarray(rollout_variants),
-        aggregation_levels=np.asarray(aggregation_levels),
-        sample_count=np.asarray(forward_bundle.sample_count),
-        batches_processed=np.asarray(forward_bundle.batches_processed),
-        measured=measured,
+    rollout_arrays: dict[str, NDArray[Any]] = {
+        "variant_names": np.asarray(rollout_variants),
+        "aggregation_levels": np.asarray(aggregation_levels),
+        "sample_count": np.asarray(forward_bundle.sample_count),
+        "batches_processed": np.asarray(forward_bundle.batches_processed),
+        "measured": measured,
         **{f"lambda_{name}": schedules[name] for name in lambda_variants},
         **{f"lambda_ci95_{name}": confidence_intervals[name] for name in lambda_variants},
         **{f"profile_{variant}": profiles["mean_field"][variant] for variant in rollout_variants},
@@ -463,7 +458,8 @@ def _save_corpus_results(
             for aggregation in aggregation_levels
             for variant in rollout_variants
         },
-    )
+    }
+    atomic_write_npz(output_dir / "rollout_results.npz", compressed=False, arrays=rollout_arrays)
     save_approximation_csv(approximation_rows, output_path=output_dir / "approximation_metrics.csv")
     plot_corpus_profile_comparison(
         profiles,
@@ -490,14 +486,17 @@ def _save_approximation_only_results(
     lambda_variants: tuple[str, ...] = get_args(LambdaVariant)
     rollout_variants: tuple[str, ...] = get_args(RolloutVariant)
     output_dir.mkdir(parents=True, exist_ok=True)
-    np.savez(
-        output_dir / "approximation_results.npz",
-        allow_pickle=False,
-        sample_count=np.asarray(forward_bundle.sample_count),
+    approximation_arrays: dict[str, NDArray[Any]] = {
+        "sample_count": np.asarray(forward_bundle.sample_count),
         **{f"profile_{variant}": profiles["mean_field"][variant] for variant in rollout_variants},
         **{f"input_profile_{name}": profiles["input_average"][name] for name in lambda_variants},
         **{f"lambda_{name}": schedules[name] for name in lambda_variants},
         **{f"lambda_ci95_{name}": confidence_intervals[name] for name in lambda_variants},
+    }
+    atomic_write_npz(
+        output_dir / "approximation_results.npz",
+        compressed=False,
+        arrays=approximation_arrays,
     )
     save_approximation_csv(approximation_rows, output_path=output_dir / "approximation_metrics.csv")
 
@@ -526,7 +525,7 @@ def evaluate_command(
     ] = "mean_transport_kernel",
     measured_profile: Annotated[
         Path | None,
-        typer.Option("--measured-profile", help="Override measured influence profile (.npy/.pt)."),
+        typer.Option("--measured-profile", help="Override measured influence profile (.npy)."),
     ] = None,
     output_dir: Annotated[
         Path | None,
@@ -635,8 +634,8 @@ def standalone_command(
     if resolved_save_dir is not None:
         resolved_save_dir.mkdir(parents=True, exist_ok=True)
         per_layer_rows = rollout_per_layer_last_rows(results.layer_operators)
-        np.save(resolved_save_dir / "per_layer_distributions.npy", per_layer_rows)
-        np.save(resolved_save_dir / "rollout_matrix.npy", results.scores_product)
+        atomic_write_npy(resolved_save_dir / "per_layer_distributions.npy", per_layer_rows)
+        atomic_write_npy(resolved_save_dir / "rollout_matrix.npy", results.scores_product)
         logger.info(f"Rollout matrix saved to {resolved_save_dir / 'rollout_matrix.npy'}")
 
 

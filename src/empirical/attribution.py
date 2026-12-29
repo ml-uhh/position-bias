@@ -1,6 +1,7 @@
 """Input-embedding next-token probability attribution measurement."""
 
 from pathlib import Path
+import time
 from typing import Any
 
 import einops
@@ -13,14 +14,29 @@ from transformers import PreTrainedModel
 
 from src.util.checkpoint import atomic_torch_save, atomic_write_npy, load_validated_checkpoint
 from src.util.configs import AttributionMeasurementConfig, EvalConfig
-from src.util.execution import CachedPromptStream, GracefulStopContext
+from src.util.execution import (
+    CachedPromptStream,
+    GracefulStopContext,
+    extract_model_revision,
+    peak_gpu_memory_bytes,
+    reset_peak_gpu_memory,
+)
+from src.util.provenance import (
+    ProvenanceMetadata,
+    git_commit,
+    package_versions,
+    stage_provenance_is_complete,
+    write_provenance_metadata,
+)
 
 logger = structlog.get_logger()
 
 
 def attribution_is_complete(*, output_dir: Path) -> bool:
-    """Return whether `output_prob_input_grad_l2_mean.npy` already exists in `output_dir`."""
-    return (output_dir / "output_prob_input_grad_l2_mean.npy").exists()
+    """Return whether `output_prob_input_grad_l2_mean.npy` and completed provenance metadata exist in `output_dir`."""
+    return (
+        output_dir / "output_prob_input_grad_l2_mean.npy"
+    ).exists() and stage_provenance_is_complete(output_dir, stage="attribution")
 
 
 def output_probability_attribution(
@@ -77,6 +93,8 @@ def run_attribution_measurement(
         return True
 
     output_dir.mkdir(parents=True, exist_ok=True)
+    reset_peak_gpu_memory()
+    start_time = time.monotonic()
     batch_limit = (
         eval_config.num_batches
         if attribution_config.num_batches is None
@@ -170,12 +188,32 @@ def run_attribution_measurement(
 
     attribution_mean = (attribution_sum / attribution_count).numpy()
     atomic_write_npy(output_dir / "output_prob_input_grad_l2_mean.npy", attribution_mean)
+    mean_predicted_probability = float(state["confidence_sum"]) / sample_count
+    metadata = ProvenanceMetadata(
+        stage="attribution",
+        completed=True,
+        model_id=eval_config.hf_model_config.model_id,
+        model_revision=extract_model_revision(model),
+        dataset=eval_config.dataset_config.model_dump(mode="json"),
+        sequence_length=eval_config.sequence_length,
+        seed=seed,
+        sample_count=sample_count,
+        runtime_seconds=time.monotonic() - start_time,
+        peak_gpu_memory_bytes=peak_gpu_memory_bytes(),
+        git_commit=git_commit(),
+        package_versions=package_versions(),
+        details={
+            "batches_processed": batches_done,
+            "mean_predicted_probability": mean_predicted_probability,
+        },
+    )
+    write_provenance_metadata(output_dir / "run_meta.json", metadata=metadata)
     prompt_stream.flush_cache()
     checkpoint_path.unlink(missing_ok=True)
     logger.info(
         "Saved output attribution",
         samples=sample_count,
         output_dir=str(output_dir),
-        mean_predicted_prob=float(state["confidence_sum"]) / sample_count,
+        mean_predicted_prob=mean_predicted_probability,
     )
     return True

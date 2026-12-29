@@ -1,33 +1,23 @@
-r"""
-assemble the no-refit rollout prediction vs. measured-gradient beta table.
+"""
+Assemble the rollout prediction versus measured-gradient beta-intervention report.
 
-Pure CPU / config-driven -- no model forward passes here. Predicted profiles use the paper's
-content-free ALiBi kernel (or saved RoPE unmixed transport kernels) and norm-Shapley schedules
-computed from baseline forward branch statistics. Measured profiles come from the raw per-prompt
-gradient tensors already saved on disk by ``src.intervention.beta_gradient``. No parameter is
-fitted to the measured profiles.
-
-Run, e.g.::
-
-    uv run -m src.intervention.beta_report \
-        --root results/fineweb-edu/256/mpt-7b/intervention \
-        --baseline-rollout-config config/rollout/alibi/256/mpt-7b.yaml
-
+Pure CPU and config-driven with zero model forward passes.
+Predicted profiles use the ALiBi content-free kernel (or saved RoPE unmixed transport kernels) and norm-Shapley schedules computed from baseline forward branch statistics.
+Measured profiles come from the per-prompt gradient arrays saved under `<root>/beta_<beta>/beta_outputs.npz`.
 """
 
 from collections.abc import Callable, Sequence
 from functools import partial
-import json
 import math
 from pathlib import Path
-from typing import Annotated, NamedTuple
+from typing import Annotated, Any, NamedTuple
 
 from jaxtyping import Float
 import numpy as np
 from numpy.typing import NDArray
+from scipy.special import log_softmax
 from scipy.stats import spearmanr
 import structlog
-import torch
 import typer
 
 from src.intervention.shapley import mean_shapley_schedule
@@ -35,7 +25,9 @@ from src.metrics.metrics import normalized_wasserstein_1
 from src.rollout.engine import rollout_last_row, validate_causal_stochastic_matrix
 from src.rollout.kernel import load_kernel_file
 from src.rollout.main import RolloutConfig, compute_attention_kernels
+from src.util.checkpoint import atomic_write_json, read_npz_arrays
 from src.util.configs import DEFAULT_INTERVENTION_CONFIG_PATH, InterventionConfig
+from src.util.provenance import read_provenance_metadata
 from src.util.pydantic import load_config
 
 logger = structlog.get_logger()
@@ -85,15 +77,23 @@ def load_shapley_schedules(
     branch_stats: Path, betas: tuple[float, ...]
 ) -> dict[float, list[float]]:
     """Compute corpus-mean counterfactual schedules from unmodified forward statistics."""
-    payload = torch.load(branch_stats, map_location="cpu", weights_only=False)
-    if payload.get("definition") != "frobenius_norm_shapley":
-        raise ValueError(f"unsupported branch-statistics definition in {branch_stats}")
-    statistics = payload["statistics"].to(torch.float64)
+    arrays = read_npz_arrays(branch_stats)
+    if "statistics" not in arrays:
+        raise KeyError(f"'statistics' not found in {branch_stats}; available: {', '.join(sorted(arrays))}")
+    if "definition" in arrays and str(arrays["definition"]) != "frobenius_norm_shapley":
+        raise ValueError(f"Unsupported branch-statistics definition in {branch_stats}.")
+    meta_path = branch_stats.parent / "run_meta.json"
+    if meta_path.exists():
+        meta = read_provenance_metadata(meta_path)
+        definition = meta.details.get("definition", "frobenius_norm_shapley")
+        if definition != "frobenius_norm_shapley":
+            raise ValueError(f"Unsupported branch-statistics definition in {meta_path}.")
+    statistics = np.asarray(arrays["statistics"], dtype=np.float64)
     schedules = {beta: mean_shapley_schedule(statistics, beta) for beta in betas}
     if not np.all(
         np.diff(np.asarray([schedules[beta] for beta in sorted(betas)]), axis=0) >= MONOTONE_TOL
     ):
-        raise ValueError("norm-Shapley schedules are not monotone in beta")
+        raise ValueError("Norm-Shapley schedules are not monotone in beta.")
     return schedules
 
 
@@ -184,13 +184,16 @@ def paired_bootstrap_ci(
     return float(np.percentile(diffs, 2.5)), float(np.percentile(diffs, 97.5))
 
 
-def kl_divergence(logits_beta: torch.Tensor, logits_one: torch.Tensor) -> float:
+def kl_divergence(
+    logits_beta: Float[NDArray, "prompts vocab"],
+    logits_one: Float[NDArray, "prompts vocab"],
+) -> float:
     """Mean per-prompt KL(P_beta || P_1) over the next-token distribution at the final position."""
-    log_p_beta = torch.log_softmax(logits_beta, dim=-1)
-    log_p_one = torch.log_softmax(logits_one, dim=-1)
-    p_beta = log_p_beta.exp()
-    kl = (p_beta * (log_p_beta - log_p_one)).sum(dim=-1)
-    return float(kl.mean())
+    log_p_beta = np.asarray(log_softmax(np.asarray(logits_beta, dtype=np.float64), axis=-1), dtype=np.float64)
+    log_p_one = np.asarray(log_softmax(np.asarray(logits_one, dtype=np.float64), axis=-1), dtype=np.float64)
+    p_beta = np.exp(log_p_beta)
+    kl = np.sum(p_beta * (log_p_beta - log_p_one), axis=-1)
+    return float(np.mean(kl))
 
 
 def load_beta_outputs(
@@ -200,33 +203,21 @@ def load_beta_outputs(
     betas: tuple[float, ...],
     shapley_schedules: dict[float, list[float]],
 ) -> tuple[
-    dict[float, np.ndarray],
-    dict[float, np.ndarray],
-    dict[float, torch.Tensor],
-    dict[float, np.ndarray],
+    dict[float, NDArray[np.float64]],
+    dict[float, NDArray[np.float64]],
+    dict[float, NDArray[np.float32]],
+    dict[float, NDArray[np.float64]],
 ]:
-    """Load saved per-beta gradient tensors and predict each beta rollout profile."""
-    raw: dict[float, np.ndarray] = {}
-    grad_profile: dict[float, np.ndarray] = {}
-    final_logits: dict[float, torch.Tensor] = {}
-    predicted: dict[float, np.ndarray] = {}
+    """Load saved per-beta gradient arrays and predict each beta rollout profile."""
+    raw: dict[float, NDArray[np.float64]] = {}
+    grad_profile: dict[float, NDArray[np.float64]] = {}
+    final_logits: dict[float, NDArray[np.float32]] = {}
+    predicted: dict[float, NDArray[np.float64]] = {}
     for beta in betas:
-        beta_dir = root / f"beta_{beta}"
-        raw[beta] = torch.load(
-            beta_dir / "raw_gradient_profiles.pt",
-            map_location="cpu",
-            weights_only=True,
-        ).numpy()
-        grad_profile[beta] = torch.load(
-            beta_dir / "gradient_profile.pt",
-            map_location="cpu",
-            weights_only=True,
-        ).numpy()
-        final_logits[beta] = torch.load(
-            beta_dir / "final_logits.pt",
-            map_location="cpu",
-            weights_only=True,
-        )
+        beta_arrays = read_npz_arrays(root / f"beta_{beta}" / "beta_outputs.npz")
+        raw[beta] = np.asarray(beta_arrays["raw_gradient_profiles"], dtype=np.float64)
+        grad_profile[beta] = np.asarray(beta_arrays["gradient_profile"], dtype=np.float64)
+        final_logits[beta] = np.asarray(beta_arrays["final_logits"], dtype=np.float32)
         predicted[beta] = predict_beta_profile(
             attention_kernels,
             schedule=shapley_schedules[beta],
@@ -359,7 +350,7 @@ class ProfileTrendStats(NamedTuple):
     spearman_ci: tuple[float, float]
 
     def as_dict(self) -> dict[str, float | tuple[float, float]]:
-        """Convert to a plain dict for JSON serialization (namedtuples serialize as lists otherwise)."""
+        """Convert to a plain dictionary for JSON serialization."""
         return self._asdict()
 
 
@@ -411,7 +402,7 @@ class BetaSweepTrendStats(NamedTuple):
     recency_trend_ci: tuple[float, float]
 
     def as_dict(self) -> dict[str, float | tuple[float, float]]:
-        """Convert to a plain dict for JSON serialization (namedtuples serialize as lists otherwise)."""
+        """Convert to a plain dictionary for JSON serialization."""
         return self._asdict()
 
 
@@ -462,12 +453,7 @@ def compute_beta_sweep_trend(
     """
     Compute trend statistics across the beta axis.
 
-    Tests whether the measured delta tracks the predicted delta as beta varies. Unlike the primary
-    table's per-beta pairwise tests (each beta compared to beta=1.0 in isolation)
-    or the full-profile statistics (per-beta, across positions), this correlates the *sequence* of
-    deltas across all betas at once, a monotonic-trend
-    test can find power in the shared direction across betas even where no single pairwise comparison
-    clears significance on its own.
+    Correlates the sequence of measured deltas with the sequence of predicted deltas across all betas simultaneously to test monotonic tracking across the sweep.
     """
     prefix_fn = partial(prefix_mass, tail_fraction=tail_fraction)
     recency_fn = partial(recency_mass, tail_fraction=tail_fraction)
@@ -539,17 +525,17 @@ def compute_baseline_w1(
 
 
 def compute_stability(
-    final_logits: dict[float, torch.Tensor], betas: tuple[float, ...]
+    final_logits: dict[float, NDArray[Any]], betas: tuple[float, ...]
 ) -> dict[float, dict[str, float]]:
-    """Compute mean KL divergence and top-1 agreement against ``beta=1.0`` logits."""
+    """Compute mean KL divergence and top-1 agreement against `beta=1.0` logits."""
     stability: dict[float, dict[str, float]] = {}
     for beta in betas:
         if beta == 1.0:
             continue
         kl = kl_divergence(final_logits[beta], final_logits[1.0])
-        top1_beta = final_logits[beta].argmax(dim=-1)
-        top1_one = final_logits[1.0].argmax(dim=-1)
-        top1_unchanged_fraction = float((top1_beta == top1_one).float().mean())
+        top1_beta = np.argmax(final_logits[beta], axis=-1)
+        top1_one = np.argmax(final_logits[1.0], axis=-1)
+        top1_unchanged_fraction = float(np.mean(top1_beta == top1_one))
         stability[beta] = {"mean_kl": kl, "top1_unchanged_fraction": top1_unchanged_fraction}
     return stability
 
@@ -605,7 +591,7 @@ def main(
         Path | None,
         typer.Option(
             "--branch-stats",
-            help="Baseline branch-statistics file (defaults to <root>/baseline_branch_stats.pt).",
+            help="Baseline branch-statistics file (defaults to <root>/baseline_branch_stats.npz).",
         ),
     ] = None,
 ) -> None:
@@ -628,7 +614,7 @@ def main(
     resolved_tail_fraction = icfg.tail_fraction if tail_fraction is None else tail_fraction
     resolved_seed = icfg.seed if seed is None else seed
     resolved_branch_stats = (
-        branch_stats if branch_stats is not None else root / "baseline_branch_stats.pt"
+        branch_stats if branch_stats is not None else root / "baseline_branch_stats.npz"
     )
 
     shapley_schedules = load_shapley_schedules(resolved_branch_stats, beta_values)
@@ -719,7 +705,7 @@ def main(
     }
     if kernel_npz is not None:
         metrics_out["kernel_source"] = str(kernel_npz)
-    (root / f"{stem}_metrics.json").write_text(json.dumps(metrics_out, indent=2), encoding="utf-8")
+    atomic_write_json(metrics_out, root / f"{stem}_metrics.json")
     logger.info(f"Wrote {stem}_metrics.json", root=str(root))
 
 

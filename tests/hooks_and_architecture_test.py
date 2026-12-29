@@ -539,11 +539,11 @@ def test_branch_statistics_and_alibi_forward_match_all_architectures(
         assert signal.getsignal(signal.SIGTERM) is orig_sigterm
 
     _assert_no_hooks_registered(model)
-    with np.load(out_dir / "forward_stats.npz") as archive:
+    with np.load(out_dir / "forward_stats.npz", allow_pickle=False) as archive:
         lambdas_rel = archive["lambdas_relative_norm"]
         lambdas_shap = archive["lambdas_norm_shapley"]
 
-    predicted_shap = shapley_lambdas_from_statistics(stats.unsqueeze(0), 1.0)[0].numpy()
+    predicted_shap = shapley_lambdas_from_statistics(stats.numpy()[None, ...], 1.0)[0]
     assert np.allclose(lambdas_shap[0], predicted_shap, atol=1e-6)
 
     if arch_name in EXPECTED_ALIBI_LAMBDAS:

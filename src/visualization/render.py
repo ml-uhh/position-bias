@@ -17,6 +17,7 @@ import pydantic
 import structlog
 import typer
 
+from src.util.checkpoint import atomic_write_csv
 from src.util.profiles import normalize_profile
 from src.util.pydantic import load_config
 
@@ -93,7 +94,7 @@ def rollout_metrics(directory: Path) -> dict[str, float]:
 
 def rollout_profiles(directory: Path) -> dict[str, np.ndarray]:
     """Load normalized rollout profiles and norm-Shapley lambda schedule from NPZ."""
-    with np.load(directory / "rollout_results.npz") as data:
+    with np.load(directory / "rollout_results.npz", allow_pickle=False) as data:
         return {
             "measured": normalize_profile(data["measured"]),
             "attention_only": normalize_profile(data["profile_attention_only"]),
@@ -108,13 +109,7 @@ def write_table(output_dir: Path, stem: str, rows: list[dict[str, Any]]) -> None
     """Write CSV rows for one paper table."""
     if not rows:
         return
-    table_dir = output_dir / "tables"
-    table_dir.mkdir(parents=True, exist_ok=True)
-    fields = list(rows[0])
-    with (table_dir / f"{stem}.csv").open("w", encoding="utf-8", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=fields)
-        writer.writeheader()
-        writer.writerows(rows)
+    atomic_write_csv(output_dir / "tables" / f"{stem}.csv", rows)
 
 
 def render_model_table(config: PaperRenderConfig, output_dir: Path) -> None:
@@ -255,8 +250,7 @@ def render_monotonicity_table(
                 else:
                     path = root / "monotonicity" / "monotonicity.csv"
             else:
-                preferred = root / "monotonicity" / "monotonicity.csv"
-                path = preferred if preferred.exists() else root / "monotonicity.csv"
+                path = root / "monotonicity" / "monotonicity.csv"
             if not path.exists():
                 continue
             aggregate = read_csv(path)[-1]
@@ -277,13 +271,17 @@ def render_intervention_table(
     results_dir: Path,
     output_dir: Path,
 ) -> None:
-    """Render the attention-branch intervention table (unified or legacy JSON names)."""
+    """Render the attention-branch intervention table."""
     rows: list[dict[str, Any]] = []
     for model in config.intervention_models:
-        root = results_dir / "fineweb-edu" / "256" / model / "intervention"
-        primary = root / "beta_results_metrics.json"
-        legacy = root / "rope_beta_results_metrics.json"
-        path = primary if primary.exists() else legacy
+        path = (
+            results_dir
+            / "fineweb-edu"
+            / "256"
+            / model
+            / "intervention"
+            / "beta_results_metrics.json"
+        )
         if not path.exists():
             continue
         values = json.loads(path.read_text(encoding="utf-8"))
@@ -393,7 +391,9 @@ def render_context_profiles(
             / "output_prob_input_grad_l2_mean.npy"
         )
         if path.exists():
-            entries[spec.family].append((model, normalize_profile(np.load(path))))
+            entries[spec.family].append(
+                (model, normalize_profile(np.load(path, allow_pickle=False))),
+            )
     for family, profiles in entries.items():
         if not profiles:
             continue

@@ -338,7 +338,7 @@ def test_rope_two_stage_forward_resume_and_cpu_rollout(  # noqa: C901, PLR0915
             blankout_dir,
             paper_dir / "rollout_results.npz",
         )
-        assert len(blankout_rows) == 6
+        assert len(blankout_rows) == 5
 
         # 3. Checkpoint resume parity: interrupt after batch 1, then resume
         class InterruptAfterFirst(torch.utils.data.IterableDataset[dict[str, torch.Tensor]]):

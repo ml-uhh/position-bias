@@ -1,13 +1,14 @@
 """Stochastic-monotonicity violation diagnostics for layer transport kernels."""
 
 from collections.abc import Mapping, Sequence
-import csv
 from pathlib import Path
 
 import einops
 from jaxtyping import Float
 import numpy as np
 from numpy.typing import NDArray
+
+from src.util.checkpoint import atomic_write_csv
 
 
 def measure_kernel(
@@ -139,9 +140,5 @@ def write_monotonicity_csv(
 
     """
     if not rows:
-        raise ValueError("Cannot write an empty monotonicity CSV")
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    with output_path.open("w", newline="", encoding="utf-8") as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
-        writer.writeheader()
-        writer.writerows(rows)
+        raise ValueError("Cannot write an empty monotonicity CSV.")
+    atomic_write_csv(output_path, rows)

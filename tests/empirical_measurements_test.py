@@ -51,6 +51,7 @@ from src.util.configs import (
 )
 from src.util.execution import CachedPromptStream, GracefulStopContext
 from src.util.hooks import BranchActivationCapture
+from src.util.provenance import read_provenance_metadata
 from src.util.pydantic import save_config
 
 if TYPE_CHECKING:
@@ -697,8 +698,9 @@ def test_blankout_and_matched_gradient_values(
         normalized_wasserstein_1(b_norm, g_norm),
         abs=1e-12,
     )
-    manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["completed"] is True
+    metadata = read_provenance_metadata(out_dir / "run_meta.json")
+    assert metadata.completed is True
+    assert metadata.stage == "blankout"
 
 
 @pytest.mark.parametrize("arch_name", ["bloom", "qwen2"])
@@ -758,20 +760,14 @@ def test_intervention_manifest_branch_stats_and_beta_gradients(
             stop_context=stop_context,
         )
 
-    manifest = torch.load(intv_dir / "prompt_manifest.pt", map_location="cpu", weights_only=False)
-    assert int(manifest["target_ids"][0].item()) == expected["target_id"]
-    branch = torch.load(intv_dir / "baseline_branch_stats.pt", map_location="cpu", weights_only=False)
-    torch.testing.assert_close(
-        branch["statistics"][0],
-        torch.tensor(EXPECTED_BRANCH_STATS[arch_name], dtype=torch.float64),
-        atol=1e-12,
-        rtol=0.0,
-    )
+    with np.load(intv_dir / "prompt_manifest.npz", allow_pickle=False) as manifest_npz:
+        assert int(manifest_npz["target_ids"][0]) == expected["target_id"]
+    with np.load(intv_dir / "baseline_branch_stats.npz", allow_pickle=False) as branch_npz:
+        assert np.allclose(branch_npz["statistics"][0], EXPECTED_BRANCH_STATS[arch_name], atol=1e-12, rtol=0.0)
     for beta_str, beta_expected in expected["betas"].items():
-        raw_grad = torch.load(intv_dir / f"beta_{beta_str}" / "raw_gradient_profiles.pt", map_location="cpu", weights_only=True)
-        final_logits = torch.load(intv_dir / f"beta_{beta_str}" / "final_logits.pt", map_location="cpu", weights_only=True)
-        assert np.allclose(raw_grad[0].numpy(), beta_expected["score"], atol=1e-7)
-        assert np.allclose(final_logits[0, :4].numpy(), beta_expected["logits_top4"], atol=1e-6)
+        with np.load(intv_dir / f"beta_{beta_str}" / "beta_outputs.npz", allow_pickle=False) as beta_npz:
+            assert np.allclose(beta_npz["raw_gradient_profiles"][0], beta_expected["score"], atol=1e-7)
+            assert np.allclose(beta_npz["final_logits"][0, :4], beta_expected["logits_top4"], atol=1e-6)
 
     beta_report.main(
         root=intv_dir,
@@ -825,7 +821,7 @@ def test_single_load_multitask_skip_and_rope_prerequisite(
     assert (cfg.save_path / "forward" / "forward_stats.npz").exists()
     assert (cfg.save_path / "attribution" / "output_prob_input_grad_l2_mean.npy").exists()
     assert (cfg.save_path / "blankout" / "blankout_profiles.npz").exists()
-    assert (cfg.save_path / "intervention" / "beta_1.2" / "gradient_profile.pt").exists()
+    assert (cfg.save_path / "intervention" / "beta_1.2" / "beta_outputs.npz").exists()
 
     assert empirical_main.run_empirical(cfg, seed=42, checkpoint_every=1, no_resume=False)
     assert load_calls == 1
@@ -898,10 +894,5 @@ def test_graceful_stop_restores_handlers_and_resumes_all_tasks(
     monkeypatch.setattr("src.util.execution.load_wrapped_dataset", lambda _c, _t: _unbatched(batches))
     assert empirical_main.run_empirical(cfg, seed=42, checkpoint_every=1, no_resume=False)
     assert not (cfg.save_path / "intervention" / "baseline_checkpoint.pt").exists()
-    branch = torch.load(cfg.save_path / "intervention" / "baseline_branch_stats.pt", map_location="cpu", weights_only=False)
-    torch.testing.assert_close(
-        branch["statistics"][0],
-        torch.tensor(EXPECTED_BRANCH_STATS["bloom"], dtype=torch.float64),
-        atol=1e-12,
-        rtol=0.0,
-    )
+    with np.load(cfg.save_path / "intervention" / "baseline_branch_stats.npz", allow_pickle=False) as branch_npz:
+        assert np.allclose(branch_npz["statistics"][0], EXPECTED_BRANCH_STATS["bloom"], atol=1e-12, rtol=0.0)

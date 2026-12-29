@@ -2,25 +2,37 @@
 
 from collections.abc import Iterator
 import gc
-import importlib.metadata
 from pathlib import Path
-import shutil
 import signal
-import subprocess
 from types import FrameType, TracebackType
 from typing import TYPE_CHECKING, Any, Self
 
 import einops
 import structlog
+import torch
 from torch import Tensor
 from torch.utils.data import DataLoader
 from transformers import PreTrainedTokenizer, enable_full_determinism
 
 from src.dataset_wrapper import close_dataloader_iterator, load_wrapped_dataset
 from src.util.checkpoint import atomic_torch_save, load_validated_checkpoint
+from src.util.provenance import git_commit, package_versions
 
 if TYPE_CHECKING:
+    from transformers import PreTrainedModel
+
     from src.util.configs import EvalConfig
+
+__all__ = [
+    "CachedPromptStream",
+    "GracefulStopContext",
+    "configure_determinism",
+    "extract_model_revision",
+    "git_commit",
+    "package_versions",
+    "peak_gpu_memory_bytes",
+    "reset_peak_gpu_memory",
+]
 
 logger = structlog.get_logger()
 
@@ -32,34 +44,21 @@ def configure_determinism(seed: int) -> None:
     enable_full_determinism(seed, warn_only=True)
 
 
-def git_commit() -> str | None:
-    """Return the current git HEAD commit hash, or `None` if unavailable."""
-    git = shutil.which("git")
-    if git is None:
-        return None
-    try:
-        result = subprocess.run(  # noqa: S603
-            [git, "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-            check=True,
-            cwd=Path(__file__).resolve().parents[2],
-        )
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        return None
-    return result.stdout.strip()
+def extract_model_revision(model: "PreTrainedModel") -> str | None:
+    """Return the commit hash recorded on `model.config` when present."""
+    revision = getattr(model.config, "_commit_hash", None)
+    return str(revision) if isinstance(revision, str) and revision else None
 
 
-def package_versions() -> dict[str, str]:
-    """Return installed versions of core numerical and ML dependencies."""
-    packages = ("torch", "transformers", "numpy", "datasets")
-    versions: dict[str, str] = {}
-    for name in packages:
-        try:
-            versions[name] = importlib.metadata.version(name)
-        except importlib.metadata.PackageNotFoundError:
-            versions[name] = "unknown"
-    return versions
+def reset_peak_gpu_memory() -> None:
+    """Reset peak CUDA memory counters when CUDA is available."""
+    if torch.cuda.is_available():
+        torch.cuda.reset_peak_memory_stats()
+
+
+def peak_gpu_memory_bytes() -> int:
+    """Return peak allocated CUDA memory in bytes, or `0` on CPU-only runs."""
+    return int(torch.cuda.max_memory_allocated()) if torch.cuda.is_available() else 0
 
 
 class GracefulStopContext:

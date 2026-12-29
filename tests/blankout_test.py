@@ -1,7 +1,6 @@
 """Tests for token blank-out estimation and matched-prompt validation."""
 
 import csv
-import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast, override
@@ -16,6 +15,7 @@ from src.blankout.evaluate import paper_rollout_profiles
 from src.empirical import blankout as empirical_blankout, main as empirical_main
 from src.metrics.metrics import normalized_wasserstein_1
 from src.util.configs import BlankoutMeasurementConfig, EvalConfig, HFModelConfig
+from src.util.provenance import read_provenance_metadata, write_provenance_metadata
 from src.util.pydantic import save_config
 
 
@@ -165,7 +165,7 @@ def test_measure_blankout_uninterrupted(
     assert empirical_main.run_empirical(eval_cfg, seed=42, checkpoint_every=2, no_resume=False)
     full_dir = eval_cfg.save_path / "blankout"
 
-    with np.load(full_dir / "blankout_profiles.npz") as full_npz:
+    with np.load(full_dir / "blankout_profiles.npz", allow_pickle=False) as full_npz:
         for key in (
             "blankout",
             "matched_probability_gradient",
@@ -175,7 +175,6 @@ def test_measure_blankout_uninterrupted(
             "attention_only",
             "fixed_half",
             "norm_shapley",
-            "archival_gradient_reference",
         ):
             assert key in full_npz
         blankout_profile_arr = full_npz["blankout"]
@@ -189,7 +188,6 @@ def test_measure_blankout_uninterrupted(
                 "attention_only",
                 "fixed_half",
                 "norm_shapley",
-                "archival_gradient_reference",
             )
         }
 
@@ -205,9 +203,10 @@ def test_measure_blankout_uninterrupted(
             abs=1e-12,
         )
 
-    manifest = json.loads((full_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["completed"] is True
-    assert manifest["completed_samples"] == 4
+    metadata = read_provenance_metadata(full_dir / "run_meta.json")
+    assert metadata.stage == "blankout"
+    assert metadata.completed is True
+    assert metadata.sample_count == 4
 
 
 def test_measure_blankout_resume(
@@ -232,17 +231,16 @@ def test_measure_blankout_resume(
     )
     assert empirical_main.run_empirical(partial_cfg, seed=42, checkpoint_every=1, no_resume=False)
     resume_dir = resume_root / "blankout"
-    manifest_path = resume_dir / "manifest.json"
-    partial_meta = json.loads(manifest_path.read_text(encoding="utf-8"))
-    partial_meta["completed"] = False
-    manifest_path.write_text(json.dumps(partial_meta, indent=2), encoding="utf-8")
+    meta_path = resume_dir / "run_meta.json"
+    partial_meta = read_provenance_metadata(meta_path)
+    write_provenance_metadata(meta_path, metadata=partial_meta.model_copy(update={"completed": False}))
 
     complete_cfg = eval_cfg.model_copy(update={"save_path": resume_root})
     assert empirical_main.run_empirical(complete_cfg, seed=42, checkpoint_every=2, no_resume=False)
 
     with (
-        np.load(full_dir / "blankout_profiles.npz") as full_npz,
-        np.load(resume_dir / "blankout_profiles.npz") as resume_npz,
+        np.load(full_dir / "blankout_profiles.npz", allow_pickle=False) as full_npz,
+        np.load(resume_dir / "blankout_profiles.npz", allow_pickle=False) as resume_npz,
     ):
         for key in (
             "blankout",
@@ -253,10 +251,10 @@ def test_measure_blankout_resume(
         ):
             assert np.allclose(resume_npz[key], full_npz[key], atol=1e-12)
 
-    resume_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    assert resume_manifest["completed"] is True
-    assert resume_manifest["completed_samples"] == 4
-    assert resume_manifest["resumed_from_samples"] == 2
+    resume_meta = read_provenance_metadata(meta_path)
+    assert resume_meta.completed is True
+    assert resume_meta.sample_count == 4
+    assert resume_meta.details["resumed_from_samples"] == 2
 
     with (
         (full_dir / "metrics.csv").open(encoding="utf-8", newline="") as f_full,
@@ -309,6 +307,6 @@ def test_blankout_two_stage_measure_then_cpu_evaluate(
     ):
         assert list(csv.DictReader(f_two_csv)) == list(csv.DictReader(f_one_csv))
 
-    manifest = json.loads((twostage_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["completed"] is True
-    assert manifest["rollout_profiles"] == str(run_rollout_npz)
+    metadata = read_provenance_metadata(twostage_dir / "run_meta.json")
+    assert metadata.completed is True
+    assert metadata.details["rollout_profiles"] == str(run_rollout_npz)

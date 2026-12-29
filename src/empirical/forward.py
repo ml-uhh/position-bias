@@ -1,6 +1,7 @@
 """Unified forward branch-geometry and RoPE transport-kernel measurement."""
 
 from pathlib import Path
+import time
 from typing import Any, get_args
 
 import einops
@@ -17,15 +18,31 @@ from src.metrics.metrics import LambdaVariant, RolloutVariant, compute_lambda_va
 from src.rollout.engine import rollout_last_rows
 from src.util.checkpoint import atomic_torch_save, atomic_write_npz, load_validated_checkpoint
 from src.util.configs import EvalConfig, ForwardMeasurementConfig
-from src.util.execution import CachedPromptStream, GracefulStopContext
+from src.util.execution import (
+    CachedPromptStream,
+    GracefulStopContext,
+    extract_model_revision,
+    peak_gpu_memory_bytes,
+    reset_peak_gpu_memory,
+)
 from src.util.hooks import BranchActivationCapture, TransportActivationCapture
+from src.util.provenance import (
+    ProvenanceMetadata,
+    git_commit,
+    package_versions,
+    stage_provenance_is_complete,
+    write_provenance_metadata,
+)
 
 logger = structlog.get_logger()
 
 
 def forward_is_complete(*, output_dir: Path) -> bool:
-    """Return whether `forward_stats.npz` already exists in `output_dir`."""
-    return (output_dir / "forward_stats.npz").exists()
+    """Return whether `forward_stats.npz` and completed provenance metadata exist in `output_dir`."""
+    return (output_dir / "forward_stats.npz").exists() and stage_provenance_is_complete(
+        output_dir,
+        stage="forward",
+    )
 
 
 def accumulate_mixed_kernel_sum(
@@ -249,6 +266,8 @@ def run_forward_measurement(
         return True
 
     output_dir.mkdir(parents=True, exist_ok=True)
+    reset_peak_gpu_memory()
+    start_time = time.monotonic()
     batch_limit = (
         eval_config.num_batches if forward_config.num_batches is None else forward_config.num_batches
     )
@@ -341,6 +360,27 @@ def run_forward_measurement(
     )
     stats_path = output_dir / "forward_stats.npz"
     atomic_write_npz(stats_path, compressed=False, arrays=payload)
+    metadata = ProvenanceMetadata(
+        stage="forward",
+        completed=True,
+        model_id=eval_config.hf_model_config.model_id,
+        model_revision=extract_model_revision(model),
+        dataset=eval_config.dataset_config.model_dump(mode="json"),
+        sequence_length=eval_config.sequence_length,
+        seed=seed,
+        sample_count=int(state["sample_count"]),
+        runtime_seconds=time.monotonic() - start_time,
+        peak_gpu_memory_bytes=peak_gpu_memory_bytes(),
+        git_commit=git_commit(),
+        package_versions=package_versions(),
+        details={
+            "mode": forward_config.mode,
+            "batches_processed": int(state["batches_processed"]),
+            "num_layers": num_layers,
+            "skip_batches": forward_config.skip_batches,
+        },
+    )
+    write_provenance_metadata(output_dir / "run_meta.json", metadata=metadata)
     prompt_stream.flush_cache()
     checkpoint_path.unlink(missing_ok=True)
     logger.info(

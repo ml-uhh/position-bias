@@ -86,7 +86,7 @@ def test_full_intervention_pipeline_and_alibi_rope_report_parity(
 
     assert empirical_main.run_empirical(eval_cfg, seed=42, checkpoint_every=2, no_resume=False)
     alibi_root = eval_cfg.save_path / "intervention"
-    branch_stats_pt = alibi_root / "baseline_branch_stats.pt"
+    branch_stats_npz = alibi_root / "baseline_branch_stats.npz"
 
     beta_report.main(
         root=alibi_root,
@@ -94,7 +94,7 @@ def test_full_intervention_pipeline_and_alibi_rope_report_parity(
         bootstrap_samples=50,
         seed=42,
         betas="0.8,1.0,1.2",
-        branch_stats=branch_stats_pt,
+        branch_stats=branch_stats_npz,
     )
 
     rope_root = tmp_path / "rope_intervention"
@@ -109,7 +109,7 @@ def test_full_intervention_pipeline_and_alibi_rope_report_parity(
     beta_report.main(
         root=rope_root,
         kernel_npz=kernels_npz,
-        branch_stats=branch_stats_pt,
+        branch_stats=branch_stats_npz,
         betas="0.8,1.0,1.2",
         bootstrap_samples=50,
         seed=42,
@@ -271,13 +271,22 @@ def test_beta_report_multi_beta_sweep_mode(
         raw = rng.uniform(0.1, 1.0, size=(4, seq_len)).astype(np.float64)
         mean = raw.mean(axis=0)
         mean /= mean.sum()
-        torch.save(torch.from_numpy(raw), beta_dir / "raw_gradient_profiles.pt")
-        torch.save(torch.from_numpy(mean), beta_dir / "gradient_profile.pt")
-        torch.save(torch.randn(4, 32), beta_dir / "final_logits.pt")
+        np.savez(
+            beta_dir / "beta_outputs.npz",
+            allow_pickle=False,
+            raw_gradient_profiles=raw,
+            gradient_profile=mean,
+            final_logits=rng.standard_normal(size=(4, 32)).astype(np.float32),
+        )
 
-    stats = torch.tensor([[[4.0, 1.0, 0.2], [2.0, 1.5, 0.1]]] * 4, dtype=torch.float64)
-    branch_stats = root / "baseline_branch_stats.pt"
-    torch.save({"statistics": stats, "definition": "frobenius_norm_shapley"}, branch_stats)
+    stats = np.asarray([[[4.0, 1.0, 0.2], [2.0, 1.5, 0.1]]] * 4, dtype=np.float64)
+    branch_stats = root / "baseline_branch_stats.npz"
+    np.savez(
+        branch_stats,
+        allow_pickle=False,
+        statistics=stats,
+        definition=np.asarray("frobenius_norm_shapley"),
+    )
 
     rollout_cfg = RolloutConfig(
         sequence_length=seq_len,
@@ -380,10 +389,12 @@ def test_intervention_default_save_path_and_resume_skip(
     intervention_dir = run_dir / "intervention"
     assert empirical_main.run_empirical(eval_cfg, seed=7, checkpoint_every=1, no_resume=False)
     assert load_calls == 1
-    assert (intervention_dir / "prompt_manifest.pt").exists()
-    assert (intervention_dir / "baseline_branch_stats.pt").exists()
+    assert (intervention_dir / "prompt_manifest.npz").exists()
+    assert (intervention_dir / "baseline_branch_stats.npz").exists()
+    assert (intervention_dir / "run_meta.json").exists()
     for beta in (0.8, 1.0, 1.2):
-        assert (intervention_dir / f"beta_{beta}" / "gradient_profile.pt").exists()
+        assert (intervention_dir / f"beta_{beta}" / "beta_outputs.npz").exists()
+        assert (intervention_dir / f"beta_{beta}" / "run_meta.json").exists()
 
     assert empirical_main.run_empirical(eval_cfg, seed=7, checkpoint_every=1, no_resume=False)
     assert load_calls == 1

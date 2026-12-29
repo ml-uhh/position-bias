@@ -338,22 +338,26 @@ def test_metrics_and_profiles_edge_cases(tmp_path: Path) -> None:
         with pytest.raises(ValueError, match="Profile must"):
             normalize_profile(bad_profile)
 
-    pt_2d = tmp_path / "profile_2d.pt"
-    tensor_2d = torch.tensor(
+    npy_2d = tmp_path / "profile_2d.npy"
+    array_2d = np.asarray(
         [
             [1.0, 0.0, 0.0, 0.0, 0.0],
             [0.0, 2.0, 2.0, 0.0, 0.0],
             [0.0, 0.0, 0.0, 1.0, 3.0],
         ],
+        dtype=np.float64,
     )
-    torch.save(tensor_2d, pt_2d)
-    assert np.allclose(load_measured_profile(pt_2d, 1), np.array([0.0, 0.5, 0.5, 0.0, 0.0]))
-    assert np.allclose(load_measured_profile(pt_2d, -1), np.array([0.0, 0.0, 0.0, 0.25, 0.75]))
+    np.save(npy_2d, array_2d)
+    assert np.allclose(load_measured_profile(npy_2d, 1), np.array([0.0, 0.5, 0.5, 0.0, 0.0]))
+    assert np.allclose(load_measured_profile(npy_2d, -1), np.array([0.0, 0.0, 0.0, 0.25, 0.75]))
 
-    pt_3d = tmp_path / "profile_3d.pt"
-    torch.save(torch.ones(2, 2, 3), pt_3d)
+    npy_3d = tmp_path / "profile_3d.npy"
+    np.save(npy_3d, np.ones((2, 2, 3), dtype=np.float64))
     with pytest.raises(ValueError, match="Expected 1D or layer-by-position"):
-        load_measured_profile(pt_3d, 0)
+        load_measured_profile(npy_3d, 0)
+
+    with pytest.raises(ValueError, match=r"Expected \.npy"):
+        load_measured_profile(tmp_path / "profile.pt", 0)
 
     zeros = torch.zeros(1, 3, 4)
     strength = effective_attention_strength(zeros, zeros, norm_type="frobenius")

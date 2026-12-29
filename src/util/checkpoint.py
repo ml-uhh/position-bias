@@ -1,6 +1,7 @@
 """Atomic checkpoint and array persistence helpers."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+import csv
 import json
 from pathlib import Path
 from typing import Any
@@ -48,6 +49,25 @@ def atomic_write_npz(
     with temporary.open("wb") as handle:
         save_fn(handle, allow_pickle=False, **arrays)
     temporary.replace(path)
+
+
+def atomic_write_csv(path: Path, rows: Sequence[Mapping[str, Any]]) -> None:
+    """Write non-empty row dictionaries to CSV atomically via a temporary sibling file."""
+    if not rows:
+        raise ValueError(f"CSV rows must be non-empty when writing {path}.")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(f"{path.suffix}.tmp")
+    with temporary.open("w", newline="", encoding="utf-8") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(rows[0].keys()))
+        writer.writeheader()
+        writer.writerows(rows)
+    temporary.replace(path)
+
+
+def read_npz_arrays(path: Path) -> dict[str, NDArray[Any]]:
+    """Load every array from an NPZ archive with `allow_pickle=False`."""
+    with np.load(path, allow_pickle=False) as loaded:
+        return {key: np.asarray(loaded[key]) for key in loaded.files}
 
 
 def load_validated_checkpoint(

@@ -10,6 +10,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from src.metrics.metrics import AggregationLevel, RolloutVariant, normalized_wasserstein_1
+from src.util.checkpoint import atomic_write_csv
 from src.util.profiles import normalize_profile
 
 APPROXIMATION_PAIRS: tuple[tuple[str, str, str], ...] = (
@@ -64,12 +65,8 @@ def save_approximation_csv(
 
     """
     if not rows:
-        raise ValueError("Cannot write an empty approximation-metrics CSV")
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    with output_path.open("w", encoding="utf-8", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
-        writer.writeheader()
-        writer.writerows(rows)
+        raise ValueError("Cannot write an empty approximation-metrics CSV.")
+    atomic_write_csv(output_path, rows)
 
 
 def write_approximation_metrics(result_dir: Path) -> list[dict[str, str | float]]:
