@@ -21,6 +21,7 @@ from src.util.configs import BlankoutMeasurementConfig, EvalConfig
 from src.util.execution import (
     CachedPromptStream,
     GracefulStopContext,
+    GradientMemoryScope,
     extract_model_revision,
     peak_gpu_memory_bytes,
     reset_peak_gpu_memory,
@@ -114,19 +115,20 @@ def probability_gradient(
     device = embed.weight.device
     embeddings = embed(input_ids.to(device)).detach()
     embeddings.requires_grad = True
-    logits = (
-        model(
-            inputs_embeds=embeddings,
-            attention_mask=attention_mask.to(device),
-            use_cache=False,
+    with GradientMemoryScope(model):
+        logits = (
+            model(
+                inputs_embeds=embeddings,
+                attention_mask=attention_mask.to(device),
+                use_cache=False,
+            )
+            .logits[:, -1]
+            .float()
         )
-        .logits[:, -1]
-        .float()
-    )
-    probabilities = logits.softmax(-1)
-    if int(probabilities.argmax(-1).item()) != target:
-        raise RuntimeError("Unperturbed target changed between blank-out and gradient forwards.")
-    gradient = torch.autograd.grad(probabilities[:, target].sum(), embeddings)[0]
+        probabilities = logits.softmax(-1)
+        if int(probabilities.argmax(-1).item()) != target:
+            raise RuntimeError("Unperturbed target changed between blank-out and gradient forwards.")
+        gradient = torch.autograd.grad(probabilities[:, target].sum(), embeddings)[0]
     return gradient.float().norm(dim=-1)[0].detach().double().cpu()
 
 

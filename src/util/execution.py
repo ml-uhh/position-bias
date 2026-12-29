@@ -1,6 +1,6 @@
 """Shared determinism, signal handling, cached prompt streaming, and provenance helpers."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 import gc
 from pathlib import Path
 import signal
@@ -9,23 +9,25 @@ from typing import TYPE_CHECKING, Any, Self
 
 import einops
 import torch
-from torch import Tensor
+from torch import Tensor, nn
+from torch.autograd.graph import save_on_cpu
+from torch.utils.checkpoint import checkpoint
 from torch.utils.data import DataLoader
-from transformers import PreTrainedTokenizer, enable_full_determinism
+from transformers import PreTrainedModel, PreTrainedTokenizer, enable_full_determinism
 
 from src.dataset_wrapper import close_dataloader_iterator, load_wrapped_dataset
+from src.models.architecture import decoder_blocks
 from src.util.checkpoint import atomic_torch_save, load_validated_checkpoint
 from src.util.logging import LoggerWrapper
 from src.util.provenance import git_commit, package_versions
 
 if TYPE_CHECKING:
-    from transformers import PreTrainedModel
-
     from src.util.configs import EvalConfig
 
 __all__ = [
     "CachedPromptStream",
     "GracefulStopContext",
+    "GradientMemoryScope",
     "configure_determinism",
     "extract_model_revision",
     "git_commit",
@@ -57,6 +59,86 @@ def reset_peak_gpu_memory() -> None:
 def peak_gpu_memory_bytes() -> int:
     """Return peak allocated CUDA memory in bytes, or `0` on CPU-only runs."""
     return int(torch.cuda.max_memory_allocated()) if torch.cuda.is_available() else 0
+
+
+def _make_checkpointed_forward(original_forward: Callable[..., object]) -> Callable[..., object]:
+    return checkpoint(use_reentrant=False)(original_forward)
+
+
+class GradientMemoryScope:
+    """Apply non-reentrant gradient checkpointing and CPU activation offloading for a single gradient pass."""
+
+    def __init__(self, model: nn.Module) -> None:
+        """Store target model for scoped gradient checkpointing and CPU offloading."""
+        self._model = model
+        self._saved_block_forwards: list[tuple[nn.Module, bool, object]] = []
+        self._enabled_hf_checkpointing = False
+        self._save_on_cpu_context: save_on_cpu | None = None
+        self._active = False
+
+    def open(self) -> Self:
+        """Activate non-reentrant checkpointing wrappers and CPU offloading hooks idempotently."""
+        if self._active:
+            return self
+        self._active = True
+        try:
+            if isinstance(self._model, PreTrainedModel):
+                for block in decoder_blocks(self._model):
+                    had_instance_forward = "forward" in block.__dict__
+                    previous_entry = block.__dict__.get("forward")
+                    original_forward: Callable[..., object] = block.forward
+                    self._saved_block_forwards.append(
+                        (block, had_instance_forward, previous_entry),
+                    )
+                    block.forward = _make_checkpointed_forward(original_forward)
+                if (
+                    self._model.supports_gradient_checkpointing
+                    and not self._model.is_gradient_checkpointing
+                ):
+                    self._model.gradient_checkpointing_enable(
+                        gradient_checkpointing_kwargs={"use_reentrant": False},
+                    )
+                    self._enabled_hf_checkpointing = True
+
+            context = save_on_cpu(pin_memory=True)
+            context.__enter__()
+            self._save_on_cpu_context = context
+        except BaseException:
+            self.close()
+            raise
+        return self
+
+    def close(self) -> None:
+        """Restore wrapped decoder-block forwards, checkpointing flags, and CPU offload hooks idempotently."""
+        try:
+            if self._save_on_cpu_context is not None:
+                context = self._save_on_cpu_context
+                self._save_on_cpu_context = None
+                context.__exit__(None, None, None)
+        finally:
+            if self._enabled_hf_checkpointing and isinstance(self._model, PreTrainedModel):
+                self._model.gradient_checkpointing_disable()
+                self._enabled_hf_checkpointing = False
+            for block, had_instance_forward, previous_entry in reversed(self._saved_block_forwards):
+                if had_instance_forward:
+                    block.__dict__["forward"] = previous_entry
+                else:
+                    block.__dict__.pop("forward", None)
+            self._saved_block_forwards.clear()
+            self._active = False
+
+    def __enter__(self) -> Self:
+        """Activate configured memory-saving controls for the duration of the context."""
+        return self.open()
+
+    def __exit__(
+        self,
+        _exc_type: type[BaseException] | None,
+        _exc_value: BaseException | None,
+        _traceback: TracebackType | None,
+    ) -> None:
+        """Restore all model and autograd state modified by `__enter__`."""
+        self.close()
 
 
 class GracefulStopContext:

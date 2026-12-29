@@ -16,6 +16,7 @@ from src.util.configs import AttributionMeasurementConfig, EvalConfig
 from src.util.execution import (
     CachedPromptStream,
     GracefulStopContext,
+    GradientMemoryScope,
     extract_model_revision,
     peak_gpu_memory_bytes,
     reset_peak_gpu_memory,
@@ -50,14 +51,15 @@ def output_probability_attribution(
     inputs_embeds = embed(input_ids.to(embed_device)).detach()
     inputs_embeds.requires_grad = True
 
-    outputs = model(
-        inputs_embeds=inputs_embeds,
-        attention_mask=device_mask,
-        use_cache=False,
-    )
-    next_token_probabilities = torch.softmax(outputs.logits[:, -1, :].float(), dim=-1)
-    predicted_probabilities = next_token_probabilities.max(dim=-1).values
-    gradients = torch.autograd.grad(predicted_probabilities.sum(), inputs_embeds)[0]
+    with GradientMemoryScope(model):
+        outputs = model(
+            inputs_embeds=inputs_embeds,
+            attention_mask=device_mask,
+            use_cache=False,
+        )
+        next_token_probabilities = torch.softmax(outputs.logits[:, -1, :].float(), dim=-1)
+        predicted_probabilities = next_token_probabilities.max(dim=-1).values
+        gradients = torch.autograd.grad(predicted_probabilities.sum(), inputs_embeds)[0]
     attribution = gradients.float().norm(dim=-1)
     return attribution.detach(), predicted_probabilities.detach()
 

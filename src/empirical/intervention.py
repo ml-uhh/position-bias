@@ -25,6 +25,7 @@ from src.util.configs import EvalConfig, InterventionMeasurementConfig
 from src.util.execution import (
     CachedPromptStream,
     GracefulStopContext,
+    GradientMemoryScope,
     extract_model_revision,
     peak_gpu_memory_bytes,
     reset_peak_gpu_memory,
@@ -117,12 +118,11 @@ def process_beta_prompt(
     inputs_embeds = embed(device_ids).detach()
     inputs_embeds.requires_grad = True
 
-    with BetaScale(model, beta):
+    with BetaScale(model, beta), GradientMemoryScope(model):
         outputs = model(inputs_embeds=inputs_embeds, attention_mask=device_mask, use_cache=False)
-
-    final_logits = outputs.logits[0, -1, :].float()
-    probs = torch.softmax(final_logits, dim=-1)
-    grad = torch.autograd.grad(probs[target_id], inputs_embeds)[0]
+        final_logits = outputs.logits[0, -1, :].float()
+        probs = torch.softmax(final_logits, dim=-1)
+        grad = torch.autograd.grad(probs[target_id], inputs_embeds)[0]
     grad_norm = grad.norm(dim=-1)
     mask = device_mask.to(dtype=grad_norm.dtype)
     score = einops.rearrange(grad_norm * mask, "1 seq -> seq").detach().to(torch.float64).cpu()
