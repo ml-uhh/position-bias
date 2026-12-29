@@ -20,17 +20,6 @@ dataset_config:
   split: train
   streaming: true
 
-wandb_config:
-  project: position-bias
-  dir: ./wandb/wikipedia/2048/mpt-30b
-  name: mpt-30b-wikipedia-2048
-  tags:
-    - mpt-30b
-    - alibi
-    - wikipedia
-  group: alibi
-  job_type: evaluating
-
 forward_config:
   mode: branch_only
 attribution_config: {}

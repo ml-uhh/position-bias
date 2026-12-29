@@ -20,17 +20,6 @@ dataset_config:
   split: train
   streaming: true
 
-wandb_config:
-  project: position-bias
-  dir: ./wandb/wikipedia/2048/bloom-176b
-  name: bloom-176b-wikipedia-2048
-  tags:
-    - bloom-176b
-    - alibi
-    - wikipedia
-  group: alibi
-  job_type: evaluating
-
 forward_config:
   mode: branch_only
 attribution_config: {}

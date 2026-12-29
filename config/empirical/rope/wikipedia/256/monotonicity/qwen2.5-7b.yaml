@@ -20,18 +20,6 @@ dataset_config:
   split: train
   streaming: true
 
-wandb_config:
-  project: position-bias
-  dir: ./wandb/wikipedia/256/qwen2.5-7b-monotonicity
-  name: qwen2.5-7b-wikipedia-256-monotonicity
-  tags:
-    - qwen2.5-7b
-    - rope
-    - wikipedia
-    - monotonicity
-  group: rope
-  job_type: evaluating
-
 forward_config:
   mode: rope_kernel_only
   query_chunk_size: 16

@@ -59,53 +59,6 @@ class HFModelConfig(pydantic.BaseModel):
         return value
 
 
-class WandBConfig(pydantic.BaseModel):
-    """Optional experiment logging configuration."""
-
-    project: str = pydantic.Field(
-        default="position-bias",
-        description="Weights & Biases project name.",
-    )
-    entity: str | None = pydantic.Field(
-        default=None,
-        description="Weights & Biases entity or team name.",
-    )
-    dir: Path | None = pydantic.Field(
-        default=None,
-        description="Directory where Weights & Biases run files are stored.",
-    )
-    id: str | None = pydantic.Field(
-        default=None,
-        description="Weights & Biases run identifier used for resuming.",
-    )
-    name: str | None = pydantic.Field(
-        default=None,
-        description="Display name for the Weights & Biases run.",
-    )
-    notes: str | None = pydantic.Field(
-        default=None,
-        description="Detailed notes attached to the Weights & Biases run.",
-    )
-    tags: list[str] | None = pydantic.Field(
-        default=None,
-        description="Tags used to categorize the Weights & Biases run.",
-    )
-    group: str | None = pydantic.Field(
-        default=None,
-        description="Group name for organizing related Weights & Biases runs.",
-    )
-    job_type: str | None = pydantic.Field(
-        default=None,
-        description="Job type label within a Weights & Biases group.",
-    )
-    save_code: bool | None = pydantic.Field(
-        default=None,
-        description="Whether to upload source code snapshots to Weights & Biases.",
-    )
-
-    model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
-
-
 class ForwardMeasurementConfig(pydantic.BaseModel):
     """Configuration for forward branch geometry and optional RoPE transport capture."""
 
@@ -211,14 +164,6 @@ class EvalConfig(pydantic.BaseModel):
     dataset_config: DatasetConfig = pydantic.Field(
         default_factory=lambda: FineWebEduConfig(dataset_name="fineweb-edu"),
         description="Evaluation dataset configuration.",
-    )
-    wandb_config: WandBConfig = pydantic.Field(
-        default_factory=WandBConfig,
-        description="Optional Weights & Biases logging configuration.",
-    )
-    run_name: str | None = pydantic.Field(
-        default=None,
-        description="Optional human-readable identifier for the evaluation run.",
     )
     logging_config: LoggingConfig = pydantic.Field(
         default_factory=LoggingConfig,

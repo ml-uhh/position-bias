@@ -442,3 +442,14 @@ def test_readme_documents_alibi_slopes_and_character_prefilter() -> None:
         'len(sample["text"]) >= sequence_length',
     ):
         assert expected in readme_text
+
+
+@pytest.mark.parametrize("extra_key", ["unknown_field", "wandb_config", "run_name"])
+def test_eval_config_rejects_unknown_top_level_fields(extra_key: str) -> None:
+    """Verify EvalConfig rejects unexpected top-level configuration keys."""
+    payload: dict[str, Any] = {
+        "hf_model_config": {"model_id": "bigscience/bloom-7b1"},
+        extra_key: None,
+    }
+    with pytest.raises(pydantic.ValidationError):
+        EvalConfig.model_validate(payload)

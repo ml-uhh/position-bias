@@ -20,17 +20,6 @@ dataset_config:
   split: train
   streaming: true
 
-wandb_config:
-  project: position-bias
-  dir: ./wandb/fineweb-edu/256/bloom-7b1
-  name: bloom-7b1-fineweb-edu-256
-  tags:
-    - bloom-7b1
-    - alibi
-    - fineweb-edu
-  group: alibi
-  job_type: evaluating
-
 forward_config:
   mode: alibi_attention
 attribution_config: {}

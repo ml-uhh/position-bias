@@ -20,17 +20,6 @@ dataset_config:
   split: train
   streaming: true
 
-wandb_config:
-  project: position-bias
-  dir: ./wandb/dclm-baseline/256/mpt-7b
-  name: mpt-7b-dclm-baseline-256
-  tags:
-    - mpt-7b
-    - alibi
-    - dclm-baseline
-  group: alibi
-  job_type: evaluating
-
 forward_config:
   mode: alibi_attention
 attribution_config: {}

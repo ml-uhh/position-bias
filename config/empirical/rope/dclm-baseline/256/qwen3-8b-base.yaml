@@ -20,17 +20,6 @@ dataset_config:
   split: train
   streaming: true
 
-wandb_config:
-  project: position-bias
-  dir: ./wandb/dclm-baseline/256/qwen3-8b-base
-  name: qwen3-8b-base-dclm-baseline-256
-  tags:
-    - qwen3-8b-base
-    - rope
-    - dclm-baseline
-  group: rope
-  job_type: evaluating
-
 forward_config:
   mode: rope_transport
   query_chunk_size: 16

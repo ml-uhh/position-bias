@@ -20,17 +20,6 @@ dataset_config:
   split: train
   streaming: true
 
-wandb_config:
-  project: position-bias
-  dir: ./wandb/fineweb-edu/256/qwen2.5-7b
-  name: qwen2.5-7b-fineweb-edu-256
-  tags:
-    - qwen2.5-7b
-    - rope
-    - fineweb-edu
-  group: rope
-  job_type: evaluating
-
 intervention_config:
   num_prompts: 1024
   betas:

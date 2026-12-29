@@ -20,17 +20,6 @@ dataset_config:
   split: train
   streaming: true
 
-wandb_config:
-  project: position-bias
-  dir: ./wandb/fineweb-edu/256/falcon-rw-7b
-  name: falcon-rw-7b-fineweb-edu-256
-  tags:
-    - falcon-rw-7b
-    - alibi
-    - fineweb-edu
-  group: alibi
-  job_type: evaluating
-
 forward_config:
   mode: alibi_attention
 attribution_config: {}

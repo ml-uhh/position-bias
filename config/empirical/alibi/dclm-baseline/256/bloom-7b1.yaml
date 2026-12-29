@@ -20,17 +20,6 @@ dataset_config:
   split: train
   streaming: true
 
-wandb_config:
-  project: position-bias
-  dir: ./wandb/dclm-baseline/256/bloom-7b1
-  name: bloom-7b1-dclm-baseline-256
-  tags:
-    - bloom-7b1
-    - alibi
-    - dclm-baseline
-  group: alibi
-  job_type: evaluating
-
 forward_config:
   mode: alibi_attention
 attribution_config: {}
