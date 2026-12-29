@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-from typing import Any
+from typing import Any, assert_never
 
 import numpy as np
 import pydantic
@@ -32,7 +32,7 @@ from src.rollout.mask import CausalMaskConfig, SlidingWindowMaskConfig, make_mas
 from src.util.configs import EvalConfig, InterventionConfig
 from src.util.profiles import load_measured_profile, normalize_profile
 from src.util.pydantic import check_is_yaml, load_config, save_config
-from src.visualization.render import DEFAULT_PAPER_RENDER_CONFIG
+from src.visualization.render import PaperRenderConfig
 
 
 def _assert_causal_row_stochastic(matrix: np.ndarray) -> None:
@@ -49,7 +49,10 @@ def test_all_committed_configs_load_and_validate() -> None:  # noqa: PLR0915
     assert not Path("config/alibi_rollout").exists()
 
     validated: set[Path] = set()
-    paper_models = DEFAULT_PAPER_RENDER_CONFIG.models
+    render_cfg_path = Path("config/render.yaml")
+    render_cfg = load_config(render_cfg_path, PaperRenderConfig)
+    paper_models = render_cfg.models
+    validated.add(render_cfg_path)
 
     # 1. 40 per-(model, dataset, sequence_length) empirical configs + 6 intervention configs
     emp_paths = sorted(Path("config/empirical").rglob("*.yaml"))
@@ -162,7 +165,7 @@ def test_all_committed_configs_load_and_validate() -> None:  # noqa: PLR0915
     # Zero unvalidated files anywhere under config/
     all_config_files = {p for p in Path("config").rglob("*") if p.is_file()}
     assert validated == all_config_files
-    assert len(validated) == 67
+    assert len(validated) == 68
 
 
 def test_shell_runner_scripts_syntax_and_referenced_configs() -> None:
@@ -195,12 +198,14 @@ def test_shell_runner_scripts_syntax_and_referenced_configs() -> None:
         if script_name == "empirical.sh":
             assert refs == emp_expected
         elif script_name == "rollout.sh":
-            assert refs == rollout_expected
+            assert refs == rollout_expected | {"config/render.yaml"}
             assert not any(ref.startswith("config/empirical/") for ref in refs)
         elif script_name == "intervention.sh":
             assert "config/intervention.yaml" in refs
             assert intv_expected.issubset(refs)
             assert "results/intervention" not in script.read_text(encoding="utf-8")
+        else:
+            assert_never(script_name)
 
 
 def test_rollout_and_blankout_evaluate_are_pure_cpu() -> None:

@@ -540,14 +540,6 @@ def compute_stability(
     return stability
 
 
-def parse_betas(betas: str) -> tuple[float, ...]:
-    """Parse, deduplicate, sort, and validate a comma-separated list of betas including 1.0."""
-    parsed = tuple(sorted({float(b) for b in betas.split(",")}))
-    if 1.0 not in parsed:
-        raise ValueError(f"betas must include 1.0 (the fixed reference point), got {betas}")
-    return parsed
-
-
 def main(
     root: Annotated[
         Path,
@@ -563,7 +555,8 @@ def main(
     baseline_rollout_config: Annotated[
         Path | None,
         typer.Option(
-            "--baseline-rollout-config", help="ALiBi ModelConfig YAML defining baseline kernels."
+            "--baseline-rollout-config",
+            help="ALiBi RolloutConfig YAML defining baseline kernels.",
         ),
     ] = None,
     kernel_npz: Annotated[
@@ -574,19 +567,6 @@ def main(
         str,
         typer.Option("--kernel-key", help="Key inside --kernel-npz for the transport kernels."),
     ] = "mean_transport_kernel",
-    bootstrap_samples: Annotated[
-        int | None,
-        typer.Option("--bootstrap-samples", help="Override paired prompt-bootstrap resamples."),
-    ] = None,
-    tail_fraction: Annotated[
-        float | None,
-        typer.Option("--tail-fraction", help="Override prefix/recency endpoint fraction."),
-    ] = None,
-    seed: Annotated[int | None, typer.Option("--seed", help="Override bootstrap seed.")] = None,
-    betas: Annotated[
-        str | None,
-        typer.Option("--betas", help="Override comma-separated beta values (must include 1.0)."),
-    ] = None,
     branch_stats: Annotated[
         Path | None,
         typer.Option(
@@ -596,23 +576,17 @@ def main(
     ] = None,
 ) -> None:
     """
-    Assemble the no-refit beta-intervention report for ALiBi or RoPE models. CPU-only.
+    Assemble the no-refit beta-intervention report for ALiBi or RoPE models on CPU.
 
-    Provide either ``--baseline-rollout-config`` (ALiBi content-free kernel YAML) or
-    ``--kernel-npz`` (projection-aware RoPE transport kernels).
+    Provide either ``--baseline-rollout-config`` (ALiBi content-free kernel YAML) or ``--kernel-npz`` (projection-aware RoPE transport kernels).
     """
     if (baseline_rollout_config is None) == (kernel_npz is None):
         raise ValueError("Provide exactly one of --baseline-rollout-config or --kernel-npz")
 
     icfg = load_config(intervention_config, InterventionConfig)
-    beta_values = icfg.betas if betas is None else parse_betas(betas)
-    is_sweep = beta_values != icfg.betas
+    beta_values = icfg.betas
+    is_sweep = icfg.sweep
     stem = "beta_sweep_results" if is_sweep else "beta_results"
-    resolved_bootstrap_samples = (
-        icfg.bootstrap_samples if bootstrap_samples is None else bootstrap_samples
-    )
-    resolved_tail_fraction = icfg.tail_fraction if tail_fraction is None else tail_fraction
-    resolved_seed = icfg.seed if seed is None else seed
     resolved_branch_stats = (
         branch_stats if branch_stats is not None else root / "baseline_branch_stats.npz"
     )
@@ -644,14 +618,14 @@ def main(
         predicted,
         grad_profile,
         beta_values,
-        tail_fraction=resolved_tail_fraction,
+        tail_fraction=icfg.tail_fraction,
     )
     ci_prefix, ci_recency = compute_cis(
         raw,
         beta_values,
-        bootstrap_samples=resolved_bootstrap_samples,
-        seed=resolved_seed,
-        tail_fraction=resolved_tail_fraction,
+        bootstrap_samples=icfg.bootstrap_samples,
+        seed=icfg.seed,
+        tail_fraction=icfg.tail_fraction,
     )
     baseline_w1 = compute_baseline_w1(
         attention_kernels,
@@ -663,8 +637,8 @@ def main(
         predicted,
         grad_profile,
         beta_values,
-        bootstrap_samples=resolved_bootstrap_samples,
-        seed=resolved_seed,
+        bootstrap_samples=icfg.bootstrap_samples,
+        seed=icfg.seed,
     )
     beta_sweep_trend = (
         compute_beta_sweep_trend(
@@ -674,9 +648,9 @@ def main(
             delta_prefix_measured,
             delta_recency_measured=delta_recency_measured,
             betas=beta_values,
-            bootstrap_samples=resolved_bootstrap_samples,
-            seed=resolved_seed,
-            tail_fraction=resolved_tail_fraction,
+            bootstrap_samples=icfg.bootstrap_samples,
+            seed=icfg.seed,
+            tail_fraction=icfg.tail_fraction,
         )
         if is_sweep
         else None
@@ -697,9 +671,9 @@ def main(
         "stability": stability,
         "profile_trend": {beta: stats.as_dict() for beta, stats in profile_trend.items()},
         "beta_sweep_trend": beta_sweep_trend.as_dict() if beta_sweep_trend is not None else None,
-        "bootstrap_samples": resolved_bootstrap_samples,
-        "tail_fraction": resolved_tail_fraction,
-        "seed": resolved_seed,
+        "bootstrap_samples": icfg.bootstrap_samples,
+        "tail_fraction": icfg.tail_fraction,
+        "seed": icfg.seed,
         "calibration": calibration,
         "lambda_schedules": shapley_schedules,
     }

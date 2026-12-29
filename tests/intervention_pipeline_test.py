@@ -88,12 +88,21 @@ def test_full_intervention_pipeline_and_alibi_rope_report_parity(
     alibi_root = eval_cfg.save_path / "intervention"
     branch_stats_npz = alibi_root / "baseline_branch_stats.npz"
 
+    icfg_path = tmp_path / "intervention.yaml"
+    save_config(
+        icfg_path,
+        InterventionConfig(
+            num_prompts=num_prompts,
+            betas=(0.8, 1.0, 1.2),
+            bootstrap_samples=50,
+            seed=42,
+        ),
+    )
+
     beta_report.main(
         root=alibi_root,
+        intervention_config=icfg_path,
         baseline_rollout_config=rollout_path,
-        bootstrap_samples=50,
-        seed=42,
-        betas="0.8,1.0,1.2",
         branch_stats=branch_stats_npz,
     )
 
@@ -108,11 +117,9 @@ def test_full_intervention_pipeline_and_alibi_rope_report_parity(
 
     beta_report.main(
         root=rope_root,
+        intervention_config=icfg_path,
         kernel_npz=kernels_npz,
         branch_stats=branch_stats_npz,
-        betas="0.8,1.0,1.2",
-        bootstrap_samples=50,
-        seed=42,
     )
 
     alibi_metrics = json.loads(
@@ -300,12 +307,21 @@ def test_beta_report_multi_beta_sweep_mode(
     rollout_path = tmp_path / "rollout.yaml"
     save_config(rollout_path, rollout_cfg)
 
+    sweep_cfg_path = tmp_path / "sweep_intervention.yaml"
+    save_config(
+        sweep_cfg_path,
+        InterventionConfig(
+            betas=betas,
+            bootstrap_samples=25,
+            seed=42,
+            sweep=True,
+        ),
+    )
+
     beta_report.main(
         root=root,
+        intervention_config=sweep_cfg_path,
         baseline_rollout_config=rollout_path,
-        bootstrap_samples=25,
-        seed=42,
-        betas="0.6,0.8,1.0,1.2,1.4",
         branch_stats=branch_stats,
     )
 

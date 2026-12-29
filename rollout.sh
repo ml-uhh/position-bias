@@ -165,4 +165,4 @@ run_blankout_eval results/fineweb-edu/256/smollm3-3b-base
 # ---------------------------------------------------------------------------
 # 5. Render paper tables and figures
 # ---------------------------------------------------------------------------
-uv run -m src.visualization.render
+uv run -m src.visualization.render --config config/render.yaml

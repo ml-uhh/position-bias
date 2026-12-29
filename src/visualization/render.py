@@ -2,14 +2,8 @@
 
 import csv
 import json
-import os
 from pathlib import Path
 from typing import Annotated, Any, Literal
-
-os.environ.setdefault(
-    "MPLCONFIGDIR",
-    str(Path(__file__).resolve().parents[2] / ".cache" / "matplotlib"),
-)
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -26,14 +20,21 @@ logger = structlog.get_logger()
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_RESULTS = ROOT / "results"
 DEFAULT_OUTPUT = ROOT / "paper_outputs"
+DEFAULT_RENDER_CONFIG_PATH = ROOT / "config" / "render.yaml"
 
 
 class PaperModelMetadata(pydantic.BaseModel):
     """Metadata needed to render paper tables and figures for one model."""
 
-    family: Literal["alibi", "rope"]
-    parameters: str
-    depth: int
+    family: Literal["alibi", "rope"] = pydantic.Field(
+        description="Positional encoding family of the model.",
+    )
+    parameters: str = pydantic.Field(
+        description="Parameter count label displayed in paper tables.",
+    )
+    depth: pydantic.PositiveInt = pydantic.Field(
+        description="Number of transformer decoder layers in the model.",
+    )
 
     model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
 
@@ -41,39 +42,34 @@ class PaperModelMetadata(pydantic.BaseModel):
 class PaperRenderConfig(pydantic.BaseModel):
     """Render configuration listing paper models, datasets, and intervention subset."""
 
-    models: dict[str, PaperModelMetadata]
-    main_datasets: list[str]
-    context_datasets: list[str]
-    intervention_models: list[str]
-    intervention_betas: tuple[float, ...] = (0.8, 1.2)
+    models: dict[str, PaperModelMetadata] = pydantic.Field(
+        description="Ordered mapping from model name to table and figure metadata.",
+    )
+    main_datasets: list[str] = pydantic.Field(
+        description="Datasets included in the 256-token evaluation tables and figures.",
+    )
+    context_datasets: list[str] = pydantic.Field(
+        description="Datasets included in the 2048-token long-context tables and figures.",
+    )
+    intervention_models: list[str] = pydantic.Field(
+        description="Model names included in the attention-branch intervention table.",
+    )
+    intervention_betas: tuple[float, ...] = pydantic.Field(
+        default=(0.8, 1.2),
+        description="Beta scaling values reported in the intervention table.",
+    )
 
     model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
 
-
-DEFAULT_PAPER_RENDER_CONFIG = PaperRenderConfig(
-    models={
-        "falcon-rw-7b": PaperModelMetadata(family="alibi", parameters="7B", depth=36),
-        "mpt-7b": PaperModelMetadata(family="alibi", parameters="7B", depth=32),
-        "mpt-30b": PaperModelMetadata(family="alibi", parameters="30B", depth=48),
-        "bloom-7b1": PaperModelMetadata(family="alibi", parameters="7.1B", depth=30),
-        "bloom-176b": PaperModelMetadata(family="alibi", parameters="176B", depth=70),
-        "qwen2.5-7b": PaperModelMetadata(family="rope", parameters="7B", depth=28),
-        "qwen2.5-32b": PaperModelMetadata(family="rope", parameters="32B", depth=64),
-        "qwen2.5-72b": PaperModelMetadata(family="rope", parameters="72B", depth=80),
-        "qwen3-8b-base": PaperModelMetadata(family="rope", parameters="8B", depth=36),
-        "smollm3-3b-base": PaperModelMetadata(family="rope", parameters="3B", depth=36),
-    },
-    main_datasets=["fineweb-edu", "dclm-baseline", "wikipedia"],
-    context_datasets=["wikipedia"],
-    intervention_models=[
-        "bloom-7b1",
-        "mpt-7b",
-        "falcon-rw-7b",
-        "qwen2.5-7b",
-        "qwen3-8b-base",
-        "smollm3-3b-base",
-    ],
-)
+    @pydantic.model_validator(mode="after")
+    def validate_intervention_models(self) -> "PaperRenderConfig":
+        """Validate that models is non-empty and every intervention model is listed in models."""
+        if not self.models:
+            raise ValueError("models must be non-empty.")
+        missing = [name for name in self.intervention_models if name not in self.models]
+        if missing:
+            raise ValueError(f"intervention_models contains unknown model names: {', '.join(missing)}.")
+        return self
 
 
 def read_csv(path: Path) -> list[dict[str, str]]:
@@ -424,16 +420,12 @@ def main(
         typer.Option("--output-dir", help="Destination directory for rendered tables and figures."),
     ] = DEFAULT_OUTPUT,
     config_path: Annotated[
-        Path | None,
-        typer.Option("--config", help="Optional PaperRenderConfig YAML overriding defaults."),
-    ] = None,
+        Path,
+        typer.Option("--config", help="Path to PaperRenderConfig YAML."),
+    ] = DEFAULT_RENDER_CONFIG_PATH,
 ) -> None:
     """Render all available paper tables and figures from canonical result directories."""
-    config = (
-        load_config(config_path, PaperRenderConfig)
-        if config_path is not None
-        else DEFAULT_PAPER_RENDER_CONFIG
-    )
+    config = load_config(config_path, PaperRenderConfig)
     output_dir.mkdir(parents=True, exist_ok=True)
     render_model_table(config, output_dir)
     render_rollout_table(config, results_dir, output_dir, 256, config.main_datasets)

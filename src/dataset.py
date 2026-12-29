@@ -19,61 +19,55 @@ class FineWebEduConfig(BaseDatasetConfig):
     """Configuration for downloading the FineWeb-Edu dataset."""
 
     dataset_name: Literal["fineweb-edu"] = pydantic.Field(
-        description="Name identifier for the FineWeb-Edu dataset",
+        description="Name identifier for the FineWeb-Edu dataset.",
     )
-
     sample: Literal["sample-10BT", "sample-100BT", "sample-350BT"] = pydantic.Field(
         default="sample-10BT",
-        description="Dataset sample to use (10BT, 100BT, or 350BT tokens)",
+        description="Dataset sample to use (10BT, 100BT, or 350BT tokens).",
     )
-
     split: Literal["train"] = pydantic.Field(
         default="train",
-        description="Dataset split to load",
+        description="Dataset split to load.",
     )
-
     repo_id: str = pydantic.Field(
         default="HuggingFaceFW/fineweb-edu",
-        description="HuggingFace repository identifier for FineWeb-Edu",
+        description="HuggingFace repository identifier for FineWeb-Edu.",
     )
     revision: str = pydantic.Field(
         default="v1.4.0",
-        description="Dataset version or git revision",
+        description="Dataset version or git revision.",
     )
     streaming: bool = pydantic.Field(
         default=True,
-        description="Whether to load the dataset in streaming mode",
+        description="Whether to load the dataset in streaming mode.",
     )
-
-    model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
 
 
 class DCLMBaselineConfig(BaseDatasetConfig):
     """Configuration for downloading the DCLM Baseline dataset."""
 
     dataset_name: Literal["dclm-baseline"] = pydantic.Field(
-        description="Name identifier for the DCLM Baseline dataset",
+        description="Name identifier for the DCLM Baseline dataset.",
     )
-
     sample: None = pydantic.Field(
         default=None,
-        description="No sampling options for DCLM Baseline dataset",
+        description="Dataset subset name; fixed to None for DCLM-Baseline.",
     )
     split: Literal["train"] = pydantic.Field(
         default="train",
-        description="Dataset split to load",
+        description="Dataset split to load.",
     )
     repo_id: str = pydantic.Field(
         default="mlfoundations/dclm-baseline-1.0",
-        description="HuggingFace repository identifier for DCLM Baseline",
+        description="HuggingFace repository identifier for DCLM Baseline.",
     )
     revision: None = pydantic.Field(
         default=None,
-        description="No specific revision for DCLM Baseline dataset",
+        description="Optional Hugging Face dataset git revision.",
     )
     streaming: bool = pydantic.Field(
         default=True,
-        description="Whether to load the dataset in streaming mode",
+        description="Whether to load the dataset in streaming mode.",
     )
 
 
@@ -82,28 +76,27 @@ class WikipediaConfig(BaseDatasetConfig):
 
     dataset_name: Literal["wikipedia"] = pydantic.Field(
         default="wikipedia",
-        description="Name identifier for the Wikipedia dataset",
+        description="Name identifier for the Wikipedia dataset.",
     )
-
     sample: str = pydantic.Field(
         default="20231101.en",
-        description="Dataset sample to use",
+        description="Dataset sample to use.",
     )
     split: Literal["train"] = pydantic.Field(
         default="train",
-        description="Dataset split to load",
+        description="Dataset split to load.",
     )
     repo_id: str = pydantic.Field(
         default="wikimedia/wikipedia",
-        description="HuggingFace repository identifier for Wikipedia",
+        description="HuggingFace repository identifier for Wikipedia.",
     )
     revision: None = pydantic.Field(
         default=None,
-        description="Dataset version or git revision",
+        description="Optional Hugging Face dataset git revision.",
     )
     streaming: bool = pydantic.Field(
         default=True,
-        description="Whether to load the dataset in streaming mode",
+        description="Whether to load the dataset in streaming mode.",
     )
 
 

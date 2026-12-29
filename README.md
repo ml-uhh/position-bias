@@ -84,9 +84,8 @@ Every experiment uses static, Pydantic-validated YAML configs under `config/`
 - `config/empirical/{alibi,rope}/fineweb-edu/256/intervention/<model>.yaml`: 6 `EvalConfig` files configuring the single-load 1024-prompt `intervention_config` GPU pass for the beta-scaling study.
 - `config/rollout/alibi/{256,2048}/<model>.yaml`: 10 dataset-agnostic `RolloutConfig` files specifying `kernel_config.kernel_type: alibi` with structural kernel parameters (`alibi_slopes`, `num_heads`, `num_layers`, `mask_config`, `content_config`).
 - `config/rollout/rope/{256,2048}/<model>.yaml`: 10 dataset-agnostic `RolloutConfig` files specifying `kernel_config.kernel_type: empirical_transport` with depth, Hugging Face model ID, and transport kernel key.
-- `config/intervention.yaml`: shared `InterventionConfig` parameters for the
-  attention-branch beta-scaling interventions (`num_prompts`, `betas`,
-  `bootstrap_samples`, `tail_fraction`, `seed`).
+- `config/intervention.yaml`: shared `InterventionConfig` parameters for the attention-branch beta-scaling interventions (`num_prompts`, `betas`, `bootstrap_samples`, `tail_fraction`, `seed`, `sweep`).
+- `config/render.yaml`: `PaperRenderConfig` model inventory, dataset split lists, and intervention subset for rendering paper tables and figures.
 
 The main comparison uses normalized one-dimensional Wasserstein distance with
 ground metric `|i-j|/(n-1)`. The adaptive mixing coefficient is computed from
@@ -147,7 +146,7 @@ uv run -m src.intervention.beta_report \
   --baseline-rollout-config config/rollout/alibi/256/mpt-7b.yaml
 
 # Regenerate CSV tables and PDF figures (CPU)
-uv run -m src.visualization.render
+uv run -m src.visualization.render --config config/render.yaml
 ```
 
 The attribution, forward-measurement, and blank-out stages write resumable
@@ -183,7 +182,7 @@ uv run ty check src/ tests/
 
 The test suite checks source-contribution kernels, rollout normalization,
 blank-out evaluation, norm-Shapley calibration, attention-branch intervention
-semantics, all 67 committed YAML configs, and shell runner syntax without
+semantics, all 68 committed YAML configs, and shell runner syntax without
 downloading model weights.
 
 ## Contributing

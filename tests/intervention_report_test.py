@@ -1,12 +1,12 @@
 """Sanity checks for the attention-scaling intervention report."""
 
 import numpy as np
+import pydantic
 import pytest
 
 from src.intervention.beta_report import (
     compute_beta_sweep_trend,
     paired_bootstrap_ci,
-    parse_betas,
     predict_beta_profile,
     prefix_mass,
     recency_mass,
@@ -17,6 +17,7 @@ from src.rollout.content_prior import ScalarContentPriorConfig
 from src.rollout.kernel import AlibiKernelConfig
 from src.rollout.lambda_schedule import CustomLambdaScheduleConfig
 from src.rollout.main import RolloutConfig, compute_attention_kernels, compute_model_results
+from src.util.configs import InterventionConfig
 
 ATOL = 1e-6
 
@@ -94,12 +95,22 @@ def test_results_table_reports_only_same_beta_w1() -> None:
     assert len(w1_keys) == len(betas)
 
 
-def test_parse_betas_sorts_dedupes_and_requires_reference_point() -> None:
-    """parse_betas sorts and dedupes the comma-separated list, and rejects a set missing 1.0."""
-    assert parse_betas("1.2,0.8,1.0,0.8") == (0.8, 1.0, 1.2)
-    assert parse_betas("0.6,0.8,1.0,1.2,1.4") == (0.6, 0.8, 1.0, 1.2, 1.4)
-    with pytest.raises(ValueError, match=r"1\.0"):
-        parse_betas("0.8,1.2")
+def test_intervention_config_validates_beta_ordering_uniqueness_and_reference_point() -> None:
+    """InterventionConfig accepts sorted unique beta tuples containing 1.0 and rejects invalid tuples."""
+    standard = InterventionConfig(betas=(0.8, 1.0, 1.2))
+    assert standard.betas == (0.8, 1.0, 1.2)
+    assert standard.sweep is False
+
+    sweep = InterventionConfig(betas=(0.6, 0.8, 1.0, 1.2, 1.4), sweep=True)
+    assert sweep.betas == (0.6, 0.8, 1.0, 1.2, 1.4)
+    assert sweep.sweep is True
+
+    with pytest.raises(pydantic.ValidationError, match="sorted ascending"):
+        InterventionConfig(betas=(1.2, 0.8, 1.0))
+    with pytest.raises(pydantic.ValidationError, match="unique"):
+        InterventionConfig(betas=(0.8, 0.8, 1.0))
+    with pytest.raises(pydantic.ValidationError, match=r"1\.0"):
+        InterventionConfig(betas=(0.8, 1.2))
 
 
 def _profile_with_prefix_recency_mass(target_prefix: float, target_recency: float) -> np.ndarray:

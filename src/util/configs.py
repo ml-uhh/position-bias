@@ -8,6 +8,7 @@ import pydantic
 from src.dataset import DatasetConfig, FineWebEduConfig
 
 DEFAULT_INTERVENTION_CONFIG_PATH = Path("config/intervention.yaml")
+DEFAULT_RENDER_CONFIG_PATH = Path("config/render.yaml")
 
 ForwardMode = Literal["branch_only", "rope_transport", "rope_kernel_only"]
 
@@ -25,10 +26,21 @@ def _validate_beta_tuple(betas: tuple[float, ...]) -> tuple[float, ...]:
 class HFModelConfig(pydantic.BaseModel):
     """Hugging Face model loading configuration."""
 
-    model_id: str
-    cache_dir: Path | None = None
-    max_memory: dict[int | str, str] | None = None
-    device_map: dict[int | str, int | str] | str | None = None
+    model_id: str = pydantic.Field(
+        description="Hugging Face Hub model repository identifier.",
+    )
+    cache_dir: pydantic.DirectoryPath | None = pydantic.Field(
+        default=None,
+        description="Existing local directory used to cache Hugging Face model files.",
+    )
+    max_memory: dict[int | str, str] | None = pydantic.Field(
+        default=None,
+        description="Optional per-device maximum memory allocation map.",
+    )
+    device_map: dict[int | str, int | str] | str | None = pydantic.Field(
+        default=None,
+        description="Device placement strategy passed to Hugging Face model loading.",
+    )
 
     model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
 
@@ -36,16 +48,46 @@ class HFModelConfig(pydantic.BaseModel):
 class WandBConfig(pydantic.BaseModel):
     """Optional experiment logging configuration."""
 
-    project: str = "position-bias"
-    entity: str | None = None
-    dir: Path | None = None
-    id: str | None = None
-    name: str | None = None
-    notes: str | None = None
-    tags: list[str] | None = None
-    group: str | None = None
-    job_type: str | None = None
-    save_code: bool | None = None
+    project: str = pydantic.Field(
+        default="position-bias",
+        description="Weights & Biases project name.",
+    )
+    entity: str | None = pydantic.Field(
+        default=None,
+        description="Weights & Biases entity or team name.",
+    )
+    dir: Path | None = pydantic.Field(
+        default=None,
+        description="Directory where Weights & Biases run files are stored.",
+    )
+    id: str | None = pydantic.Field(
+        default=None,
+        description="Weights & Biases run identifier used for resuming.",
+    )
+    name: str | None = pydantic.Field(
+        default=None,
+        description="Display name for the Weights & Biases run.",
+    )
+    notes: str | None = pydantic.Field(
+        default=None,
+        description="Detailed notes attached to the Weights & Biases run.",
+    )
+    tags: list[str] | None = pydantic.Field(
+        default=None,
+        description="Tags used to categorize the Weights & Biases run.",
+    )
+    group: str | None = pydantic.Field(
+        default=None,
+        description="Group name for organizing related Weights & Biases runs.",
+    )
+    job_type: str | None = pydantic.Field(
+        default=None,
+        description="Job type label within a Weights & Biases group.",
+    )
+    save_code: bool | None = pydantic.Field(
+        default=None,
+        description="Whether to upload source code snapshots to Weights & Biases.",
+    )
 
     model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
 
@@ -53,10 +95,21 @@ class WandBConfig(pydantic.BaseModel):
 class ForwardMeasurementConfig(pydantic.BaseModel):
     """Configuration for forward branch geometry and optional RoPE transport capture."""
 
-    mode: ForwardMode
-    num_batches: pydantic.PositiveInt | None = None
-    skip_batches: pydantic.NonNegativeInt = 0
-    query_chunk_size: pydantic.PositiveInt = 16
+    mode: ForwardMode = pydantic.Field(
+        description="Forward capture mode selecting branch statistics, RoPE transport, or kernel-only collection.",
+    )
+    num_batches: pydantic.PositiveInt | None = pydantic.Field(
+        default=None,
+        description="Optional override for the number of batches processed during forward measurement.",
+    )
+    skip_batches: pydantic.NonNegativeInt = pydantic.Field(
+        default=0,
+        description="Number of initial dataset batches skipped before forward capture begins.",
+    )
+    query_chunk_size: pydantic.PositiveInt = pydantic.Field(
+        default=16,
+        description="Number of query rows processed per chunk during RoPE transport computation.",
+    )
 
     model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
 
@@ -64,7 +117,10 @@ class ForwardMeasurementConfig(pydantic.BaseModel):
 class AttributionMeasurementConfig(pydantic.BaseModel):
     """Configuration for input-embedding probability-gradient attribution."""
 
-    num_batches: pydantic.PositiveInt | None = None
+    num_batches: pydantic.PositiveInt | None = pydantic.Field(
+        default=None,
+        description="Optional override for the number of batches processed during attribution.",
+    )
 
     model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
 
@@ -72,9 +128,18 @@ class AttributionMeasurementConfig(pydantic.BaseModel):
 class BlankoutMeasurementConfig(pydantic.BaseModel):
     """Configuration for matched-prompt token blank-out validation."""
 
-    num_samples: pydantic.PositiveInt = 100
-    position_batch_size: pydantic.PositiveInt = 8
-    rollout_profiles: Path | None = None
+    num_samples: pydantic.PositiveInt = pydantic.Field(
+        default=100,
+        description="Number of prompts evaluated in the token blank-out experiment.",
+    )
+    position_batch_size: pydantic.PositiveInt = pydantic.Field(
+        default=8,
+        description="Number of masked token positions evaluated per forward batch.",
+    )
+    rollout_profiles: Path | None = pydantic.Field(
+        default=None,
+        description="Optional path to a saved rollout NPZ archive used for comparison.",
+    )
 
     model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
 
@@ -82,8 +147,14 @@ class BlankoutMeasurementConfig(pydantic.BaseModel):
 class InterventionMeasurementConfig(pydantic.BaseModel):
     """Configuration for GPU attention-branch beta-scaling interventions."""
 
-    num_prompts: pydantic.PositiveInt = 1024
-    betas: tuple[pydantic.PositiveFloat, ...] = (0.8, 1.0, 1.2)
+    num_prompts: pydantic.PositiveInt = pydantic.Field(
+        default=1024,
+        description="Number of prompts evaluated for each beta scaling factor.",
+    )
+    betas: tuple[pydantic.PositiveFloat, ...] = pydantic.Field(
+        default=(0.8, 1.0, 1.2),
+        description="Sorted unique attention-branch scaling factors including 1.0.",
+    )
 
     model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
 
@@ -97,22 +168,60 @@ class InterventionMeasurementConfig(pydantic.BaseModel):
 class EvalConfig(pydantic.BaseModel):
     """Configuration for model measurements."""
 
-    batch_size: pydantic.PositiveInt = 1
-    num_batches: pydantic.PositiveInt
-    num_workers: pydantic.NonNegativeInt = 0
-    sequence_length: pydantic.PositiveInt = 256
-    save_path: Path = Path("./results")
-    disable_causal_mask: bool = False
-    hf_model_config: HFModelConfig
-    dataset_config: DatasetConfig = pydantic.Field(
-        default_factory=lambda: FineWebEduConfig(dataset_name="fineweb-edu")
+    batch_size: pydantic.PositiveInt = pydantic.Field(
+        default=1,
+        description="Number of sequences processed per evaluation batch.",
     )
-    wandb_config: WandBConfig = pydantic.Field(default_factory=WandBConfig)
-    run_name: str | None = None
-    forward_config: ForwardMeasurementConfig | None = None
-    attribution_config: AttributionMeasurementConfig | None = None
-    blankout_config: BlankoutMeasurementConfig | None = None
-    intervention_config: InterventionMeasurementConfig | None = None
+    num_batches: pydantic.PositiveInt = pydantic.Field(
+        description="Total number of evaluation batches drawn from the dataset.",
+    )
+    num_workers: pydantic.NonNegativeInt = pydantic.Field(
+        default=0,
+        description="Number of DataLoader worker processes.",
+    )
+    sequence_length: pydantic.PositiveInt = pydantic.Field(
+        default=256,
+        description="Tokenized prompt length in tokens.",
+    )
+    save_path: Path = pydantic.Field(
+        default=Path("./results"),
+        description="Root directory where measurement outputs are written.",
+    )
+    disable_causal_mask: bool = pydantic.Field(
+        default=False,
+        description="Whether to disable the causal attention mask during evaluation.",
+    )
+    hf_model_config: HFModelConfig = pydantic.Field(
+        description="Hugging Face model loading configuration.",
+    )
+    dataset_config: DatasetConfig = pydantic.Field(
+        default_factory=lambda: FineWebEduConfig(dataset_name="fineweb-edu"),
+        description="Evaluation dataset configuration.",
+    )
+    wandb_config: WandBConfig = pydantic.Field(
+        default_factory=WandBConfig,
+        description="Optional Weights & Biases logging configuration.",
+    )
+    run_name: str | None = pydantic.Field(
+        default=None,
+        description="Optional human-readable identifier for the evaluation run.",
+    )
+    forward_config: ForwardMeasurementConfig | None = pydantic.Field(
+        default=None,
+        description="Optional forward branch and transport measurement configuration.",
+    )
+    attribution_config: AttributionMeasurementConfig | None = pydantic.Field(
+        default=None,
+        description="Optional input-embedding attribution measurement configuration.",
+    )
+    blankout_config: BlankoutMeasurementConfig | None = pydantic.Field(
+        default=None,
+        description="Optional matched-prompt token blank-out configuration.",
+    )
+    intervention_config: InterventionMeasurementConfig | None = pydantic.Field(
+        default=None,
+        description="Optional attention-branch beta-scaling intervention configuration.",
+    )
 
     model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
 
@@ -146,11 +255,32 @@ class EvalConfig(pydantic.BaseModel):
 class InterventionConfig(pydantic.BaseModel):
     """Configuration for attention-branch beta-scaling interventions."""
 
-    num_prompts: pydantic.PositiveInt = 1024
-    betas: tuple[pydantic.PositiveFloat, ...] = (0.8, 1.0, 1.2)
-    bootstrap_samples: pydantic.PositiveInt = 1000
-    tail_fraction: float = pydantic.Field(default=0.1, gt=0.0, le=0.5)
-    seed: int = 42
+    num_prompts: pydantic.PositiveInt = pydantic.Field(
+        default=1024,
+        description="Number of prompts evaluated in the intervention study.",
+    )
+    betas: tuple[pydantic.PositiveFloat, ...] = pydantic.Field(
+        default=(0.8, 1.0, 1.2),
+        description="Sorted unique attention-branch scaling factors including 1.0.",
+    )
+    bootstrap_samples: pydantic.PositiveInt = pydantic.Field(
+        default=1000,
+        description="Number of paired prompt-bootstrap resamples for confidence intervals.",
+    )
+    tail_fraction: float = pydantic.Field(
+        default=0.1,
+        gt=0.0,
+        le=0.5,
+        description="Fraction of sequence positions defining prefix and recency endpoints.",
+    )
+    seed: int = pydantic.Field(
+        default=42,
+        description="Random seed controlling paired bootstrap resampling.",
+    )
+    sweep: bool = pydantic.Field(
+        default=False,
+        description="Whether to compute multi-beta sweep trend metrics and write beta_sweep_results_metrics.json.",
+    )
 
     model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
 

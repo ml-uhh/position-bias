@@ -1,0 +1,61 @@
+models:
+  falcon-rw-7b:
+    family: alibi
+    parameters: 7B
+    depth: 36
+  mpt-7b:
+    family: alibi
+    parameters: 7B
+    depth: 32
+  mpt-30b:
+    family: alibi
+    parameters: 30B
+    depth: 48
+  bloom-7b1:
+    family: alibi
+    parameters: 7.1B
+    depth: 30
+  bloom-176b:
+    family: alibi
+    parameters: 176B
+    depth: 70
+  qwen2.5-7b:
+    family: rope
+    parameters: 7B
+    depth: 28
+  qwen2.5-32b:
+    family: rope
+    parameters: 32B
+    depth: 64
+  qwen2.5-72b:
+    family: rope
+    parameters: 72B
+    depth: 80
+  qwen3-8b-base:
+    family: rope
+    parameters: 8B
+    depth: 36
+  smollm3-3b-base:
+    family: rope
+    parameters: 3B
+    depth: 36
+
+main_datasets:
+  - fineweb-edu
+  - dclm-baseline
+  - wikipedia
+
+context_datasets:
+  - wikipedia
+
+intervention_models:
+  - bloom-7b1
+  - mpt-7b
+  - falcon-rw-7b
+  - qwen2.5-7b
+  - qwen3-8b-base
+  - smollm3-3b-base
+
+intervention_betas:
+  - 0.8
+  - 1.2

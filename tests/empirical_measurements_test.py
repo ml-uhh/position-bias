@@ -47,6 +47,7 @@ from src.util.configs import (
     EvalConfig,
     ForwardMeasurementConfig,
     HFModelConfig,
+    InterventionConfig,
     InterventionMeasurementConfig,
 )
 from src.util.execution import CachedPromptStream, GracefulStopContext
@@ -769,11 +770,18 @@ def test_intervention_manifest_branch_stats_and_beta_gradients(
             assert np.allclose(beta_npz["raw_gradient_profiles"][0], beta_expected["score"], atol=1e-7)
             assert np.allclose(beta_npz["final_logits"][0, :4], beta_expected["logits_top4"], atol=1e-6)
 
+    icfg_path = tmp_path / "intervention.yaml"
+    save_config(
+        icfg_path,
+        InterventionConfig(
+            bootstrap_samples=20,
+            seed=42,
+        ),
+    )
     beta_report.main(
         root=intv_dir,
+        intervention_config=icfg_path,
         baseline_rollout_config=rollout_path,
-        bootstrap_samples=20,
-        seed=42,
     )
     report = json.loads((intv_dir / "beta_results_metrics.json").read_text(encoding="utf-8"))
     assert set(report["w1"]) == {"0.8", "1.0", "1.2"}
