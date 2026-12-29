@@ -132,7 +132,7 @@ def _build_rope_model(arch_name: str) -> PreTrainedModel:
     model = model.eval()
     model.requires_grad_(requires_grad=False)
     model.config.use_cache = False
-    wrap_attention_layers(model, 6)
+    wrap_attention_layers(model)
     return model
 
 

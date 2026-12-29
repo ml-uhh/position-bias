@@ -10,13 +10,11 @@ import numpy as np
 import pytest
 import torch
 from transformers import Qwen2Config, Qwen2ForCausalLM
-from transformers.models.qwen2 import modeling_qwen2
 
-from src.dataset_wrapper import close_dataloader_iterator, setup_dataloader
+from src.dataset_wrapper import close_dataloader_iterator, load_wrapped_dataset
 from src.empirical import attribution as empirical_attribution, main as empirical_main
 from src.models.architecture import load_causal_lm
 from src.models.qwen2 import Qwen2AttentionWrapper
-from src.util.causal_mask import disable_causal_mask
 from src.util.configs import AttributionMeasurementConfig, EvalConfig, HFModelConfig
 from src.util.pydantic import save_config
 
@@ -159,41 +157,6 @@ def test_output_probability_attribution_and_resume(
         assert signal.getsignal(signal.SIGTERM) is orig_sigterm
 
 
-def test_disable_causal_mask_enables_future_to_past_influence(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Verify disabling causal mask allows future tokens to affect position 0, then revert globals."""
-    for attr in ("create_causal_mask", "create_sliding_window_causal_mask"):
-        if hasattr(modeling_qwen2, attr):
-            monkeypatch.setattr(modeling_qwen2, attr, getattr(modeling_qwen2, attr))
-
-    model = _tiny_qwen2()
-    input_ids = torch.tensor([[1, 2, 3, 4, 5]])
-
-    embeds_causal = (
-        model.get_input_embeddings()(input_ids).detach().requires_grad_(requires_grad=True)
-    )
-    out_causal = (
-        model(inputs_embeds=embeds_causal, attention_mask=None, use_cache=False)
-        .logits[0, 0, :]
-        .sum()
-    )
-    grad_causal = torch.autograd.grad(out_causal, embeds_causal)[0]
-    assert float(grad_causal[0, 3].abs().max().item()) == 0.0
-
-    disable_causal_mask(model)
-    embeds_bidir = (
-        model.get_input_embeddings()(input_ids).detach().requires_grad_(requires_grad=True)
-    )
-    out_bidir = (
-        model(inputs_embeds=embeds_bidir, attention_mask=None, use_cache=False)
-        .logits[0, 0, :]
-        .sum()
-    )
-    grad_bidir = torch.autograd.grad(out_bidir, embeds_bidir)[0]
-    assert float(grad_bidir[0, 3].abs().max().item()) > 0.0
-
-
 def test_close_dataloader_iterator_invokes_cleanup_callbacks() -> None:
     """Verify close_dataloader_iterator invokes close and shutdown callbacks safely."""
     events: list[str] = []
@@ -217,15 +180,11 @@ def test_close_dataloader_iterator_invokes_cleanup_callbacks() -> None:
     close_dataloader_iterator(None)
 
 
-def test_load_causal_lm_and_setup_dataloader_offline(
+def test_load_causal_lm_and_wrapped_dataset_offline(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verify load_causal_lm options and setup_dataloader offline with mocked HF calls."""
-    for attr in ("create_causal_mask", "create_sliding_window_causal_mask"):
-        if hasattr(modeling_qwen2, attr):
-            monkeypatch.setattr(modeling_qwen2, attr, getattr(modeling_qwen2, attr))
-
+    """Verify load_causal_lm options and load_wrapped_dataset offline with mocked HF calls."""
     class _StubTokenizer:
         eos_token = "<eos>"
         pad_token: str | None = None
@@ -264,21 +223,20 @@ def test_load_causal_lm_and_setup_dataloader_offline(
         lambda *_args, **_kwargs: offline_ds,
     )
 
-    cfg_unmasked = EvalConfig(
+    cfg = EvalConfig(
         batch_size=1,
         num_batches=1,
         sequence_length=4,
         save_path=tmp_path,
-        disable_causal_mask=True,
         hf_model_config=HFModelConfig(model_id="tiny/qwen2"),
     )
-    loaded_model, loaded_tok = load_causal_lm(cfg_unmasked, wrap_attention=True)
+    loaded_model, loaded_tok = load_causal_lm(cfg, eager_attention=True, wrap_attention=True)
     assert loaded_tok.pad_token == "<eos>"
     assert loaded_model.config.use_cache is False
     assert model_calls[-1]["dtype"] is torch.bfloat16
     assert model_calls[-1]["attn_implementation"] == "eager"
     assert isinstance(cast("Any", loaded_model).model.layers[0].self_attn, Qwen2AttentionWrapper)
 
-    loader = setup_dataloader(cfg_unmasked, loaded_tok)
-    batch = next(iter(loader))
-    assert batch["input_ids"].shape == (1, 4)
+    wrapped = load_wrapped_dataset(cfg, loaded_tok)
+    item = next(iter(wrapped))
+    assert item["input_ids"].shape == (4,)

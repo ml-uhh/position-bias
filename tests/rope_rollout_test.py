@@ -10,12 +10,6 @@ import numpy as np
 import pytest
 import torch
 from transformers import (
-    BloomConfig,
-    BloomForCausalLM,
-    FalconConfig,
-    FalconForCausalLM,
-    MptConfig,
-    MptForCausalLM,
     Qwen2Config,
     Qwen2ForCausalLM,
     Qwen3Config,
@@ -27,15 +21,8 @@ from transformers.models.smollm3.modeling_smollm3 import SmolLM3ForCausalLM
 from src.blankout.evaluate import evaluate_blankout_directory
 from src.empirical import main as empirical_main
 from src.models.architecture import load_causal_lm, source_attention_wrappers
-from src.models.wrap import (
-    save_attribution_stats,
-    save_wrapper_stats,
-    wrap_attention_layers,
-)
-from src.rollout import (
-    approximations,
-    main as rollout_cli,
-)
+from src.models.wrap import wrap_attention_layers
+from src.rollout import main as rollout_cli
 from src.rollout.engine import rollout_last_row
 from src.rollout.kernel import EmpiricalTransportKernelConfig
 from src.rollout.main import RolloutConfig
@@ -49,48 +36,6 @@ if TYPE_CHECKING:
 
 def _tiny_models() -> list[tuple[str, Callable[[], torch.nn.Module]]]:
     return [
-        (
-            "bloom",
-            lambda: BloomForCausalLM(
-                BloomConfig(
-                    vocab_size=32,
-                    hidden_size=16,
-                    n_layer=2,
-                    n_head=2,
-                    pretraining_tp=1,
-                    slow_but_exact=False,
-                ),
-            ),
-        ),
-        (
-            "falcon",
-            lambda: FalconForCausalLM(
-                FalconConfig(
-                    vocab_size=32,
-                    hidden_size=16,
-                    num_hidden_layers=2,
-                    num_attention_heads=2,
-                    alibi=True,
-                    new_decoder_architecture=False,
-                    parallel_attn=False,
-                    multi_query=False,
-                    attn_implementation="eager",
-                ),
-            ),
-        ),
-        (
-            "mpt",
-            lambda: MptForCausalLM(
-                MptConfig(
-                    vocab_size=32,
-                    d_model=16,
-                    n_heads=2,
-                    n_layers=2,
-                    expansion_ratio=2,
-                    max_seq_len=16,
-                ),
-            ),
-        ),
         (
             "qwen2",
             lambda: Qwen2ForCausalLM(
@@ -161,19 +106,19 @@ def _make_qwen2_factory() -> tuple[Callable[[], Qwen2ForCausalLM], dict[str, tor
         model.load_state_dict(state)
         model.requires_grad_(requires_grad=False)
         model.config.use_cache = False
-        wrap_attention_layers(model, sequence_length=6)
+        wrap_attention_layers(model)
         return model.eval()
 
     return factory, state
 
 
-def test_wrap_attention_layers_preserves_logits_and_saves_stats(tmp_path: Path) -> None:
-    """Verify every supported attention wrapper preserves logits and saves QK stats."""
+def test_wrap_attention_layers_preserves_logits() -> None:
+    """Verify every RoPE attention wrapper preserves logits and registers source wrappers."""
     seq_len = 6
     input_ids = torch.tensor([[1, 2, 3, 4, 5, 6]])
     attention_mask = torch.ones(1, seq_len, dtype=torch.long)
 
-    for name, builder in _tiny_models():
+    for _name, builder in _tiny_models():
         torch.manual_seed(7)
         model = builder().eval()
         with torch.inference_mode():
@@ -181,7 +126,7 @@ def test_wrap_attention_layers_preserves_logits_and_saves_stats(tmp_path: Path) 
                 input_ids=input_ids, attention_mask=attention_mask, use_cache=False
             ).logits
 
-        wrap_attention_layers(model, sequence_length=seq_len)
+        wrap_attention_layers(model)
         with torch.inference_mode():
             wrapped_logits = model(
                 input_ids=input_ids, attention_mask=attention_mask, use_cache=False
@@ -189,32 +134,9 @@ def test_wrap_attention_layers_preserves_logits_and_saves_stats(tmp_path: Path) 
 
         torch.testing.assert_close(wrapped_logits, expected_logits, atol=1e-5, rtol=1e-5)
 
-        out_dir = tmp_path / name
-        out_dir.mkdir()
-        if name in ("bloom", "falcon", "mpt"):
-            save_wrapper_stats(model, out_dir, seq_len)
-            qk_mean = torch.load(out_dir / "qk_mean.pt", map_location="cpu", weights_only=True)
-            qk_var = torch.load(out_dir / "qk_var.pt", map_location="cpu", weights_only=True)
-            assert qk_mean.shape == (2, 2, seq_len, seq_len)
-            assert qk_var.shape == (2, 2, seq_len, seq_len)
-            assert torch.isfinite(qk_mean).all()
-            assert torch.isfinite(qk_var).all()
-        else:
-            _blocks, wrappers = source_attention_wrappers(model)
-            assert len(wrappers) == 2
-            assert all(not hasattr(wrapper, "qk_sum") for wrapper in wrappers)
-            with pytest.raises(TypeError, match="do not collect QK wrapper buffers"):
-                save_wrapper_stats(model, out_dir, seq_len)
-
-    attr_dir = tmp_path / "attr"
-    attr_dir.mkdir()
-    attr = torch.rand(2, seq_len)
-    per_head = torch.rand(2, 2, seq_len)
-    save_attribution_stats(attr, attr_dir)
-    assert (attr_dir / "input_grad_l2_mean.pt").exists()
-    assert not (attr_dir / "input_grad_l2_per_head.pt").exists()
-    save_attribution_stats(attr, attr_dir, per_head_attribution=per_head)
-    assert (attr_dir / "input_grad_l2_per_head.pt").exists()
+        _blocks, wrappers = source_attention_wrappers(model)
+        assert len(wrappers) == 2
+        assert all(not hasattr(wrapper, "qk_sum") for wrapper in wrappers)
 
 
 def test_rope_two_stage_forward_resume_and_cpu_rollout(  # noqa: C901, PLR0915
@@ -326,9 +248,9 @@ def test_rope_two_stage_forward_resume_and_cpu_rollout(  # noqa: C901, PLR0915
         assert not (paper_dir / "profile_comparison.png").exists()
         assert not (paper_dir / "lambda_schedule.png").exists()
 
-        approx_rows = approximations.write_approximation_metrics(paper_dir)
+        with (paper_dir / "approximation_metrics.csv").open(encoding="utf-8", newline="") as stream:
+            approx_rows = list(csv.DictReader(stream))
         assert len(approx_rows) == 4
-        assert (paper_dir / "approximation_metrics.csv").exists()
         mono_csv = tmp_path / "monotonicity.csv"
         rollout_cli.monotonicity_command(profiles=fwd_stats_path, output=mono_csv)
         assert mono_csv.exists()
@@ -425,12 +347,12 @@ def test_rope_two_stage_forward_resume_and_cpu_rollout(  # noqa: C901, PLR0915
             )
 
         # 5. Smoke-test Qwen3 and SmolLM3 forward measurement
-        for arch_name, builder in _tiny_models()[-2:]:
+        for arch_name, builder in _tiny_models()[1:]:
             torch.manual_seed(3)
             arch_model: Any = builder().eval()
             arch_model.requires_grad_(requires_grad=False)
             arch_model.config.use_cache = False
-            wrap_attention_layers(arch_model, sequence_length=seq_len)
+            wrap_attention_layers(arch_model)
             monkeypatch.setattr(
                 empirical_main, "load_causal_lm", lambda _cfg, m=arch_model, **_kw: (m, object())
             )
@@ -503,7 +425,7 @@ def test_gqa_wrappers_and_source_removal_scores() -> None:
         model: Any = builder().eval()
         with torch.inference_mode():
             ref = model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False).logits
-        wrap_attention_layers(model, sequence_length=seq_len)
+        wrap_attention_layers(model)
         for layer in model.model.layers:
             layer.self_attn.capture_source_projection_state = True
         with torch.inference_mode():

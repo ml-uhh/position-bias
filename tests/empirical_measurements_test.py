@@ -505,7 +505,7 @@ def test_rope_forward_transport_and_kernel_only(
 ) -> None:
     """Verify RoPE transport kernels and kernel-only outputs across all three RoPE families."""
     model = _build_tiny_model(arch_name)
-    wrap_attention_layers(model, sequence_length=6)
+    wrap_attention_layers(model)
     batches = _sample_batches()
     eval_cfg = EvalConfig(
         batch_size=1,

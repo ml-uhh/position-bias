@@ -154,10 +154,6 @@ class EvalConfig(pydantic.BaseModel):
         default=Path("./results"),
         description="Root directory where measurement outputs are written.",
     )
-    disable_causal_mask: bool = pydantic.Field(
-        default=False,
-        description="Whether to disable the causal attention mask during evaluation.",
-    )
     hf_model_config: HFModelConfig = pydantic.Field(
         description="Hugging Face model loading configuration.",
     )

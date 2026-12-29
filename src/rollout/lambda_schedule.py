@@ -7,8 +7,6 @@ import numpy as np
 from numpy.typing import NDArray
 import pydantic
 
-LambdaScheduleType = Literal["constant", "power_decay", "custom"]
-
 
 class BaseLambdaScheduleConfig(pydantic.BaseModel):
     """Base configuration for residual-aware mixing schedules."""

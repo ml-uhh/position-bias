@@ -8,8 +8,6 @@ import numpy as np
 from numpy.typing import NDArray
 import pydantic
 
-MaskType = Literal["causal", "full", "sliding_window"]
-
 
 class BaseMaskConfig(pydantic.BaseModel):
     """Base configuration for rollout attention masks."""

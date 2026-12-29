@@ -560,7 +560,7 @@ def test_rope_forward_transport_capture_values_and_cleanup(
 ) -> None:
     """Verify RoPE forward transport capture produces exact arrays and clears wrapper state."""
     model = _build_tiny_model(arch_name)
-    wrap_attention_layers(model, sequence_length=6)
+    wrap_attention_layers(model)
     batches = _sample_batches()
     eval_cfg = EvalConfig(
         batch_size=1,
@@ -685,7 +685,7 @@ def test_hook_helpers_and_source_wrapper_guards() -> None:
         source_attention_wrappers(unwrapped_qwen2)
 
     wrapped_qwen2 = _build_tiny_model("qwen2")
-    wrap_attention_layers(wrapped_qwen2, sequence_length=6)
+    wrap_attention_layers(wrapped_qwen2)
     blocks, wrappers = source_attention_wrappers(wrapped_qwen2)
     assert len(blocks) == len(wrappers) == 2
     assert all(isinstance(wrapper, Qwen2AttentionWrapper) for wrapper in wrappers)
@@ -698,7 +698,7 @@ def test_capture_and_scale_context_managers() -> None:
     """Verify double-open guards, captured shapes, and idempotent cleanup."""
     bloom = _build_tiny_model("bloom")
     wrapped_qwen2 = _build_tiny_model("qwen2")
-    wrap_attention_layers(wrapped_qwen2, sequence_length=6)
+    wrap_attention_layers(wrapped_qwen2)
     _blocks, wrappers = source_attention_wrappers(wrapped_qwen2)
     input_ids = torch.tensor([[1, 2, 3, 4, 5, 6]])
     attention_mask = torch.ones(1, 6, dtype=torch.long)

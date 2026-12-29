@@ -10,9 +10,10 @@ import pytest
 import torch
 from transformers import BloomConfig, BloomForCausalLM, MptConfig, MptForCausalLM
 
-from src.dataset_wrapper import load_prompts
+from src.dataset_wrapper import load_wrapped_dataset
 from src.empirical import intervention as empirical_intervention, main as empirical_main
 from src.intervention import beta_report, intervention
+from src.models.architecture import load_causal_lm
 from src.rollout.attention import AttentionConfig
 from src.rollout.content_prior import ScalarContentPriorConfig
 from src.rollout.kernel import AlibiKernelConfig
@@ -250,7 +251,7 @@ def test_mpt_intervention_dispatch_and_mocked_loaders(
         sequence_length=4,
         hf_model_config=HFModelConfig(model_id="tiny/mpt"),
     )
-    loaded_model, loaded_tok = intervention.load_causal_model(cfg)
+    loaded_model, loaded_tok = load_causal_lm(cfg, validate_architecture=True)
     assert loaded_model is mpt
     assert loaded_tok.pad_token == "<eos>"
 
@@ -258,7 +259,7 @@ def test_mpt_intervention_dispatch_and_mocked_loaders(
         {"text": ["a b c d e", "f g h i j"]}
     ).to_iterable_dataset()
     monkeypatch.setattr("src.dataset_wrapper.datasets.load_dataset", lambda *_a, **_k: offline_ds)
-    loaded_prompts = load_prompts(cfg, loaded_tok, num_prompts=2)
+    loaded_prompts = list(load_wrapped_dataset(cfg, loaded_tok))
     assert len(loaded_prompts) == 2
     assert loaded_prompts[0]["input_ids"].shape == (4,)
 

@@ -12,13 +12,14 @@ import signal
 import numpy as np
 import pytest
 import torch
+from torch import nn
 from transformers import BloomConfig, BloomForCausalLM
 
 from src.blankout import evaluate as blankout_evaluate
 from src.empirical import main as empirical_main
 from src.intervention import beta_report
 from src.intervention.intervention import BetaScale
-from src.metrics.metrics import effective_attention_strength
+from src.models.wrap import wrap_attention_layers
 from src.rollout import main as rollout_main
 from src.rollout.attention import AttentionConfig
 from src.rollout.content_prior import ScalarContentPriorConfig
@@ -314,20 +315,8 @@ def test_all_entrypoints_produce_expected_outputs(
 
 
 def test_internal_logging_call_sites_execute_cleanly() -> None:
-    """Metric warnings, beta scaling hooks, and graceful signal handling execute cleanly."""
-    residual = torch.tensor([[[3.0, 0.0], [0.0, 4.0]]])
-    attention = torch.tensor([[[1.0, 0.0], [0.0, 1.0]]])
-    strength = effective_attention_strength(residual, attention, norm_type="frobenius")
-    assert torch.isfinite(strength).all()
-    assert float(strength.item()) == pytest.approx(0.225, abs=1e-6)
-
-    zeros = torch.zeros(1, 2, 2)
-    zero_strength = effective_attention_strength(zeros, zeros, norm_type="frobenius")
-    assert float(zero_strength.item()) == 0.0
-
-    nan_tensor = torch.tensor([[[float("nan"), 1.0]]])
-    nan_strength = effective_attention_strength(nan_tensor, nan_tensor, norm_type="frobenius")
-    assert torch.isnan(nan_strength).all()
+    """Wrapper warnings, beta scaling hooks, and graceful signal handling execute cleanly."""
+    wrap_attention_layers(nn.Linear(4, 4))
 
     model = _build_tiny_bloom()
     with BetaScale(model, beta=0.8):

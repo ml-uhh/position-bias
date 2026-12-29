@@ -3,17 +3,10 @@
 from types import TracebackType
 from typing import Self
 
-from transformers import PreTrainedModel, PreTrainedTokenizer
+from transformers import PreTrainedModel
 
-from src.models.architecture import load_causal_lm
-from src.util.configs import EvalConfig
 from src.util.hooks import AttentionScaleHook
 from src.util.logging import LoggerWrapper
-
-
-def load_causal_model(eval_config: EvalConfig) -> tuple[PreTrainedModel, PreTrainedTokenizer]:
-    """Load a causal LM for beta intervention and validate architecture support."""
-    return load_causal_lm(eval_config, validate_architecture=True)
 
 
 class BetaScale:

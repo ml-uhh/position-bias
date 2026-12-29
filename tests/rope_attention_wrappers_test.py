@@ -176,7 +176,7 @@ def test_rope_wrappers_match_unwrapped_logits_and_expected_transport_outputs(
             use_cache=False,
         ).logits
 
-    wrap_attention_layers(model, sequence_length=6)
+    wrap_attention_layers(model)
     with (
         TransportActivationCapture.from_model(model, query_chunk_size=2) as capture,
         torch.inference_mode(),
@@ -220,7 +220,7 @@ def test_rope_wrappers_capture_and_clear_source_projection_state(arch_name: str)
     attention_mask = torch.ones(2, 6, dtype=torch.long)
 
     model = _build_tiny_rope_model(arch_name, dtype=torch.bfloat16)
-    wrap_attention_layers(model, sequence_length=6)
+    wrap_attention_layers(model)
     _blocks, wrappers = source_attention_wrappers(model)
 
     with torch.inference_mode():
@@ -296,7 +296,7 @@ def test_rope_wrappers_allocate_zero_quadratic_buffers_at_large_sequence_length(
         set(layer.self_attn.state_dict().keys()) for layer in cast("Any", model).model.layers
     ]
 
-    wrap_attention_layers(model, sequence_length=2048)
+    wrap_attention_layers(model)
     _blocks, wrappers = source_attention_wrappers(model)
 
     for wrapper, expected_keys in zip(wrappers, unwrapped_state_keys, strict=True):
@@ -331,7 +331,7 @@ def test_rope_wrappers_sdpa_guard_and_kv_cache_forwarding(arch_name: str) -> Non
     attention_mask = torch.ones(1, 5, dtype=torch.long)
 
     sdpa_model = _build_tiny_rope_model(arch_name, attn_implementation="sdpa")
-    wrap_attention_layers(sdpa_model, sequence_length=6)
+    wrap_attention_layers(sdpa_model)
     _blocks, sdpa_wrappers = source_attention_wrappers(sdpa_model)
     with torch.inference_mode():
         sdpa_logits = cast("Any", sdpa_model)(
@@ -376,7 +376,7 @@ def test_rope_wrappers_sdpa_guard_and_kv_cache_forwarding(arch_name: str) -> Non
             use_cache=True,
         ).logits
 
-    wrap_attention_layers(eager_model, sequence_length=6)
+    wrap_attention_layers(eager_model)
     with torch.inference_mode():
         got_cache = DynamicCache()
         cast("Any", eager_model)(

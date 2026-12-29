@@ -20,7 +20,7 @@ from transformers import (
 
 from src.empirical import main as empirical_main
 from src.metrics.metrics import compute_lambda_variants, normalized_wasserstein_1
-from src.rollout import approximations, main as rollout_cli
+from src.rollout import main as rollout_cli
 from src.rollout.attention import (
     AttentionConfig,
     aggregate_measured_attention,
@@ -456,10 +456,9 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
         normalized_wasserstein_1(measured, adaptive),
         abs=1e-12,
     )
-    recomputed_approx = approximations.write_approximation_metrics(full_dir)
-    assert len(recomputed_approx) == 4
     with (full_dir / "approximation_metrics.csv").open(encoding="utf-8", newline="") as stream:
         approx = {row["variant"]: row for row in csv.DictReader(stream)}
+    assert len(approx) == 4
     assert float(approx["norm_shapley"]["within_layer"]) == pytest.approx(0.0)
     assert float(approx["norm_shapley"]["cross_layer"]) == pytest.approx(
         float(approx["norm_shapley"]["combined"]),

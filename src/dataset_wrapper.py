@@ -1,16 +1,13 @@
-"""Dataset wrapper for sequence filtering and dataloader setup helpers."""
+"""Dataset wrapper for sequence filtering and streaming iterator cleanup."""
 
 from collections.abc import Iterator
-import itertools
 from typing import TYPE_CHECKING, Any
 
 import datasets
 from einops import rearrange
 import torch
-from torch.utils.data import DataLoader, IterableDataset
+from torch.utils.data import IterableDataset
 from transformers import PreTrainedTokenizer
-
-from src.util.logging import LoggerWrapper
 
 if TYPE_CHECKING:
     from src.util.configs import EvalConfig
@@ -95,30 +92,6 @@ def load_wrapped_dataset(
         tokenizer,
         seq_length=eval_config.sequence_length,
     )
-
-
-def setup_dataloader(
-    eval_config: "EvalConfig",
-    tokenizer: PreTrainedTokenizer,
-) -> DataLoader:
-    """Create a wrapped dataset and DataLoader for evaluation."""
-    LoggerWrapper.info("Creating DataLoader")
-    wrapped_dataset = load_wrapped_dataset(eval_config, tokenizer)
-    return DataLoader(
-        wrapped_dataset,
-        batch_size=eval_config.batch_size,
-        num_workers=eval_config.num_workers,
-    )
-
-
-def load_prompts(
-    eval_config: "EvalConfig",
-    tokenizer: PreTrainedTokenizer,
-    num_prompts: int,
-) -> list[dict[str, torch.Tensor]]:
-    """Load the first length-filtered prompts from the configured streaming dataset."""
-    wrapped = load_wrapped_dataset(eval_config, tokenizer)
-    return list(itertools.islice(iter(wrapped), num_prompts))
 
 
 def close_dataloader_iterator(iterator: object) -> None:

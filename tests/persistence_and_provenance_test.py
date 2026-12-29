@@ -365,7 +365,7 @@ def _run_tiny_pipeline(
     ):
         model = _build_tiny_model(arch)
         if arch == "qwen2":
-            wrap_attention_layers(model, sequence_length=6)
+            wrap_attention_layers(model)
         monkeypatch.setattr(
             empirical_main,
             "load_causal_lm",

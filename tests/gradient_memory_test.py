@@ -440,7 +440,7 @@ def test_attribution_gradients_across_architectures(arch_name: str) -> None:
 def test_wrapped_rope_attribution_gradients(arch_name: str) -> None:
     """Verify wrapped RoPE models preserve attribution profiles with checkpointing and CPU offloading."""
     model = _build_tiny_model(arch_name)
-    wrap_attention_layers(model, sequence_length=6)
+    wrap_attention_layers(model)
     full_ids = torch.tensor([[1, 2, 3, 4, 5, 6]])
     full_mask = torch.ones(1, 6, dtype=torch.long)
     expected = EXPECTED_ATTRIBUTION_BY_ARCH[arch_name]

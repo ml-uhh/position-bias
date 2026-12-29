@@ -2,14 +2,10 @@
 
 from typing import Literal
 
-from jaxtyping import Float
 import numpy as np
 from scipy.stats import wasserstein_distance
 import torch
 
-from src.util.logging import LoggerWrapper
-
-NormType = Literal["frobenius", "spectral"]
 LambdaVariant = Literal["relative_norm", "norm_shapley"]
 RolloutVariant = Literal["attention_only", "fixed_half", "relative_norm", "norm_shapley"]
 AggregationLevel = Literal["joint", "input_average", "mean_field"]
@@ -85,109 +81,3 @@ def compute_lambda_variants(
     ).clamp(0.0, 1.0)
 
     return relative_norm, norm_shapley
-
-
-def compute_norm(
-    tensor: Float[torch.Tensor, "batch_size sequence_length features"],
-    norm_type: NormType,
-) -> Float[torch.Tensor, "batch_size sequence_length"]:
-    """Compute per-position norm: L2 (frobenius) or operator 2-norm (spectral) broadcast to all positions."""
-    if norm_type == "frobenius":
-        return torch.norm(tensor, dim=2)
-    _, spectral, _ = torch.svd_lowrank(tensor, q=1, niter=6)
-    return spectral.expand(-1, tensor.shape[1])
-
-
-def effective_attention_strength(
-    residual: Float[torch.Tensor, "batch_size sequence_length features"],
-    attention_output: Float[torch.Tensor, "batch_size sequence_length features"],
-    norm_type: NormType,
-) -> Float[torch.Tensor, "batch_size"]:
-    """
-    Compute the effective attention strength of a transformer model.
-
-    If the output of a transformer block is given by
-
-    x_t + Attn(Norm(x_t)) + MLP(.)
-
-    and we denote the attention part as
-
-    a_t = Attn(Norm(x_t)),
-
-    the effective attention strength is defined as
-
-    lambda_t_eff = E[||a_t|| / (||x_t|| + ||a_t||)]
-
-    Args:
-        residual: The residual tensor.
-        attention_output: The attention output tensor.
-        norm_type: Norm to use: "frobenius" for per-position L2 norms, "spectral" for operator 2-norm (largest singular value).
-
-    Returns:
-        The mean effective attention strength of the layer.
-
-    """
-    residual_norm = compute_norm(residual, norm_type)
-    attention_norm = compute_norm(attention_output, norm_type)
-
-    if torch.isnan(residual_norm).any():
-        LoggerWrapper.warning("NaN values found in residual_norm")
-    if torch.isnan(attention_norm).any():
-        LoggerWrapper.warning("NaN values found in attention_norm")
-
-    zero_residual_mask = residual_norm == 0
-    zero_attention_mask = attention_norm == 0
-    both_zero_mask = zero_residual_mask & zero_attention_mask
-
-    if both_zero_mask.any():
-        num_degenerate = both_zero_mask.sum().item()
-        total_positions = both_zero_mask.numel()
-        LoggerWrapper.warning(
-            f"Degenerate case: both residual and attention norms are zero at {num_degenerate}/{total_positions} positions. This may indicate bfloat16 underflow or all-zero activations.",
-            function_name="effective_attention_strength",
-        )
-
-    denominator = residual_norm + attention_norm
-    denominator = denominator.clamp_min(1e-10)  # Prevent division by zero
-
-    effective_strength = attention_norm / denominator
-
-    return torch.mean(effective_strength, dim=1)
-
-
-def effective_residual_strength(
-    residual: Float[torch.Tensor, "batch_size sequence_length features"],
-    attention_output: Float[torch.Tensor, "batch_size sequence_length features"],
-    norm_type: NormType = "frobenius",
-) -> Float[torch.Tensor, "batch_size"]:
-    """
-    Compute the effective residual strength of a transformer model.
-
-    If the output of a transformer block is given by
-    x_t + Attn(Norm(x_t)) + MLP(.)
-
-    and we denote the attention part as
-    a_t = Attn(Norm(x_t)),
-    the effective residual strength is defined as
-
-    lambda_t_eff = E[||x_t|| / (||x_t|| + ||a_t||)]
-
-    Args:
-        residual: The residual tensor.
-        attention_output: The attention output tensor.
-        norm_type: Norm to use — "frobenius" for per-position L2 norms,
-            "spectral" for operator 2-norm (largest singular value).
-
-    Returns:
-        The mean effective residual strength of the layer.
-
-    """
-    residual_norm = compute_norm(residual, norm_type)
-    attention_norm = compute_norm(attention_output, norm_type)
-
-    denominator = residual_norm + attention_norm
-    denominator = denominator.clamp_min(1e-10)  # Prevent division by zero
-
-    effective_strength = residual_norm / denominator
-
-    return torch.mean(effective_strength, dim=1)

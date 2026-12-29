@@ -31,9 +31,6 @@ from src.util.provenance import read_provenance_metadata
 from src.util.pydantic import load_config
 
 DEFAULT_TAIL_FRACTION = 0.1
-NEGATIVE_ENTRY_TOL = -1e-6
-CAUSAL_LEAK_TOL = 1e-4
-ROW_STOCHASTIC_TOL = 1e-4
 MONOTONE_TOL = -1e-12
 
 
@@ -55,20 +52,6 @@ def uniform_causal_baseline(n: int) -> np.ndarray:
     for row in range(n):
         matrix[row, : row + 1] = 1.0 / (row + 1)
     return matrix
-
-
-def validate_rollout(matrix: np.ndarray, name: str) -> None:
-    """Validate non-negativity, causality, and unit row sums for a rollout matrix."""
-    validate_causal_stochastic_matrix(np.asarray(matrix, dtype=np.float64), name=name)
-
-
-def final_row(scores_product: np.ndarray) -> np.ndarray:
-    """Return the normalized final row of a rollout matrix."""
-    row = scores_product[-1].copy()
-    total = row.sum()
-    if total > 0:
-        row = row / total
-    return row
 
 
 def load_shapley_schedules(
@@ -479,20 +462,6 @@ def compute_beta_sweep_trend(
             n_resamples=bootstrap_samples,
             seed=seed,
         ),
-    )
-
-
-def load_kernel_array(kernel_npz: Path, kernel_key: str) -> np.ndarray:
-    """Load and validate unmixed layerwise transport kernels from an NPZ archive."""
-    with np.load(kernel_npz, allow_pickle=False) as artifact:
-        if kernel_key not in artifact:
-            available = ", ".join(artifact.files)
-            raise KeyError(f"{kernel_key!r} not found in {kernel_npz}; available: {available}")
-        sequence_length = int(artifact[kernel_key].shape[-1])
-    return load_kernel_file(
-        kernel_npz,
-        kernel_key=kernel_key,
-        sequence_length=sequence_length,
     )
 
 

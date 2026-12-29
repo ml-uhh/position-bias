@@ -215,8 +215,6 @@ def _validate_blankout_state(
     list[str],
     dict[str, Any],
 ]:
-    if eval_config.disable_causal_mask:
-        raise ValueError("Blank-out validation requires the causal model.")
     if blankout_config.rollout_profiles is not None:
         with np.load(blankout_config.rollout_profiles, allow_pickle=False) as saved:
             for key, profile in paper_rollout_profiles(saved).items():

@@ -11,13 +11,8 @@ from typing import Any, assert_never
 import numpy as np
 import pydantic
 import pytest
-import torch
 
-from src.metrics.metrics import (
-    effective_attention_strength,
-    effective_residual_strength,
-    normalized_wasserstein_1,
-)
+from src.metrics.metrics import normalized_wasserstein_1
 from src.rollout.attention import (
     AttentionConfig,
     aggregate_measured_attention,
@@ -397,22 +392,6 @@ def test_metrics_and_profiles_edge_cases(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match=r"Expected \.npy"):
         load_measured_profile(tmp_path / "profile.pt", 0)
 
-    zeros = torch.zeros(1, 3, 4)
-    strength = effective_attention_strength(zeros, zeros, norm_type="frobenius")
-    assert torch.isfinite(strength).all()
-    assert strength.item() == 0.0
-
-    residual = torch.tensor([[[3.0, 0.0], [0.0, 4.0]]])
-    attention = torch.tensor([[[1.0, 0.0], [0.0, 1.0]]])
-    for norm_type in ("frobenius", "spectral"):
-        torch.manual_seed(0)
-        attn_s = effective_attention_strength(residual, attention, norm_type=norm_type)
-        torch.manual_seed(0)
-        res_s = effective_residual_strength(residual, attention, norm_type=norm_type)
-        assert torch.isfinite(attn_s).all()
-        assert torch.isfinite(res_s).all()
-        assert float((attn_s + res_s).item()) == pytest.approx(1.0, abs=1e-6)
-
 
 def test_alibi_rollout_configs_follow_uniform_geometric_slope_convention() -> None:
     """Verify all committed ALiBi rollout configs use unscaled 2^(-8h / H) slopes."""
@@ -444,7 +423,10 @@ def test_readme_documents_alibi_slopes_and_character_prefilter() -> None:
         assert expected in readme_text
 
 
-@pytest.mark.parametrize("extra_key", ["unknown_field", "wandb_config", "run_name"])
+@pytest.mark.parametrize(
+    "extra_key",
+    ["unknown_field", "wandb_config", "run_name", "disable_causal_mask"],
+)
 def test_eval_config_rejects_unknown_top_level_fields(extra_key: str) -> None:
     """Verify EvalConfig rejects unexpected top-level configuration keys."""
     payload: dict[str, Any] = {
@@ -453,3 +435,15 @@ def test_eval_config_rejects_unknown_top_level_fields(extra_key: str) -> None:
     }
     with pytest.raises(pydantic.ValidationError):
         EvalConfig.model_validate(payload)
+
+
+def test_models_and_util_contain_only_active_modules() -> None:
+    """Verify the package layout contains only active RoPE wrapper and utility modules."""
+    excluded_paths = (
+        Path("src/models/bloom.py"),
+        Path("src/models/falcon.py"),
+        Path("src/models/mpt.py"),
+        Path("src/util/causal_mask.py"),
+    )
+    for path in excluded_paths:
+        assert not path.exists(), f"Unexpected module present: {path}"

@@ -2,12 +2,10 @@
 
 import csv
 from pathlib import Path
-from typing import get_args
 
 import numpy as np
 import pytest
 
-from src.metrics.metrics import AggregationLevel
 from src.rollout import (
     approximations,
     main as rollout_cli,
@@ -22,33 +20,25 @@ from src.util.pydantic import save_config
 
 def test_compute_approximation_ladder_exact_values(tmp_path: Path) -> None:
     """Verify cross-layer, within-layer, and combined W1 values on exact distributions."""
-    variants = ("relative_norm", "norm_shapley")
-    metrics_rows = [
-        {"aggregation": aggregation, "variant": variant, "wasserstein_normalized": "0.0"}
-        for aggregation in get_args(AggregationLevel)
-        for variant in variants
-    ]
-    with (tmp_path / "metrics.csv").open("w", encoding="utf-8", newline="") as stream:
-        writer = csv.DictWriter(
-            stream,
-            fieldnames=["aggregation", "variant", "wasserstein_normalized"],
-        )
-        writer.writeheader()
-        writer.writerows(metrics_rows)
-
-    np.savez(
-        tmp_path / "rollout_results.npz",
-        profile_joint_relative_norm=np.array([0.0, 1.0, 0.0, 0.0]),
-        profile_input_average_relative_norm=np.array([1.0, 0.0, 0.0, 0.0]),
-        profile_mean_field_relative_norm=np.array([0.0, 0.0, 0.0, 1.0]),
-        profile_joint_norm_shapley=np.array([0.25, 0.25, 0.25, 0.25]),
-        profile_input_average_norm_shapley=np.array([0.25, 0.25, 0.25, 0.25]),
-        profile_mean_field_norm_shapley=np.array([0.25, 0.25, 0.25, 0.25]),
-    )
-
-    rows = approximations.write_approximation_metrics(tmp_path)
+    profiles = {
+        "joint": {
+            "relative_norm": np.array([0.0, 1.0, 0.0, 0.0]),
+            "norm_shapley": np.array([0.25, 0.25, 0.25, 0.25]),
+        },
+        "input_average": {
+            "relative_norm": np.array([1.0, 0.0, 0.0, 0.0]),
+            "norm_shapley": np.array([0.25, 0.25, 0.25, 0.25]),
+        },
+        "mean_field": {
+            "relative_norm": np.array([0.0, 0.0, 0.0, 1.0]),
+            "norm_shapley": np.array([0.25, 0.25, 0.25, 0.25]),
+        },
+    }
+    rows = approximations.compute_approximation_rows(profiles)
     assert len(rows) == 2
-    with (tmp_path / "approximation_metrics.csv").open(encoding="utf-8", newline="") as stream:
+    output_path = tmp_path / "approximation_metrics.csv"
+    approximations.save_approximation_csv(rows, output_path=output_path)
+    with output_path.open(encoding="utf-8", newline="") as stream:
         saved = {row["variant"]: row for row in csv.DictReader(stream)}
 
     assert float(saved["relative_norm"]["cross_layer"]) == pytest.approx(1.0 / 3.0, abs=1e-12)
@@ -59,29 +49,25 @@ def test_compute_approximation_ladder_exact_values(tmp_path: Path) -> None:
     assert float(saved["norm_shapley"]["combined"]) == pytest.approx(0.0, abs=1e-12)
 
 
-def test_write_approximation_metrics_single_variant(tmp_path: Path) -> None:
-    """Verify write_approximation_metrics handles single-variant canonical directories."""
-    with (tmp_path / "metrics.csv").open("w", encoding="utf-8", newline="") as stream:
-        writer = csv.DictWriter(
-            stream,
-            fieldnames=["aggregation", "variant", "wasserstein_normalized"],
-        )
-        writer.writeheader()
-        for agg in get_args(AggregationLevel):
-            writer.writerow(
-                {"aggregation": agg, "variant": "norm_shapley", "wasserstein_normalized": "0.0"},
-            )
-    np.savez(
-        tmp_path / "rollout_results.npz",
-        profile_joint_norm_shapley=np.array([0.0, 1.0, 0.0, 0.0]),
-        profile_input_average_norm_shapley=np.array([1.0, 0.0, 0.0, 0.0]),
-        profile_mean_field_norm_shapley=np.array([0.0, 0.0, 1.0, 0.0]),
-    )
-    approximations.write_approximation_metrics(tmp_path)
-    with (tmp_path / "approximation_metrics.csv").open(encoding="utf-8", newline="") as stream:
-        rows = list(csv.DictReader(stream))
-    assert len(rows) == 1
-    assert float(rows[0]["combined"]) == pytest.approx(2.0 / 3.0, abs=1e-12)
+def test_save_approximation_csv_single_variant_and_guards(tmp_path: Path) -> None:
+    """Verify single-variant CSV serialization and validation guards on missing data."""
+    profiles = {
+        "joint": {"norm_shapley": np.array([0.0, 1.0, 0.0, 0.0])},
+        "input_average": {"norm_shapley": np.array([1.0, 0.0, 0.0, 0.0])},
+        "mean_field": {"norm_shapley": np.array([0.0, 0.0, 1.0, 0.0])},
+    }
+    rows = approximations.compute_approximation_rows(profiles)
+    output_path = tmp_path / "approximation_metrics.csv"
+    approximations.save_approximation_csv(rows, output_path=output_path)
+    with output_path.open(encoding="utf-8", newline="") as stream:
+        loaded = list(csv.DictReader(stream))
+    assert len(loaded) == 1
+    assert float(loaded[0]["combined"]) == pytest.approx(2.0 / 3.0, abs=1e-12)
+
+    with pytest.raises(ValueError, match="Missing aggregation levels"):
+        approximations.compute_approximation_rows({"joint": profiles["joint"]})
+    with pytest.raises(ValueError, match="empty approximation-metrics CSV"):
+        approximations.save_approximation_csv([], output_path=output_path)
 
 
 def test_monotonicity_command_monotone_and_violating(tmp_path: Path) -> None:

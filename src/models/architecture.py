@@ -29,7 +29,6 @@ from src.models.qwen2 import Qwen2AttentionWrapper
 from src.models.qwen3 import Qwen3AttentionWrapper
 from src.models.smollm3 import SmolLM3AttentionWrapper
 from src.models.wrap import wrap_attention_layers
-from src.util.causal_mask import disable_causal_mask
 from src.util.logging import LoggerWrapper
 
 if TYPE_CHECKING:
@@ -227,7 +226,6 @@ def load_causal_lm(
     )
     tokenizer.pad_token = tokenizer.eos_token
 
-    use_eager = eager_attention or eval_config.disable_causal_mask
     model = AutoModelForCausalLM.from_pretrained(
         model_config.model_id,
         revision=model_config.revision,
@@ -235,17 +233,13 @@ def load_causal_lm(
         device_map=model_config.device_map or "auto",
         max_memory=model_config.max_memory,
         dtype=torch.bfloat16,
-        attn_implementation="eager" if use_eager else None,
+        attn_implementation="eager" if eager_attention else None,
     ).eval()
     model.requires_grad_(requires_grad=False)
     model.config.use_cache = False
 
-    if eval_config.disable_causal_mask:
-        disable_causal_mask(model)
-        LoggerWrapper.info("Causal masking disabled (fully bidirectional attention).")
-
     if wrap_attention:
-        wrap_attention_layers(model, eval_config.sequence_length)
+        wrap_attention_layers(model)
 
     if validate_architecture:
         architecture_layers(model)
