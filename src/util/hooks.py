@@ -43,6 +43,22 @@ def row_normalize_with_identity(
     return normalized
 
 
+def _compute_branch_inner_products(
+    layer_pairs: Sequence[
+        tuple[Float[Tensor, "batch seq hidden"], Float[Tensor, "batch seq hidden"]]
+    ],
+) -> Float[Tensor, "batch layers 3"]:
+    per_layer: list[Float[Tensor, "batch 3"]] = []
+    for residual, attention_output in layer_pairs:
+        residual_f32 = residual.to(device=attention_output.device, dtype=torch.float32)
+        attention_f32 = attention_output.to(dtype=torch.float32)
+        r_sq = einops.reduce(residual_f32 * residual_f32, "batch seq hidden -> batch", "sum")
+        a_sq = einops.reduce(attention_f32 * attention_f32, "batch seq hidden -> batch", "sum")
+        dot = einops.reduce(residual_f32 * attention_f32, "batch seq hidden -> batch", "sum")
+        per_layer.append(torch.stack((r_sq, a_sq, dot), dim=-1).cpu())
+    return torch.stack(per_layer, dim=1).to(dtype=torch.float64)
+
+
 class BranchActivationCapture:
     """Capture per-layer pre-residual inputs and attention-branch outputs via forward hooks."""
 
@@ -146,15 +162,7 @@ class BranchActivationCapture:
 
     def branch_inner_products(self) -> Float[Tensor, "batch layers 3"]:
         """Return per-sample, per-layer `[||r||^2, ||a||^2, <r, a>]` in CPU float64."""
-        per_layer: list[Float[Tensor, "batch 3"]] = []
-        for residual, attention_output in self.layer_pairs():
-            residual_f32 = residual.to(device=attention_output.device, dtype=torch.float32)
-            attention_f32 = attention_output.to(dtype=torch.float32)
-            r_sq = einops.reduce(residual_f32 * residual_f32, "batch seq hidden -> batch", "sum")
-            a_sq = einops.reduce(attention_f32 * attention_f32, "batch seq hidden -> batch", "sum")
-            dot = einops.reduce(residual_f32 * attention_f32, "batch seq hidden -> batch", "sum")
-            per_layer.append(torch.stack((r_sq, a_sq, dot), dim=-1).cpu())
-        return torch.stack(per_layer, dim=1).to(dtype=torch.float64)
+        return _compute_branch_inner_products(self.layer_pairs())
 
     def __enter__(self) -> Self:
         """Register hooks for the duration of the context."""
@@ -301,6 +309,10 @@ class TransportActivationCapture:
                 raise RuntimeError(f"Layer {layer_idx} activation pair was not captured.")
             pairs.append((residual, attention_output))
         return pairs
+
+    def branch_inner_products(self) -> Float[Tensor, "batch layers 3"]:
+        """Return per-sample, per-layer `[||r||^2, ||a||^2, <r, a>]` in CPU float64."""
+        return _compute_branch_inner_products(self.layer_pairs())
 
     def transport_kernels(self) -> Float[Tensor, "batch layers seq seq"]:
         """Return stacked row-normalized transport kernels across all layers."""

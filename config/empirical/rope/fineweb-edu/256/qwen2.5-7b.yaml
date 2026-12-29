@@ -29,3 +29,11 @@ wandb_config:
     - fineweb-edu
   group: rope
   job_type: evaluating
+
+forward_config:
+  mode: rope_transport
+  query_chunk_size: 16
+attribution_config: {}
+blankout_config:
+  num_samples: 100
+  position_batch_size: 8

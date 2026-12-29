@@ -4,8 +4,8 @@ import pytest
 import torch
 from transformers import BloomConfig, BloomForCausalLM
 
-from src.intervention.shapley_baseline import (
-    capture_branch_statistics,
+from src.empirical.intervention import capture_branch_statistics
+from src.intervention.shapley import (
     mean_shapley_schedule,
     shapley_lambdas_from_statistics,
 )

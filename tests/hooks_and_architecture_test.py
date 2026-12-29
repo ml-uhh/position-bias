@@ -29,12 +29,9 @@ from transformers.models.qwen3.modeling_qwen3 import Qwen3DecoderLayer
 from transformers.models.smollm3.configuration_smollm3 import SmolLM3Config
 from transformers.models.smollm3.modeling_smollm3 import SmolLM3DecoderLayer, SmolLM3ForCausalLM
 
-from src.forward import alibi as alibi_forward, rope as rope_forward
+from src.empirical import intervention as empirical_intervention, main as empirical_main
 from src.intervention.intervention import BetaScale
-from src.intervention.shapley_baseline import (
-    capture_branch_statistics,
-    shapley_lambdas_from_statistics,
-)
+from src.intervention.shapley import shapley_lambdas_from_statistics
 from src.models.architecture import (
     architecture_layers,
     attention_branch_modules,
@@ -43,7 +40,7 @@ from src.models.architecture import (
 )
 from src.models.qwen2 import Qwen2AttentionWrapper
 from src.models.wrap import wrap_attention_layers
-from src.util.configs import EvalConfig, HFModelConfig
+from src.util.configs import EvalConfig, ForwardMeasurementConfig, HFModelConfig
 from src.util.hooks import (
     AttentionScaleHook,
     BranchActivationCapture,
@@ -498,7 +495,7 @@ def test_branch_statistics_and_alibi_forward_match_all_architectures(
     """Verify branch inner products and ALiBi forward lambdas agree across all six backbones."""
     model = _build_tiny_model(arch_name)
     batches = _sample_batches()
-    stats = capture_branch_statistics(
+    stats = empirical_intervention.capture_branch_statistics(
         model,
         batches[0]["input_ids"],
         batches[0]["attention_mask"],
@@ -517,26 +514,29 @@ def test_branch_statistics_and_alibi_forward_match_all_architectures(
         batch_size=1,
         num_batches=2,
         sequence_length=6,
+        save_path=tmp_path / f"{arch_name}_alibi_run",
         hf_model_config=HFModelConfig(model_id=f"tiny/{arch_name}"),
+        forward_config=ForwardMeasurementConfig(mode="branch_only"),
     )
     eval_path = tmp_path / f"{arch_name}_eval.yaml"
     save_config(eval_path, eval_cfg)
-    out_dir = tmp_path / f"{arch_name}_alibi"
+    out_dir = eval_cfg.save_path / "forward"
 
     orig_sigint = signal.getsignal(signal.SIGINT)
     orig_sigterm = signal.getsignal(signal.SIGTERM)
     try:
-        monkeypatch.setattr(alibi_forward, "load_causal_lm", lambda _cfg: (model, object()))
-        monkeypatch.setattr(alibi_forward, "setup_dataloader", lambda _cfg, _tok: list(batches))
-        alibi_forward.main(
+        monkeypatch.setattr(empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object()))
+        monkeypatch.setattr(
+            "src.util.execution.load_wrapped_dataset",
+            lambda _cfg, _tok: [{k: v[0] for k, v in b.items()} for b in batches],
+        )
+        empirical_main.main(
             config_path=eval_path,
-            output_dir=out_dir,
-            num_batches=2,
             checkpoint_every=0,
         )
     finally:
-        signal.signal(signal.SIGINT, orig_sigint)
-        signal.signal(signal.SIGTERM, orig_sigterm)
+        assert signal.getsignal(signal.SIGINT) is orig_sigint
+        assert signal.getsignal(signal.SIGTERM) is orig_sigterm
 
     _assert_no_hooks_registered(model)
     with np.load(out_dir / "forward_stats.npz") as archive:
@@ -566,27 +566,29 @@ def test_rope_forward_transport_capture_values_and_cleanup(
         batch_size=1,
         num_batches=2,
         sequence_length=6,
+        save_path=tmp_path / f"{arch_name}_rope_run",
         hf_model_config=HFModelConfig(model_id=f"tiny/{arch_name}"),
+        forward_config=ForwardMeasurementConfig(mode="rope_transport", query_chunk_size=2),
     )
     eval_path = tmp_path / f"{arch_name}_eval.yaml"
     save_config(eval_path, eval_cfg)
-    out_dir = tmp_path / f"{arch_name}_rope"
+    out_dir = eval_cfg.save_path / "forward"
 
     orig_sigint = signal.getsignal(signal.SIGINT)
     orig_sigterm = signal.getsignal(signal.SIGTERM)
     try:
-        monkeypatch.setattr(rope_forward, "load_causal_lm", lambda _cfg, **_kw: (model, object()))
-        monkeypatch.setattr(rope_forward, "setup_dataloader", lambda _cfg, _tok: list(batches))
-        rope_forward.main(
+        monkeypatch.setattr(empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object()))
+        monkeypatch.setattr(
+            "src.util.execution.load_wrapped_dataset",
+            lambda _cfg, _tok: [{k: v[0] for k, v in b.items()} for b in batches],
+        )
+        empirical_main.main(
             config_path=eval_path,
-            output_dir=out_dir,
-            num_batches=2,
-            query_chunk_size=2,
             checkpoint_every=0,
         )
     finally:
-        signal.signal(signal.SIGINT, orig_sigint)
-        signal.signal(signal.SIGTERM, orig_sigterm)
+        assert signal.getsignal(signal.SIGINT) is orig_sigint
+        assert signal.getsignal(signal.SIGTERM) is orig_sigterm
 
     _assert_no_hooks_registered(model)
     for module in attention_branch_modules(model):

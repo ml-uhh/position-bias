@@ -29,3 +29,10 @@ wandb_config:
     - fineweb-edu
   group: alibi
   job_type: evaluating
+
+forward_config:
+  mode: branch_only
+attribution_config: {}
+blankout_config:
+  num_samples: 100
+  position_batch_size: 8

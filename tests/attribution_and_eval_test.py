@@ -1,8 +1,9 @@
 """Characterization tests for output attribution, causal masking, and data/model loading."""
 
+from collections.abc import Iterator
 from pathlib import Path
 import signal
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast, override
 
 import datasets
 import numpy as np
@@ -11,11 +12,11 @@ import torch
 from transformers import Qwen2Config, Qwen2ForCausalLM
 from transformers.models.qwen2 import modeling_qwen2
 
-from src.attribution import main as measure_output_attribution
 from src.dataset_wrapper import close_dataloader_iterator, setup_dataloader
+from src.empirical import attribution as empirical_attribution, main as empirical_main
 from src.models.architecture import load_causal_lm
 from src.util.causal_mask import disable_causal_mask
-from src.util.configs import EvalConfig, HFModelConfig
+from src.util.configs import AttributionMeasurementConfig, EvalConfig, HFModelConfig
 from src.util.pydantic import save_config
 
 if TYPE_CHECKING:
@@ -49,12 +50,13 @@ def test_output_probability_attribution_and_resume(
     input_ids = torch.tensor([[0, 0, 1, 2, 3, 4]])
     attention_mask = torch.tensor([[0, 0, 1, 1, 1, 1]], dtype=torch.long)
 
-    attr, prob = measure_output_attribution.output_probability_attribution(
+    attr, prob = empirical_attribution.output_probability_attribution(
         model,
         input_ids,
         attention_mask,
     )
-    embeds = model.get_input_embeddings()(input_ids).detach().requires_grad_(requires_grad=True)
+    embeds = model.get_input_embeddings()(input_ids).detach()
+    embeds.requires_grad = True
     logits = model(inputs_embeds=embeds, attention_mask=attention_mask, use_cache=False).logits
     manual_prob = torch.softmax(logits[:, -1, :].float(), dim=-1).max(dim=-1).values
     manual_grad = torch.autograd.grad(manual_prob.sum(), embeds)[0]
@@ -68,21 +70,22 @@ def test_output_probability_attribution_and_resume(
         sequence_length=seq_len,
         save_path=tmp_path / "run_default",
         hf_model_config=HFModelConfig(model_id="tiny/qwen2"),
+        attribution_config=AttributionMeasurementConfig(),
     )
     config_path = tmp_path / "eval.yaml"
     save_config(config_path, eval_cfg)
     batches = [
         {
-            "input_ids": torch.tensor([[1, 2, 3, 4, 5, 6]]),
-            "attention_mask": torch.ones(1, seq_len, dtype=torch.long),
+            "input_ids": torch.tensor([1, 2, 3, 4, 5, 6]),
+            "attention_mask": torch.ones(seq_len, dtype=torch.long),
         },
         {
-            "input_ids": torch.tensor([[2, 3, 4, 5, 6, 7]]),
-            "attention_mask": torch.ones(1, seq_len, dtype=torch.long),
+            "input_ids": torch.tensor([2, 3, 4, 5, 6, 7]),
+            "attention_mask": torch.ones(seq_len, dtype=torch.long),
         },
         {
-            "input_ids": torch.tensor([[3, 4, 5, 6, 7, 8]]),
-            "attention_mask": torch.ones(1, seq_len, dtype=torch.long),
+            "input_ids": torch.tensor([3, 4, 5, 6, 7, 8]),
+            "attention_mask": torch.ones(seq_len, dtype=torch.long),
         },
     ]
 
@@ -90,15 +93,15 @@ def test_output_probability_attribution_and_resume(
     orig_sigterm = signal.getsignal(signal.SIGTERM)
     try:
         monkeypatch.setattr(
-            measure_output_attribution, "load_causal_lm", lambda _cfg: (model, object())
+            empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object())
         )
         monkeypatch.setattr(
-            measure_output_attribution, "setup_dataloader", lambda _cfg, _tok: list(batches)
+            "src.util.execution.load_wrapped_dataset", lambda _cfg, _tok: list(batches)
         )
 
         # Default output directory derived from config.save_path / "attribution"
         default_dir = tmp_path / "run_default" / "attribution"
-        measure_output_attribution.main(
+        empirical_main.main(
             config_path=config_path,
             seed=42,
             checkpoint_every=2,
@@ -109,53 +112,50 @@ def test_output_probability_attribution_and_resume(
         assert not (default_dir / "output_prob_input_grad_l2_mean.csv").exists()
         assert not (default_dir / "output_attribution_checkpoint.pt").exists()
 
-        class InterruptAfterFirst:
+        class InterruptAfterFirst(torch.utils.data.IterableDataset[dict[str, torch.Tensor]]):
             def __init__(self, items: list[dict[str, torch.Tensor]]) -> None:
-                self._items = iter(items)
-                self._count = 0
+                super().__init__()
+                self._items = items
 
-            def __iter__(self) -> "InterruptAfterFirst":
-                return self
+            @override
+            def __iter__(self) -> Iterator[dict[str, torch.Tensor]]:
+                for idx, item in enumerate(self._items, start=1):
+                    if idx == 1:
+                        handler = signal.getsignal(signal.SIGINT)
+                        assert callable(handler)
+                        assert not isinstance(handler, int)
+                        cast("Callable[[int, FrameType | None], object]", handler)(signal.SIGINT, None)
+                    yield item
 
-            def __next__(self) -> dict[str, torch.Tensor]:
-                item = next(self._items)
-                self._count += 1
-                if self._count == 1:
-                    handler = signal.getsignal(signal.SIGINT)
-                    assert callable(handler)
-                    assert not isinstance(handler, int)
-                    cast("Callable[[int, FrameType | None], object]", handler)(signal.SIGINT, None)
-                return item
-
-        resume_dir = tmp_path / "resume"
+        resume_cfg = eval_cfg.model_copy(update={"save_path": tmp_path / "resume"})
+        resume_dir = resume_cfg.save_path / "attribution"
         monkeypatch.setattr(
-            measure_output_attribution,
-            "setup_dataloader",
+            "src.util.execution.load_wrapped_dataset",
             lambda _cfg, _tok: InterruptAfterFirst(batches),
         )
-        measure_output_attribution.main(
-            config_path=config_path,
-            output_dir=resume_dir,
+        assert not empirical_main.run_empirical(
+            resume_cfg,
             seed=42,
             checkpoint_every=1,
+            no_resume=False,
         )
         assert (resume_dir / "output_attribution_checkpoint.pt").exists()
 
         monkeypatch.setattr(
-            measure_output_attribution, "setup_dataloader", lambda _cfg, _tok: list(batches)
+            "src.util.execution.load_wrapped_dataset", lambda _cfg, _tok: list(batches)
         )
-        measure_output_attribution.main(
-            config_path=config_path,
-            output_dir=resume_dir,
+        assert empirical_main.run_empirical(
+            resume_cfg,
             seed=42,
             checkpoint_every=1,
+            no_resume=False,
         )
         resumed_npy = np.load(resume_dir / "output_prob_input_grad_l2_mean.npy")
         assert np.allclose(resumed_npy, mean_npy, atol=1e-12)
         assert not (resume_dir / "output_attribution_checkpoint.pt").exists()
     finally:
-        signal.signal(signal.SIGINT, orig_sigint)
-        signal.signal(signal.SIGTERM, orig_sigterm)
+        assert signal.getsignal(signal.SIGINT) is orig_sigint
+        assert signal.getsignal(signal.SIGTERM) is orig_sigterm
 
 
 def test_disable_causal_mask_enables_future_to_past_influence(

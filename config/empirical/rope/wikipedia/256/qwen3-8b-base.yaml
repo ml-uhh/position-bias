@@ -29,3 +29,8 @@ wandb_config:
     - wikipedia
   group: rope
   job_type: evaluating
+
+forward_config:
+  mode: rope_transport
+  query_chunk_size: 16
+attribution_config: {}

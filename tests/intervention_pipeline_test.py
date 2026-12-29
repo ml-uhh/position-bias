@@ -1,4 +1,4 @@
-"""Characterization tests for the end-to-end intervention pipeline and report parity."""
+"""Tests for the end-to-end intervention pipeline and report parity."""
 
 import json
 from pathlib import Path
@@ -10,19 +10,20 @@ import pytest
 import torch
 from transformers import BloomConfig, BloomForCausalLM, MptConfig, MptForCausalLM
 
-from src.intervention import (
-    beta_gradient,
-    beta_report,
-    intervention,
-    make_manifest,
-    shapley_baseline,
-)
+from src.dataset_wrapper import load_prompts
+from src.empirical import intervention as empirical_intervention, main as empirical_main
+from src.intervention import beta_report, intervention
 from src.rollout.attention import AttentionConfig
 from src.rollout.content_prior import ScalarContentPriorConfig
 from src.rollout.kernel import AlibiKernelConfig
 from src.rollout.lambda_schedule import CustomLambdaScheduleConfig
 from src.rollout.main import RolloutConfig, compute_attention_kernels, compute_model_results
-from src.util.configs import EvalConfig, HFModelConfig, InterventionConfig
+from src.util.configs import (
+    EvalConfig,
+    HFModelConfig,
+    InterventionConfig,
+    InterventionMeasurementConfig,
+)
 from src.util.pydantic import load_config, save_config
 
 
@@ -40,19 +41,18 @@ def _tiny_bloom() -> BloomForCausalLM:
     ).eval()
 
 
-def test_full_intervention_pipeline_and_alibi_rope_report_parity(  # noqa: C901
+def test_full_intervention_pipeline_and_alibi_rope_report_parity(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Run manifest -> branch stats -> beta gradients -> both reports and verify parity."""
+    """Run intervention measurement and both reports and verify numerical parity."""
     seq_len = 8
     num_prompts = 4
     model = _tiny_bloom()
-    prompts = [
+    batches = [
         {
             "input_ids": torch.tensor([1 + i, 2 + i, 3 + i, 4 + i, 5 + i, 6 + i, 7 + i, 8 + i]),
             "attention_mask": torch.ones(seq_len, dtype=torch.long),
-            "sample_id": f"p{i}",
         }
         for i in range(num_prompts)
     ]
@@ -61,10 +61,13 @@ def test_full_intervention_pipeline_and_alibi_rope_report_parity(  # noqa: C901
         batch_size=1,
         num_batches=num_prompts,
         sequence_length=seq_len,
+        save_path=tmp_path / "alibi_run",
         hf_model_config=HFModelConfig(model_id="tiny/bloom"),
+        intervention_config=InterventionMeasurementConfig(
+            num_prompts=num_prompts,
+            betas=(0.8, 1.0, 1.2),
+        ),
     )
-    eval_path = tmp_path / "eval.yaml"
-    save_config(eval_path, eval_cfg)
 
     rollout_cfg = RolloutConfig(
         sequence_length=seq_len,
@@ -78,26 +81,12 @@ def test_full_intervention_pipeline_and_alibi_rope_report_parity(  # noqa: C901
     rollout_path = tmp_path / "rollout.yaml"
     save_config(rollout_path, rollout_cfg)
 
-    monkeypatch.setattr(make_manifest, "load_causal_model", lambda _cfg: (model, object()))
-    monkeypatch.setattr(make_manifest, "load_prompts", lambda _cfg, _tok, _n: prompts)
-    monkeypatch.setattr(shapley_baseline, "load_causal_model", lambda _cfg: (model, object()))
-    monkeypatch.setattr(beta_gradient, "load_causal_model", lambda _cfg: (model, object()))
+    monkeypatch.setattr(empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object()))
+    monkeypatch.setattr("src.util.execution.load_wrapped_dataset", lambda _cfg, _tok: list(batches))
 
-    alibi_root = tmp_path / "alibi_intervention"
-    manifest_pt = alibi_root / "prompt_manifest.pt"
+    assert empirical_main.run_empirical(eval_cfg, seed=42, checkpoint_every=2, no_resume=False)
+    alibi_root = eval_cfg.save_path / "intervention"
     branch_stats_pt = alibi_root / "baseline_branch_stats.pt"
-
-    make_manifest.main(config=eval_path, num_prompts=num_prompts, seed=42, output=manifest_pt)
-    shapley_baseline.main(config=eval_path, manifest=manifest_pt, output=branch_stats_pt)
-
-    for beta in (0.8, 1.0, 1.2):
-        beta_gradient.main(
-            config=eval_path,
-            manifest=manifest_pt,
-            beta=beta,
-            output_dir=alibi_root / f"beta_{beta}",
-            seed=42,
-        )
 
     beta_report.main(
         root=alibi_root,
@@ -165,14 +154,6 @@ def test_full_intervention_pipeline_and_alibi_rope_report_parity(  # noqa: C901
     for beta_key, expected in alibi_metrics["lambda_schedules"].items():
         assert np.allclose(rope_metrics["lambda_schedules"][beta_key], expected, atol=1e-12)
 
-    for beta in (0.8, 1.0, 1.2):
-        assert not (alibi_root / f"beta_{beta}" / "predicted_rollout.pt").exists()
-        assert not (rope_root / f"beta_{beta}" / "predicted_rollout.pt").exists()
-    assert not (alibi_root / "beta_results.csv").exists()
-    assert not (alibi_root / "beta_results.md").exists()
-    assert not (rope_root / "beta_results.csv").exists()
-    assert not (rope_root / "beta_results.md").exists()
-
 
 def test_compute_baseline_w1_on_length_256() -> None:
     """Directly verify compute_baseline_w1 at sequence length 256."""
@@ -230,7 +211,7 @@ def test_mpt_intervention_dispatch_and_mocked_loaders(
     torch.testing.assert_close(scaled_one, ref)
     assert not torch.allclose(scaled_half, ref)
 
-    stats = shapley_baseline.capture_branch_statistics(mpt, input_ids, attention_mask)
+    stats = empirical_intervention.capture_branch_statistics(mpt, input_ids, attention_mask)
     assert stats.shape == (2, 3)
     assert torch.isfinite(stats).all()
 
@@ -270,7 +251,7 @@ def test_mpt_intervention_dispatch_and_mocked_loaders(
         {"text": ["a b c d e", "f g h i j"]}
     ).to_iterable_dataset()
     monkeypatch.setattr("src.dataset_wrapper.datasets.load_dataset", lambda *_a, **_k: offline_ds)
-    loaded_prompts = make_manifest.load_prompts(cfg, loaded_tok, num_prompts=2)
+    loaded_prompts = load_prompts(cfg, loaded_tok, num_prompts=2)
     assert len(loaded_prompts) == 2
     assert loaded_prompts[0]["input_ids"].shape == (4,)
 
@@ -337,15 +318,14 @@ def test_intervention_default_save_path_and_resume_skip(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Run intervention CLIs via default <save_path>/intervention/ paths and InterventionConfig."""
+    """Run single-load intervention via default <save_path>/intervention/ paths and verify resume skip."""
     seq_len = 8
     num_prompts = 2
     model = _tiny_bloom()
-    prompts = [
+    batches = [
         {
             "input_ids": torch.tensor([1 + i, 2 + i, 3 + i, 4 + i, 5 + i, 6 + i, 7 + i, 8 + i]),
             "attention_mask": torch.ones(seq_len, dtype=torch.long),
-            "sample_id": f"p{i}",
         }
         for i in range(num_prompts)
     ]
@@ -357,9 +337,11 @@ def test_intervention_default_save_path_and_resume_skip(
         sequence_length=seq_len,
         save_path=run_dir,
         hf_model_config=HFModelConfig(model_id="tiny/bloom"),
+        intervention_config=InterventionMeasurementConfig(
+            num_prompts=num_prompts,
+            betas=(0.8, 1.0, 1.2),
+        ),
     )
-    eval_path = tmp_path / "eval.yaml"
-    save_config(eval_path, eval_cfg)
 
     icfg_path = tmp_path / "intervention.yaml"
     save_config(
@@ -387,32 +369,24 @@ def test_intervention_default_save_path_and_resume_skip(
 
     load_calls = 0
 
-    def fake_loader(_cfg: EvalConfig) -> tuple[BloomForCausalLM, object]:
+    def fake_loader(_cfg: EvalConfig, **_kw: object) -> tuple[BloomForCausalLM, object]:
         nonlocal load_calls
         load_calls += 1
         return model, object()
 
-    monkeypatch.setattr(make_manifest, "load_causal_model", fake_loader)
-    monkeypatch.setattr(make_manifest, "load_prompts", lambda _cfg, _tok, _n: prompts)
-    monkeypatch.setattr(shapley_baseline, "load_causal_model", fake_loader)
-    monkeypatch.setattr(beta_gradient, "load_causal_model", fake_loader)
+    monkeypatch.setattr(empirical_main, "load_causal_lm", fake_loader)
+    monkeypatch.setattr("src.util.execution.load_wrapped_dataset", lambda _cfg, _tok: list(batches))
 
     intervention_dir = run_dir / "intervention"
-    make_manifest.main(config=eval_path, intervention_config=icfg_path)
+    assert empirical_main.run_empirical(eval_cfg, seed=7, checkpoint_every=1, no_resume=False)
+    assert load_calls == 1
     assert (intervention_dir / "prompt_manifest.pt").exists()
-
-    shapley_baseline.main(config=eval_path)
     assert (intervention_dir / "baseline_branch_stats.pt").exists()
-
-    loads_before_grad = load_calls
-    beta_gradient.main(config=eval_path, intervention_config=icfg_path)
-    assert load_calls == loads_before_grad + 1
     for beta in (0.8, 1.0, 1.2):
         assert (intervention_dir / f"beta_{beta}" / "gradient_profile.pt").exists()
 
-    # Re-running without --no-resume must skip loading the model entirely.
-    beta_gradient.main(config=eval_path, intervention_config=icfg_path)
-    assert load_calls == loads_before_grad + 1
+    assert empirical_main.run_empirical(eval_cfg, seed=7, checkpoint_every=1, no_resume=False)
+    assert load_calls == 1
 
     beta_report.main(
         root=intervention_dir,

@@ -5,180 +5,68 @@ set -euo pipefail
 # (5 ALiBi + 5 RoPE) using the per-(model, dataset, sequence_length) YAML
 # configs under config/empirical/.
 #
-# Each empirical YAML sets save_path: ./results/<dataset>/<length>/<model>;
-# runners write into <save_path>/{attribution,forward,blankout}/ automatically.
+# Each empirical YAML declares its enabled measurement tasks and loads the
+# checkpoint once per (model, dataset, sequence_length) setting, writing outputs
+# under <save_path>/{forward,attribution,blankout}/.
 #
 # All downstream rollouts, approximation ladders, monotonicity checks,
 # blank-out W1 comparisons, and paper figures run on pure CPU via rollout.sh.
 
-run_dir_from_config() {
-  local rel="${1#config/empirical/*/}"
-  echo "results/${rel%.yaml}"
-}
-
-run_attribution() {
+run_empirical() {
   local config="$1"
-  local run_dir
-  run_dir="$(run_dir_from_config "${config}")"
-  if [[ -f "${run_dir}/attribution/output_prob_input_grad_l2_mean.npy" ]]; then
-    echo "Skipping existing attribution: ${run_dir}/attribution"
-    return 0
-  fi
-  uv run -m src.attribution.main "${config}"
-}
-
-run_alibi_forward() {
-  local config="$1"
-  local run_dir
-  run_dir="$(run_dir_from_config "${config}")"
-  if [[ -f "${run_dir}/forward/forward_stats.npz" ]]; then
-    echo "Skipping existing ALiBi forward stats: ${run_dir}/forward"
-    return 0
-  fi
-  uv run -m src.forward.alibi "${config}"
-}
-
-run_rope_forward() {
-  local config="$1"
-  local run_dir
-  run_dir="$(run_dir_from_config "${config}")"
-  if [[ -f "${run_dir}/forward/forward_stats.npz" ]]; then
-    echo "Skipping existing RoPE forward stats: ${run_dir}/forward"
-    return 0
-  fi
-  uv run -m src.forward.rope "${config}"
-}
-
-run_blankout_measure() {
-  local config="$1"
-  local run_dir
-  run_dir="$(run_dir_from_config "${config}")"
-  if [[ -f "${run_dir}/blankout/manifest.json" ]] && grep -q '"completed": true' "${run_dir}/blankout/manifest.json"; then
-    echo "Skipping completed blank-out measurement: ${run_dir}/blankout"
-    return 0
-  fi
-  uv run -m src.blankout.main "${config}"
+  uv run -m src.empirical.main "${config}"
 }
 
 # ---------------------------------------------------------------------------
-# 1. Main 256-token attribution runs (1000 prompts) — ALiBi & RoPE
+# 1. Main 256-token runs (1000 prompts; FineWeb-Edu includes 100-prompt blank-out)
 # ---------------------------------------------------------------------------
-run_attribution config/empirical/alibi/fineweb-edu/256/falcon-rw-7b.yaml
-run_attribution config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml
-run_attribution config/empirical/alibi/fineweb-edu/256/mpt-30b.yaml
-run_attribution config/empirical/alibi/fineweb-edu/256/bloom-7b1.yaml
-run_attribution config/empirical/alibi/fineweb-edu/256/bloom-176b.yaml
+run_empirical config/empirical/alibi/fineweb-edu/256/falcon-rw-7b.yaml
+run_empirical config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml
+run_empirical config/empirical/alibi/fineweb-edu/256/mpt-30b.yaml
+run_empirical config/empirical/alibi/fineweb-edu/256/bloom-7b1.yaml
+run_empirical config/empirical/alibi/fineweb-edu/256/bloom-176b.yaml
 
-run_attribution config/empirical/alibi/dclm-baseline/256/falcon-rw-7b.yaml
-run_attribution config/empirical/alibi/dclm-baseline/256/mpt-7b.yaml
-run_attribution config/empirical/alibi/dclm-baseline/256/mpt-30b.yaml
-run_attribution config/empirical/alibi/dclm-baseline/256/bloom-7b1.yaml
-run_attribution config/empirical/alibi/dclm-baseline/256/bloom-176b.yaml
+run_empirical config/empirical/alibi/dclm-baseline/256/falcon-rw-7b.yaml
+run_empirical config/empirical/alibi/dclm-baseline/256/mpt-7b.yaml
+run_empirical config/empirical/alibi/dclm-baseline/256/mpt-30b.yaml
+run_empirical config/empirical/alibi/dclm-baseline/256/bloom-7b1.yaml
+run_empirical config/empirical/alibi/dclm-baseline/256/bloom-176b.yaml
 
-run_attribution config/empirical/alibi/wikipedia/256/falcon-rw-7b.yaml
-run_attribution config/empirical/alibi/wikipedia/256/mpt-7b.yaml
-run_attribution config/empirical/alibi/wikipedia/256/mpt-30b.yaml
-run_attribution config/empirical/alibi/wikipedia/256/bloom-7b1.yaml
-run_attribution config/empirical/alibi/wikipedia/256/bloom-176b.yaml
+run_empirical config/empirical/alibi/wikipedia/256/falcon-rw-7b.yaml
+run_empirical config/empirical/alibi/wikipedia/256/mpt-7b.yaml
+run_empirical config/empirical/alibi/wikipedia/256/mpt-30b.yaml
+run_empirical config/empirical/alibi/wikipedia/256/bloom-7b1.yaml
+run_empirical config/empirical/alibi/wikipedia/256/bloom-176b.yaml
 
-run_attribution config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml
-run_attribution config/empirical/rope/fineweb-edu/256/qwen2.5-32b.yaml
-run_attribution config/empirical/rope/fineweb-edu/256/qwen2.5-72b.yaml
-run_attribution config/empirical/rope/fineweb-edu/256/qwen3-8b-base.yaml
-run_attribution config/empirical/rope/fineweb-edu/256/smollm3-3b-base.yaml
+run_empirical config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml
+run_empirical config/empirical/rope/fineweb-edu/256/qwen2.5-32b.yaml
+run_empirical config/empirical/rope/fineweb-edu/256/qwen2.5-72b.yaml
+run_empirical config/empirical/rope/fineweb-edu/256/qwen3-8b-base.yaml
+run_empirical config/empirical/rope/fineweb-edu/256/smollm3-3b-base.yaml
 
-run_attribution config/empirical/rope/dclm-baseline/256/qwen2.5-7b.yaml
-run_attribution config/empirical/rope/dclm-baseline/256/qwen2.5-32b.yaml
-run_attribution config/empirical/rope/dclm-baseline/256/qwen2.5-72b.yaml
-run_attribution config/empirical/rope/dclm-baseline/256/qwen3-8b-base.yaml
-run_attribution config/empirical/rope/dclm-baseline/256/smollm3-3b-base.yaml
+run_empirical config/empirical/rope/dclm-baseline/256/qwen2.5-7b.yaml
+run_empirical config/empirical/rope/dclm-baseline/256/qwen2.5-32b.yaml
+run_empirical config/empirical/rope/dclm-baseline/256/qwen2.5-72b.yaml
+run_empirical config/empirical/rope/dclm-baseline/256/qwen3-8b-base.yaml
+run_empirical config/empirical/rope/dclm-baseline/256/smollm3-3b-base.yaml
 
-run_attribution config/empirical/rope/wikipedia/256/qwen2.5-7b.yaml
-run_attribution config/empirical/rope/wikipedia/256/qwen2.5-32b.yaml
-run_attribution config/empirical/rope/wikipedia/256/qwen2.5-72b.yaml
-run_attribution config/empirical/rope/wikipedia/256/qwen3-8b-base.yaml
-run_attribution config/empirical/rope/wikipedia/256/smollm3-3b-base.yaml
-
-# ---------------------------------------------------------------------------
-# 2. Long-context 2048-token attribution runs (1000 prompts, Wikipedia)
-# ---------------------------------------------------------------------------
-run_attribution config/empirical/alibi/wikipedia/2048/falcon-rw-7b.yaml
-run_attribution config/empirical/alibi/wikipedia/2048/mpt-7b.yaml
-run_attribution config/empirical/alibi/wikipedia/2048/mpt-30b.yaml
-run_attribution config/empirical/alibi/wikipedia/2048/bloom-7b1.yaml
-run_attribution config/empirical/alibi/wikipedia/2048/bloom-176b.yaml
-
-run_attribution config/empirical/rope/wikipedia/2048/qwen2.5-7b.yaml
-run_attribution config/empirical/rope/wikipedia/2048/qwen2.5-32b.yaml
-run_attribution config/empirical/rope/wikipedia/2048/qwen2.5-72b.yaml
-run_attribution config/empirical/rope/wikipedia/2048/qwen3-8b-base.yaml
-run_attribution config/empirical/rope/wikipedia/2048/smollm3-3b-base.yaml
+run_empirical config/empirical/rope/wikipedia/256/qwen2.5-7b.yaml
+run_empirical config/empirical/rope/wikipedia/256/qwen2.5-32b.yaml
+run_empirical config/empirical/rope/wikipedia/256/qwen2.5-72b.yaml
+run_empirical config/empirical/rope/wikipedia/256/qwen3-8b-base.yaml
+run_empirical config/empirical/rope/wikipedia/256/smollm3-3b-base.yaml
 
 # ---------------------------------------------------------------------------
-# 3. Main 256-token forward branch & kernel measurements (1000 prompts)
+# 2. Long-context 2048-token runs (1000 prompts, Wikipedia)
 # ---------------------------------------------------------------------------
-run_alibi_forward config/empirical/alibi/fineweb-edu/256/falcon-rw-7b.yaml
-run_alibi_forward config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml
-run_alibi_forward config/empirical/alibi/fineweb-edu/256/mpt-30b.yaml
-run_alibi_forward config/empirical/alibi/fineweb-edu/256/bloom-7b1.yaml
-run_alibi_forward config/empirical/alibi/fineweb-edu/256/bloom-176b.yaml
+run_empirical config/empirical/alibi/wikipedia/2048/falcon-rw-7b.yaml
+run_empirical config/empirical/alibi/wikipedia/2048/mpt-7b.yaml
+run_empirical config/empirical/alibi/wikipedia/2048/mpt-30b.yaml
+run_empirical config/empirical/alibi/wikipedia/2048/bloom-7b1.yaml
+run_empirical config/empirical/alibi/wikipedia/2048/bloom-176b.yaml
 
-run_alibi_forward config/empirical/alibi/dclm-baseline/256/falcon-rw-7b.yaml
-run_alibi_forward config/empirical/alibi/dclm-baseline/256/mpt-7b.yaml
-run_alibi_forward config/empirical/alibi/dclm-baseline/256/mpt-30b.yaml
-run_alibi_forward config/empirical/alibi/dclm-baseline/256/bloom-7b1.yaml
-run_alibi_forward config/empirical/alibi/dclm-baseline/256/bloom-176b.yaml
-
-run_alibi_forward config/empirical/alibi/wikipedia/256/falcon-rw-7b.yaml
-run_alibi_forward config/empirical/alibi/wikipedia/256/mpt-7b.yaml
-run_alibi_forward config/empirical/alibi/wikipedia/256/mpt-30b.yaml
-run_alibi_forward config/empirical/alibi/wikipedia/256/bloom-7b1.yaml
-run_alibi_forward config/empirical/alibi/wikipedia/256/bloom-176b.yaml
-
-run_rope_forward config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml
-run_rope_forward config/empirical/rope/fineweb-edu/256/qwen2.5-32b.yaml
-run_rope_forward config/empirical/rope/fineweb-edu/256/qwen2.5-72b.yaml
-run_rope_forward config/empirical/rope/fineweb-edu/256/qwen3-8b-base.yaml
-run_rope_forward config/empirical/rope/fineweb-edu/256/smollm3-3b-base.yaml
-
-run_rope_forward config/empirical/rope/dclm-baseline/256/qwen2.5-7b.yaml
-run_rope_forward config/empirical/rope/dclm-baseline/256/qwen2.5-32b.yaml
-run_rope_forward config/empirical/rope/dclm-baseline/256/qwen2.5-72b.yaml
-run_rope_forward config/empirical/rope/dclm-baseline/256/qwen3-8b-base.yaml
-run_rope_forward config/empirical/rope/dclm-baseline/256/smollm3-3b-base.yaml
-
-run_rope_forward config/empirical/rope/wikipedia/256/qwen2.5-7b.yaml
-run_rope_forward config/empirical/rope/wikipedia/256/qwen2.5-32b.yaml
-run_rope_forward config/empirical/rope/wikipedia/256/qwen2.5-72b.yaml
-run_rope_forward config/empirical/rope/wikipedia/256/qwen3-8b-base.yaml
-run_rope_forward config/empirical/rope/wikipedia/256/smollm3-3b-base.yaml
-
-# ---------------------------------------------------------------------------
-# 4. Long-context 2048-token forward branch & kernel measurements (Wikipedia)
-# ---------------------------------------------------------------------------
-run_alibi_forward config/empirical/alibi/wikipedia/2048/falcon-rw-7b.yaml
-run_alibi_forward config/empirical/alibi/wikipedia/2048/mpt-7b.yaml
-run_alibi_forward config/empirical/alibi/wikipedia/2048/mpt-30b.yaml
-run_alibi_forward config/empirical/alibi/wikipedia/2048/bloom-7b1.yaml
-run_alibi_forward config/empirical/alibi/wikipedia/2048/bloom-176b.yaml
-
-run_rope_forward config/empirical/rope/wikipedia/2048/qwen2.5-7b.yaml
-run_rope_forward config/empirical/rope/wikipedia/2048/qwen2.5-32b.yaml
-run_rope_forward config/empirical/rope/wikipedia/2048/qwen2.5-72b.yaml
-run_rope_forward config/empirical/rope/wikipedia/2048/qwen3-8b-base.yaml
-run_rope_forward config/empirical/rope/wikipedia/2048/smollm3-3b-base.yaml
-
-# ---------------------------------------------------------------------------
-# 5. Matched-prompt token blank-out measurements (FineWeb-Edu, n=256, 100 prompts)
-# ---------------------------------------------------------------------------
-run_blankout_measure config/empirical/alibi/fineweb-edu/256/falcon-rw-7b.yaml
-run_blankout_measure config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml
-run_blankout_measure config/empirical/alibi/fineweb-edu/256/mpt-30b.yaml
-run_blankout_measure config/empirical/alibi/fineweb-edu/256/bloom-7b1.yaml
-run_blankout_measure config/empirical/alibi/fineweb-edu/256/bloom-176b.yaml
-
-run_blankout_measure config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml
-run_blankout_measure config/empirical/rope/fineweb-edu/256/qwen2.5-32b.yaml
-run_blankout_measure config/empirical/rope/fineweb-edu/256/qwen2.5-72b.yaml
-run_blankout_measure config/empirical/rope/fineweb-edu/256/qwen3-8b-base.yaml
-run_blankout_measure config/empirical/rope/fineweb-edu/256/smollm3-3b-base.yaml
+run_empirical config/empirical/rope/wikipedia/2048/qwen2.5-7b.yaml
+run_empirical config/empirical/rope/wikipedia/2048/qwen2.5-32b.yaml
+run_empirical config/empirical/rope/wikipedia/2048/qwen2.5-72b.yaml
+run_empirical config/empirical/rope/wikipedia/2048/qwen3-8b-base.yaml
+run_empirical config/empirical/rope/wikipedia/2048/smollm3-3b-base.yaml

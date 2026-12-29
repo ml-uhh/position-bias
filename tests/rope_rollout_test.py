@@ -1,10 +1,10 @@
 """Characterization tests for attention wrappers and RoPE forward-source rollouts."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 import csv
 from pathlib import Path
 import signal
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, cast, override
 
 import numpy as np
 import pytest
@@ -25,7 +25,7 @@ from transformers.models.smollm3.configuration_smollm3 import SmolLM3Config
 from transformers.models.smollm3.modeling_smollm3 import SmolLM3ForCausalLM
 
 from src.blankout.evaluate import evaluate_blankout_directory
-from src.forward import rope as rope_forward
+from src.empirical import main as empirical_main
 from src.models.architecture import load_causal_lm
 from src.models.wrap import (
     save_attribution_stats,
@@ -39,7 +39,8 @@ from src.rollout import (
 from src.rollout.engine import rollout_last_row
 from src.rollout.kernel import EmpiricalTransportKernelConfig
 from src.rollout.main import RolloutConfig
-from src.util.configs import EvalConfig, HFModelConfig
+from src.util.configs import EvalConfig, ForwardMeasurementConfig, HFModelConfig
+from src.util.hooks import row_normalize_with_identity
 from src.util.pydantic import save_config
 
 if TYPE_CHECKING:
@@ -216,29 +217,29 @@ def test_rope_two_stage_forward_resume_and_cpu_rollout(  # noqa: C901, PLR0915
     """Verify RoPE forward stats (default/resume/kernel-only) and unified pure-CPU rollout."""
     seq_len = 6
     factory, _state = _make_qwen2_factory()
-    eval_cfg = EvalConfig(
+    paper_cfg = EvalConfig(
         batch_size=1,
         num_batches=3,
         sequence_length=seq_len,
+        save_path=tmp_path / "paper_run",
         hf_model_config=HFModelConfig(model_id="tiny/qwen2"),
+        forward_config=ForwardMeasurementConfig(mode="rope_transport", query_chunk_size=2),
     )
-    eval_path = tmp_path / "eval.yaml"
     measured_path = tmp_path / "measured.npy"
-    save_config(eval_path, eval_cfg)
     np.save(measured_path, np.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], dtype=np.float64))
 
     batches = [
         {
-            "input_ids": torch.tensor([[1, 2, 3, 4, 5, 6]]),
-            "attention_mask": torch.ones(1, seq_len, dtype=torch.long),
+            "input_ids": torch.tensor([1, 2, 3, 4, 5, 6]),
+            "attention_mask": torch.ones(seq_len, dtype=torch.long),
         },
         {
-            "input_ids": torch.tensor([[2, 3, 4, 5, 6, 7]]),
-            "attention_mask": torch.ones(1, seq_len, dtype=torch.long),
+            "input_ids": torch.tensor([2, 3, 4, 5, 6, 7]),
+            "attention_mask": torch.ones(seq_len, dtype=torch.long),
         },
         {
-            "input_ids": torch.tensor([[3, 4, 5, 6, 7, 8]]),
-            "attention_mask": torch.ones(1, seq_len, dtype=torch.long),
+            "input_ids": torch.tensor([3, 4, 5, 6, 7, 8]),
+            "attention_mask": torch.ones(seq_len, dtype=torch.long),
         },
     ]
 
@@ -246,22 +247,23 @@ def test_rope_two_stage_forward_resume_and_cpu_rollout(  # noqa: C901, PLR0915
     orig_sigterm = signal.getsignal(signal.SIGTERM)
     try:
         monkeypatch.setattr(
-            rope_forward, "load_causal_lm", lambda _cfg, **_kw: (factory(), object())
+            empirical_main, "load_causal_lm", lambda _cfg, **_kw: (factory(), object())
         )
-        monkeypatch.setattr(rope_forward, "setup_dataloader", lambda _cfg, _tok: list(batches))
+        monkeypatch.setattr(
+            "src.util.execution.load_wrapped_dataset", lambda _cfg, _tok: list(batches)
+        )
 
         # 1. Forward pass (4 paper schedules from 1 transport kernel per layer)
-        fwd_dir = tmp_path / "forward_paper"
-        rope_forward.main(
-            config_path=eval_path,
-            output_dir=fwd_dir,
-            num_batches=3,
-            query_chunk_size=2,
+        assert empirical_main.run_empirical(
+            paper_cfg,
+            seed=42,
             checkpoint_every=2,
+            no_resume=False,
         )
+        fwd_dir = paper_cfg.save_path / "forward"
         fwd_stats_path = fwd_dir / "forward_stats.npz"
         assert fwd_stats_path.exists()
-        assert (fwd_dir / "tokenized_inputs.pt").exists()
+        assert (paper_cfg.save_path / "tokenized_inputs.pt").exists()
         assert not (fwd_dir / "forward_checkpoint.pt").exists()
         with np.load(fwd_stats_path) as fwd_npz:
             fwd_arrays = {key: fwd_npz[key].copy() for key in fwd_npz.files}
@@ -339,44 +341,43 @@ def test_rope_two_stage_forward_resume_and_cpu_rollout(  # noqa: C901, PLR0915
         assert len(blankout_rows) == 6
 
         # 3. Checkpoint resume parity: interrupt after batch 1, then resume
-        class InterruptAfterFirst:
+        class InterruptAfterFirst(torch.utils.data.IterableDataset[dict[str, torch.Tensor]]):
             def __init__(self, items: list[dict[str, torch.Tensor]]) -> None:
-                self._items = iter(items)
-                self._count = 0
+                super().__init__()
+                self._items = items
 
-            def __iter__(self) -> "InterruptAfterFirst":
-                return self
+            @override
+            def __iter__(self) -> Iterator[dict[str, torch.Tensor]]:
+                for idx, item in enumerate(self._items, start=1):
+                    if idx == 1:
+                        handler = signal.getsignal(signal.SIGINT)
+                        assert callable(handler)
+                        assert not isinstance(handler, int)
+                        cast("Callable[[int, FrameType | None], object]", handler)(signal.SIGINT, None)
+                    yield item
 
-            def __next__(self) -> dict[str, torch.Tensor]:
-                item = next(self._items)
-                self._count += 1
-                if self._count == 1:
-                    handler = signal.getsignal(signal.SIGINT)
-                    assert callable(handler)
-                    assert not isinstance(handler, int)
-                    cast("Callable[[int, FrameType | None], object]", handler)(signal.SIGINT, None)
-                return item
-
-        resume_dir = tmp_path / "forward_resume"
+        resume_cfg = paper_cfg.model_copy(update={"save_path": tmp_path / "resume_run"})
+        resume_dir = resume_cfg.save_path / "forward"
         monkeypatch.setattr(
-            rope_forward, "setup_dataloader", lambda _cfg, _tok: InterruptAfterFirst(batches)
+            "src.util.execution.load_wrapped_dataset",
+            lambda _cfg, _tok: InterruptAfterFirst(batches),
         )
-        rope_forward.main(
-            config_path=eval_path,
-            output_dir=resume_dir,
-            num_batches=3,
-            query_chunk_size=2,
+        assert not empirical_main.run_empirical(
+            resume_cfg,
+            seed=42,
             checkpoint_every=1,
+            no_resume=False,
         )
         assert (resume_dir / "forward_checkpoint.pt").exists()
 
-        monkeypatch.setattr(rope_forward, "setup_dataloader", lambda _cfg, _tok: list(batches))
-        rope_forward.main(
-            config_path=eval_path,
-            output_dir=resume_dir,
-            num_batches=3,
-            query_chunk_size=2,
+        monkeypatch.setattr(
+            "src.util.execution.load_wrapped_dataset", lambda _cfg, _tok: list(batches)
+        )
+        assert empirical_main.run_empirical(
+            resume_cfg,
+            seed=42,
             checkpoint_every=1,
+            no_resume=False,
         )
         assert not (resume_dir / "forward_checkpoint.pt").exists()
         with np.load(resume_dir / "forward_stats.npz") as resume_npz:
@@ -387,16 +388,21 @@ def test_rope_two_stage_forward_resume_and_cpu_rollout(  # noqa: C901, PLR0915
                     assert np.allclose(resume_npz[key], expected_value, atol=1e-12)
 
         # 4. Kernel-only mode (and rejection by full rollout CLI)
-        kernel_dir = tmp_path / "kernel_only"
-        rope_forward.main(
-            config_path=eval_path,
-            output_dir=kernel_dir,
-            num_batches=3,
-            kernel_only=True,
-            query_chunk_size=2,
-            checkpoint_every=0,
+        kernel_cfg = paper_cfg.model_copy(
+            update={
+                "save_path": tmp_path / "kernel_run",
+                "forward_config": ForwardMeasurementConfig(
+                    mode="rope_kernel_only", query_chunk_size=2
+                ),
+            },
         )
-        kernel_stats_path = kernel_dir / "forward_stats.npz"
+        assert empirical_main.run_empirical(
+            kernel_cfg,
+            seed=42,
+            checkpoint_every=0,
+            no_resume=False,
+        )
+        kernel_stats_path = kernel_cfg.save_path / "forward" / "forward_stats.npz"
         with np.load(kernel_stats_path) as kernel_npz:
             assert bool(kernel_npz["kernel_only"])
             assert np.allclose(
@@ -419,20 +425,24 @@ def test_rope_two_stage_forward_resume_and_cpu_rollout(  # noqa: C901, PLR0915
             arch_model.config.use_cache = False
             wrap_attention_layers(arch_model, sequence_length=seq_len)
             monkeypatch.setattr(
-                rope_forward, "load_causal_lm", lambda _cfg, m=arch_model, **_kw: (m, object())
+                empirical_main, "load_causal_lm", lambda _cfg, m=arch_model, **_kw: (m, object())
             )
-            arch_dir = tmp_path / f"smoke_{arch_name}"
-            rope_forward.main(
-                config_path=eval_path,
-                output_dir=arch_dir,
-                num_batches=1,
-                query_chunk_size=2,
+            arch_cfg = paper_cfg.model_copy(
+                update={
+                    "num_batches": 1,
+                    "save_path": tmp_path / f"smoke_{arch_name}",
+                },
+            )
+            assert empirical_main.run_empirical(
+                arch_cfg,
+                seed=42,
                 checkpoint_every=0,
+                no_resume=False,
             )
-            assert (arch_dir / "forward_stats.npz").exists()
+            assert (arch_cfg.save_path / "forward" / "forward_stats.npz").exists()
     finally:
-        signal.signal(signal.SIGINT, orig_sigint)
-        signal.signal(signal.SIGTERM, orig_sigterm)
+        assert signal.getsignal(signal.SIGINT) is orig_sigint
+        assert signal.getsignal(signal.SIGTERM) is orig_sigterm
 
 
 def test_gqa_wrappers_and_source_removal_scores() -> None:
@@ -507,7 +517,7 @@ def test_row_normalize_with_identity_and_load_eager_model(
 ) -> None:
     """Verify zero-row identity fallback and mocked _load_eager_model configuration."""
     raw = torch.tensor([[[1.0, 3.0, 0.0], [0.0, 0.0, 0.0], [0.0, 2.0, 2.0]]])
-    normalized = rope_forward.row_normalize_with_identity(raw)
+    normalized = row_normalize_with_identity(raw)
     torch.testing.assert_close(
         normalized,
         torch.tensor([[[0.25, 0.75, 0.0], [0.0, 1.0, 0.0], [0.0, 0.5, 0.5]]]),
@@ -556,6 +566,7 @@ def test_rope_rollout_config_and_mismatch_guards(
         sequence_length=seq_len,
         save_path=run_dir,
         hf_model_config=HFModelConfig(model_id="tiny/qwen2"),
+        forward_config=ForwardMeasurementConfig(mode="rope_transport", query_chunk_size=2),
     )
     eval_path = tmp_path / "eval.yaml"
     measured_path = run_dir / "attribution" / "output_prob_input_grad_l2_mean.npy"
@@ -574,12 +585,12 @@ def test_rope_rollout_config_and_mismatch_guards(
 
     batches = [
         {
-            "input_ids": torch.tensor([[1, 2, 3, 4, 5, 6]]),
-            "attention_mask": torch.ones(1, seq_len, dtype=torch.long),
+            "input_ids": torch.tensor([1, 2, 3, 4, 5, 6]),
+            "attention_mask": torch.ones(seq_len, dtype=torch.long),
         },
         {
-            "input_ids": torch.tensor([[2, 3, 4, 5, 6, 7]]),
-            "attention_mask": torch.ones(1, seq_len, dtype=torch.long),
+            "input_ids": torch.tensor([2, 3, 4, 5, 6, 7]),
+            "attention_mask": torch.ones(seq_len, dtype=torch.long),
         },
     ]
 
@@ -587,17 +598,18 @@ def test_rope_rollout_config_and_mismatch_guards(
     orig_sigterm = signal.getsignal(signal.SIGTERM)
     try:
         monkeypatch.setattr(
-            rope_forward, "load_causal_lm", lambda _cfg, **_kw: (factory(), object())
+            empirical_main, "load_causal_lm", lambda _cfg, **_kw: (factory(), object())
         )
-        monkeypatch.setattr(rope_forward, "setup_dataloader", lambda _cfg, _tok: list(batches))
-        rope_forward.main(
+        monkeypatch.setattr(
+            "src.util.execution.load_wrapped_dataset", lambda _cfg, _tok: list(batches)
+        )
+        empirical_main.main(
             config_path=eval_path,
-            query_chunk_size=2,
             checkpoint_every=0,
         )
     finally:
-        signal.signal(signal.SIGINT, orig_sigint)
-        signal.signal(signal.SIGTERM, orig_sigterm)
+        assert signal.getsignal(signal.SIGINT) is orig_sigint
+        assert signal.getsignal(signal.SIGTERM) is orig_sigterm
 
     fwd_stats_path = run_dir / "forward" / "forward_stats.npz"
     assert fwd_stats_path.exists()

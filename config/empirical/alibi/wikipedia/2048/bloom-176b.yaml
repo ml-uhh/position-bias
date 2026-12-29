@@ -29,3 +29,7 @@ wandb_config:
     - wikipedia
   group: alibi
   job_type: evaluating
+
+forward_config:
+  mode: branch_only
+attribution_config: {}

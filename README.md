@@ -79,12 +79,9 @@ standard Hugging Face cache (or `HF_HOME` if exported). Set `HF_TOKEN` or run
 Every experiment uses static, Pydantic-validated YAML configs under `config/`
 (organized symmetrically by model family, dataset, and sequence length):
 
-- `config/empirical/{alibi,rope}/{fineweb-edu,dclm-baseline,wikipedia}/256/<model>.yaml`:
-  30 `EvalConfig` files for the 256-token experiments (`1000` prompts), each
-  setting `save_path: ./results/<dataset>/256/<model>`.
-- `config/empirical/{alibi,rope}/wikipedia/2048/<model>.yaml`:
-  10 `EvalConfig` files for the 2048-token Wikipedia context experiment, each
-  setting `save_path: ./results/wikipedia/2048/<model>`.
+- `config/empirical/{alibi,rope}/{fineweb-edu,dclm-baseline,wikipedia}/256/<model>.yaml`: 30 `EvalConfig` files for the 256-token experiments (`1000` prompts), each setting `save_path: ./results/<dataset>/256/<model>` along with declarative `forward_config`, `attribution_config`, and (on FineWeb-Edu) `blankout_config` blocks.
+- `config/empirical/{alibi,rope}/wikipedia/2048/<model>.yaml`: 10 `EvalConfig` files for the 2048-token Wikipedia context experiment, each setting `save_path: ./results/wikipedia/2048/<model>` with `forward_config` and `attribution_config`.
+- `config/empirical/{alibi,rope}/fineweb-edu/256/intervention/<model>.yaml`: 6 `EvalConfig` files configuring the single-load 1024-prompt `intervention_config` GPU pass for the beta-scaling study.
 - `config/rollout/alibi/{256,2048}/<model>.yaml`: 10 dataset-agnostic `RolloutConfig` files specifying `kernel_config.kernel_type: alibi` with structural kernel parameters (`alibi_slopes`, `num_heads`, `num_layers`, `mask_config`, `content_config`).
 - `config/rollout/rope/{256,2048}/<model>.yaml`: 10 dataset-agnostic `RolloutConfig` files specifying `kernel_config.kernel_type: empirical_transport` with depth, Hugging Face model ID, and transport kernel key.
 - `config/intervention.yaml`: shared `InterventionConfig` parameters for the
@@ -124,20 +121,15 @@ Run individual experiments directly via `uv run -m src.<module>`:
 # Standalone theoretical rollout (CPU; uses default lambda=0.5 unless overridden in YAML)
 uv run -m src.rollout.main standalone config/rollout/alibi/256/falcon-rw-7b.yaml --save-dir results/standalone/falcon-rw-7b
 
-# Output-probability attribution for one model and dataset (GPU; writes <save_path>/attribution)
-uv run -m src.attribution.main config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml
+# Single-load empirical measurements (forward, attribution, and FineWeb-Edu blank-out) for one model and dataset (GPU)
+uv run -m src.empirical.main config/empirical/alibi/fineweb-edu/256/falcon-rw-7b.yaml
+uv run -m src.empirical.main config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml
 
-# ALiBi forward branch measurement (GPU; writes <save_path>/forward) and rollout evaluation (CPU)
-uv run -m src.forward.alibi config/empirical/alibi/fineweb-edu/256/falcon-rw-7b.yaml
+# Corpus rollout and approximation ladder (CPU; writes canonical metrics.csv and approximation_metrics.csv)
 uv run -m src.rollout.main evaluate config/rollout/alibi/256/falcon-rw-7b.yaml results/fineweb-edu/256/falcon-rw-7b
-
-# RoPE forward measurement (GPU; writes <save_path>/forward)
-uv run -m src.forward.rope config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml
-
-# RoPE rollout and approximation ladder (CPU; writes canonical metrics.csv and approximation_metrics.csv)
 uv run -m src.rollout.main evaluate config/rollout/rope/256/qwen2.5-7b.yaml results/fineweb-edu/256/qwen2.5-7b
 
-# Stochastic monotonicity verification (CPU; reuse forward stats or run --kernel-only with --num-batches 10000)
+# Stochastic monotonicity verification (CPU; reuse saved forward stats or a kernel-only forward run)
 uv run -m src.rollout.main monotonicity \
   --rollout-config config/rollout/alibi/256/falcon-rw-7b.yaml \
   --output results/fineweb-edu/256/falcon-rw-7b/monotonicity/monotonicity.csv
@@ -145,17 +137,11 @@ uv run -m src.rollout.main monotonicity \
   --profiles results/fineweb-edu/256/qwen2.5-7b/forward/forward_stats.npz \
   --output results/fineweb-edu/256/qwen2.5-7b/monotonicity/samples-1000/monotonicity.csv
 
-# Matched-prompt token blank-out measurement (GPU; writes <save_path>/blankout) and W1 evaluation (CPU)
-uv run -m src.blankout.main config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml
+# Matched-prompt token blank-out W1 evaluation (CPU)
 uv run -m src.blankout.evaluate results/fineweb-edu/256/qwen2.5-7b
 
-# Attention-branch beta intervention pipeline (uses config/intervention.yaml by default)
-uv run -m src.intervention.make_manifest \
-  --config config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml
-uv run -m src.intervention.shapley_baseline \
-  --config config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml
-uv run -m src.intervention.beta_gradient \
-  --config config/empirical/alibi/fineweb-edu/256/mpt-7b.yaml
+# Attention-branch beta intervention GPU pass (single model load) and CPU report
+uv run -m src.empirical.main config/empirical/alibi/fineweb-edu/256/intervention/mpt-7b.yaml
 uv run -m src.intervention.beta_report \
   --root results/fineweb-edu/256/mpt-7b/intervention \
   --baseline-rollout-config config/rollout/alibi/256/mpt-7b.yaml
@@ -204,7 +190,7 @@ uv run ty check src/ tests/
 
 The test suite checks source-contribution kernels, rollout normalization,
 blank-out evaluation, norm-Shapley calibration, attention-branch intervention
-semantics, all 61 committed YAML configs, and shell runner syntax without
+semantics, all 67 committed YAML configs, and shell runner syntax without
 downloading model weights.
 
 ## Contributing

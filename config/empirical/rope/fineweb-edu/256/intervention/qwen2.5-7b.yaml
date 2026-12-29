@@ -1,0 +1,38 @@
+num_batches: 1024
+batch_size: 1
+num_workers: 0
+
+save_path: ./results/fineweb-edu/256/qwen2.5-7b
+
+sequence_length: 256
+
+hf_model_config:
+  model_id: Qwen/Qwen2.5-7B
+  cache_dir: null
+  device_map: auto
+
+dataset_config:
+  dataset_name: fineweb-edu
+  repo_id: HuggingFaceFW/fineweb-edu
+  sample: sample-10BT
+  revision: v1.4.0
+  split: train
+  streaming: true
+
+wandb_config:
+  project: position-bias
+  dir: ./wandb/fineweb-edu/256/qwen2.5-7b
+  name: qwen2.5-7b-fineweb-edu-256
+  tags:
+    - qwen2.5-7b
+    - rope
+    - fineweb-edu
+  group: rope
+  job_type: evaluating
+
+intervention_config:
+  num_prompts: 1024
+  betas:
+    - 0.8
+    - 1.0
+    - 1.2

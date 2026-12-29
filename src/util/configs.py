@@ -1,12 +1,25 @@
 """Configuration models for paper experiments."""
 
 from pathlib import Path
+from typing import Literal
 
 import pydantic
 
 from src.dataset import DatasetConfig, FineWebEduConfig
 
 DEFAULT_INTERVENTION_CONFIG_PATH = Path("config/intervention.yaml")
+
+ForwardMode = Literal["branch_only", "rope_transport", "rope_kernel_only"]
+
+
+def _validate_beta_tuple(betas: tuple[float, ...]) -> tuple[float, ...]:
+    if len(set(betas)) != len(betas):
+        raise ValueError(f"betas must contain unique values, got {betas}.")
+    if list(betas) != sorted(betas):
+        raise ValueError(f"betas must be sorted ascending, got {betas}.")
+    if 1.0 not in betas:
+        raise ValueError(f"betas must include 1.0 as the fixed reference point, got {betas}.")
+    return betas
 
 
 class HFModelConfig(pydantic.BaseModel):
@@ -37,6 +50,50 @@ class WandBConfig(pydantic.BaseModel):
     model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
 
 
+class ForwardMeasurementConfig(pydantic.BaseModel):
+    """Configuration for forward branch geometry and optional RoPE transport capture."""
+
+    mode: ForwardMode
+    num_batches: pydantic.PositiveInt | None = None
+    skip_batches: pydantic.NonNegativeInt = 0
+    query_chunk_size: pydantic.PositiveInt = 16
+
+    model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
+
+
+class AttributionMeasurementConfig(pydantic.BaseModel):
+    """Configuration for input-embedding probability-gradient attribution."""
+
+    num_batches: pydantic.PositiveInt | None = None
+
+    model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
+
+
+class BlankoutMeasurementConfig(pydantic.BaseModel):
+    """Configuration for matched-prompt token blank-out validation."""
+
+    num_samples: pydantic.PositiveInt = 100
+    position_batch_size: pydantic.PositiveInt = 8
+    rollout_profiles: Path | None = None
+
+    model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
+
+
+class InterventionMeasurementConfig(pydantic.BaseModel):
+    """Configuration for GPU attention-branch beta-scaling interventions."""
+
+    num_prompts: pydantic.PositiveInt = 1024
+    betas: tuple[pydantic.PositiveFloat, ...] = (0.8, 1.0, 1.2)
+
+    model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
+
+    @pydantic.model_validator(mode="after")
+    def validate_betas(self) -> "InterventionMeasurementConfig":
+        """Ensure betas are sorted ascending, unique, and include 1.0."""
+        _validate_beta_tuple(self.betas)
+        return self
+
+
 class EvalConfig(pydantic.BaseModel):
     """Configuration for model measurements."""
 
@@ -52,8 +109,38 @@ class EvalConfig(pydantic.BaseModel):
     )
     wandb_config: WandBConfig = pydantic.Field(default_factory=WandBConfig)
     run_name: str | None = None
+    forward_config: ForwardMeasurementConfig | None = None
+    attribution_config: AttributionMeasurementConfig | None = None
+    blankout_config: BlankoutMeasurementConfig | None = None
+    intervention_config: InterventionMeasurementConfig | None = None
 
     model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
+
+    @property
+    def has_enabled_measurements(self) -> bool:
+        """Return whether at least one empirical measurement task is configured."""
+        return any(
+            task is not None
+            for task in (
+                self.forward_config,
+                self.attribution_config,
+                self.blankout_config,
+                self.intervention_config,
+            )
+        )
+
+    @property
+    def requires_wrapped_rope_attention(self) -> bool:
+        """Return whether the configured tasks require wrapped RoPE attention layers."""
+        return self.forward_config is not None and self.forward_config.mode in (
+            "rope_transport",
+            "rope_kernel_only",
+        )
+
+    @property
+    def requires_architecture_hooks(self) -> bool:
+        """Return whether the configured tasks register architecture forward hooks."""
+        return self.forward_config is not None or self.intervention_config is not None
 
 
 class InterventionConfig(pydantic.BaseModel):
@@ -70,12 +157,5 @@ class InterventionConfig(pydantic.BaseModel):
     @pydantic.model_validator(mode="after")
     def validate_betas(self) -> "InterventionConfig":
         """Ensure betas are sorted ascending, unique, and include 1.0."""
-        if len(set(self.betas)) != len(self.betas):
-            raise ValueError(f"betas must not contain duplicates, got {self.betas}")
-        if list(self.betas) != sorted(self.betas):
-            raise ValueError(f"betas must be sorted ascending, got {self.betas}")
-        if 1.0 not in self.betas:
-            raise ValueError(
-                f"betas must include 1.0 (the fixed reference point), got {self.betas}"
-            )
+        _validate_beta_tuple(self.betas)
         return self

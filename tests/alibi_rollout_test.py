@@ -1,9 +1,10 @@
 """Characterization tests for ALiBi rollout math and three-norm lambda measurement."""
 
+from collections.abc import Iterator
 import csv
 from pathlib import Path
 import signal
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, cast, override
 
 import numpy as np
 import pytest
@@ -17,7 +18,7 @@ from transformers import (
     MptForCausalLM,
 )
 
-from src.forward import alibi as alibi_forward
+from src.empirical import main as empirical_main
 from src.metrics.metrics import compute_lambda_variants, normalized_wasserstein_1
 from src.rollout import approximations, main as rollout_cli
 from src.rollout.attention import (
@@ -55,7 +56,7 @@ from src.rollout.mask import (
     make_mask,
 )
 from src.rollout.positional_encoding import compute_alibi_scores
-from src.util.configs import EvalConfig, HFModelConfig
+from src.util.configs import EvalConfig, ForwardMeasurementConfig, HFModelConfig
 from src.util.hooks import BranchActivationCapture
 from src.util.profiles import load_measured_profile, normalize_profile
 from src.util.pydantic import load_config, save_config
@@ -334,6 +335,7 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
         sequence_length=seq_len,
         save_path=run_dir,
         hf_model_config=HFModelConfig(model_id="tiny/bloom"),
+        forward_config=ForwardMeasurementConfig(mode="branch_only"),
     )
     eval_path = tmp_path / "eval.yaml"
     rollout_path = tmp_path / "rollout.yaml"
@@ -350,30 +352,31 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
 
     batches = [
         {
-            "input_ids": torch.tensor([[1, 2, 3, 4, 5, 6]]),
-            "attention_mask": torch.ones(1, seq_len, dtype=torch.long),
+            "input_ids": torch.tensor([1, 2, 3, 4, 5, 6]),
+            "attention_mask": torch.ones(seq_len, dtype=torch.long),
         },
         {
-            "input_ids": torch.tensor([[2, 3, 4, 5, 6, 7]]),
-            "attention_mask": torch.ones(1, seq_len, dtype=torch.long),
+            "input_ids": torch.tensor([2, 3, 4, 5, 6, 7]),
+            "attention_mask": torch.ones(seq_len, dtype=torch.long),
         },
         {
-            "input_ids": torch.tensor([[3, 4, 5, 6, 7, 8]]),
-            "attention_mask": torch.ones(1, seq_len, dtype=torch.long),
+            "input_ids": torch.tensor([3, 4, 5, 6, 7, 8]),
+            "attention_mask": torch.ones(seq_len, dtype=torch.long),
         },
     ]
 
     orig_sigint = signal.getsignal(signal.SIGINT)
     orig_sigterm = signal.getsignal(signal.SIGTERM)
     try:
-        monkeypatch.setattr(alibi_forward, "load_causal_lm", lambda _cfg: (model, object()))
-        monkeypatch.setattr(alibi_forward, "setup_dataloader", lambda _cfg, _tok: list(batches))
+        monkeypatch.setattr(empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object()))
+        monkeypatch.setattr(
+            "src.util.execution.load_wrapped_dataset", lambda _cfg, _tok: list(batches)
+        )
 
         # Default output path: <cfg.save_path>/forward/forward_stats.npz
         forward_dir = run_dir / "forward"
-        alibi_forward.main(
+        empirical_main.main(
             config_path=eval_path,
-            num_batches=3,
             checkpoint_every=2,
         )
         stats_path = forward_dir / "forward_stats.npz"
@@ -384,42 +387,43 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
         assert int(stats_arrays["sample_count"]) == 3
         assert stats_arrays["lambdas_norm_shapley"].shape == (3, 3)
 
-        class InterruptAfterFirst:
+        class InterruptAfterFirst(torch.utils.data.IterableDataset[dict[str, torch.Tensor]]):
             def __init__(self, items: list[dict[str, torch.Tensor]]) -> None:
-                self._items = iter(items)
-                self._count = 0
+                super().__init__()
+                self._items = items
 
-            def __iter__(self) -> "InterruptAfterFirst":
-                return self
+            @override
+            def __iter__(self) -> Iterator[dict[str, torch.Tensor]]:
+                for idx, item in enumerate(self._items, start=1):
+                    if idx == 1:
+                        handler = signal.getsignal(signal.SIGINT)
+                        assert callable(handler)
+                        assert not isinstance(handler, int)
+                        cast("Callable[[int, FrameType | None], object]", handler)(signal.SIGINT, None)
+                    yield item
 
-            def __next__(self) -> dict[str, torch.Tensor]:
-                item = next(self._items)
-                self._count += 1
-                if self._count == 1:
-                    handler = signal.getsignal(signal.SIGINT)
-                    assert callable(handler)
-                    assert not isinstance(handler, int)
-                    cast("Callable[[int, FrameType | None], object]", handler)(signal.SIGINT, None)
-                return item
-
-        resume_dir = tmp_path / "forward_resume"
+        resume_cfg = eval_cfg.model_copy(update={"save_path": tmp_path / "resume_run"})
+        resume_dir = resume_cfg.save_path / "forward"
         monkeypatch.setattr(
-            alibi_forward, "setup_dataloader", lambda _cfg, _tok: InterruptAfterFirst(batches)
+            "src.util.execution.load_wrapped_dataset",
+            lambda _cfg, _tok: InterruptAfterFirst(batches),
         )
-        alibi_forward.main(
-            config_path=eval_path,
-            output_dir=resume_dir,
-            num_batches=3,
+        assert not empirical_main.run_empirical(
+            resume_cfg,
+            seed=42,
             checkpoint_every=1,
+            no_resume=False,
         )
         assert (resume_dir / "forward_checkpoint.pt").exists()
 
-        monkeypatch.setattr(alibi_forward, "setup_dataloader", lambda _cfg, _tok: list(batches))
-        alibi_forward.main(
-            config_path=eval_path,
-            output_dir=resume_dir,
-            num_batches=3,
+        monkeypatch.setattr(
+            "src.util.execution.load_wrapped_dataset", lambda _cfg, _tok: list(batches)
+        )
+        assert empirical_main.run_empirical(
+            resume_cfg,
+            seed=42,
             checkpoint_every=1,
+            no_resume=False,
         )
         assert not (resume_dir / "forward_checkpoint.pt").exists()
         with np.load(resume_dir / "forward_stats.npz") as resume_npz:
@@ -429,8 +433,8 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
                 else:
                     assert np.allclose(resume_npz[key], expected_value, atol=1e-12)
     finally:
-        signal.signal(signal.SIGINT, orig_sigint)
-        signal.signal(signal.SIGTERM, orig_sigterm)
+        assert signal.getsignal(signal.SIGINT) is orig_sigint
+        assert signal.getsignal(signal.SIGTERM) is orig_sigterm
 
     full_dir = run_dir / "rollout"
     rollout_cli.evaluate_command(rollout_config=rollout_path, run_dir=run_dir)
@@ -531,11 +535,11 @@ def test_compute_model_results_with_measured_probs_head_weights_and_temperature(
     _assert_causal_row_stochastic(scalar_results.scores_product)
 
 
-def test_alibi_rollout_attention_kernel_npy_and_model_id_override(
+def test_alibi_rollout_attention_kernel_npy(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verify --attention-kernel (4D .npy averaging) and --model-id override paths."""
+    """Verify --attention-kernel (4D .npy averaging) evaluation path."""
     seq_len = 6
     base = np.tril(np.ones((seq_len, seq_len), dtype=np.float64))
     base = base / base.sum(axis=-1, keepdims=True)
@@ -549,51 +553,34 @@ def test_alibi_rollout_attention_kernel_npy_and_model_id_override(
     )
     assert loaded_3d.shape == (3, seq_len, seq_len)
 
+    run_dir = tmp_path / "kernel_run"
     eval_cfg = EvalConfig(
         batch_size=1,
         num_batches=1,
         sequence_length=seq_len,
-        hf_model_config=HFModelConfig(model_id="original/id"),
+        save_path=run_dir,
+        hf_model_config=HFModelConfig(model_id="tiny/bloom"),
+        forward_config=ForwardMeasurementConfig(mode="branch_only"),
     )
-    eval_path = tmp_path / "eval.yaml"
     measured_path = tmp_path / "measured.npy"
-    save_config(eval_path, eval_cfg)
     np.save(measured_path, np.ones(seq_len, dtype=np.float64))
 
-    seen_model_ids: list[str] = []
     model = _tiny_bloom()
-
-    def fake_load_model(cfg: EvalConfig) -> tuple[BloomForCausalLM, object]:
-        seen_model_ids.append(cfg.hf_model_config.model_id)
-        return model, object()
-
     batches = [
         {
-            "input_ids": torch.tensor([[1, 2, 3, 4, 5, 6]]),
-            "attention_mask": torch.ones(1, seq_len, dtype=torch.long),
+            "input_ids": torch.tensor([1, 2, 3, 4, 5, 6]),
+            "attention_mask": torch.ones(seq_len, dtype=torch.long),
         },
     ]
-    orig_sigint = signal.getsignal(signal.SIGINT)
-    orig_sigterm = signal.getsignal(signal.SIGTERM)
-    try:
-        monkeypatch.setattr(alibi_forward, "load_causal_lm", fake_load_model)
-        monkeypatch.setattr(alibi_forward, "setup_dataloader", lambda _cfg, _tok: list(batches))
-
-        forward_dir = tmp_path / "forward_override"
-        alibi_forward.main(
-            config_path=eval_path,
-            output_dir=forward_dir,
-            model_id="custom/override-id",
-            checkpoint_every=0,
-        )
-    finally:
-        signal.signal(signal.SIGINT, orig_sigint)
-        signal.signal(signal.SIGTERM, orig_sigterm)
-    assert seen_model_ids == ["custom/override-id"]
+    monkeypatch.setattr(empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object()))
+    monkeypatch.setattr(
+        "src.util.execution.load_wrapped_dataset", lambda _cfg, _tok: list(batches)
+    )
+    assert empirical_main.run_empirical(eval_cfg, seed=42, checkpoint_every=0, no_resume=False)
 
     out_dir = tmp_path / "kernel_npy_out"
     rollout_cli.evaluate_command(
-        forward_stats=forward_dir / "forward_stats.npz",
+        forward_stats=run_dir / "forward" / "forward_stats.npz",
         attention_kernel=kernel_path,
         measured_profile=measured_path,
         output_dir=out_dir,

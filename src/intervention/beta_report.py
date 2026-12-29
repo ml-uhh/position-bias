@@ -30,7 +30,7 @@ import structlog
 import torch
 import typer
 
-from src.intervention.shapley_baseline import mean_shapley_schedule
+from src.intervention.shapley import mean_shapley_schedule
 from src.metrics.metrics import normalized_wasserstein_1
 from src.rollout.engine import rollout_last_row, validate_causal_stochastic_matrix
 from src.rollout.kernel import load_kernel_file

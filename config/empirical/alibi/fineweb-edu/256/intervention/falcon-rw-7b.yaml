@@ -1,0 +1,38 @@
+num_batches: 1024
+batch_size: 1
+num_workers: 0
+
+save_path: ./results/fineweb-edu/256/falcon-rw-7b
+
+sequence_length: 256
+
+hf_model_config:
+  model_id: tiiuae/falcon-rw-7b
+  cache_dir: null
+  device_map: auto
+
+dataset_config:
+  dataset_name: fineweb-edu
+  repo_id: HuggingFaceFW/fineweb-edu
+  sample: sample-10BT
+  revision: v1.4.0
+  split: train
+  streaming: true
+
+wandb_config:
+  project: position-bias
+  dir: ./wandb/fineweb-edu/256/falcon-rw-7b
+  name: falcon-rw-7b-fineweb-edu-256
+  tags:
+    - falcon-rw-7b
+    - alibi
+    - fineweb-edu
+  group: alibi
+  job_type: evaluating
+
+intervention_config:
+  num_prompts: 1024
+  betas:
+    - 0.8
+    - 1.0
+    - 1.2
