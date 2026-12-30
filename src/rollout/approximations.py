@@ -7,7 +7,11 @@ from typing import get_args
 from jaxtyping import Float
 from numpy.typing import NDArray
 
-from src.metrics.metrics import AggregationLevel, RolloutVariant, normalized_wasserstein_1
+from src.metrics.metrics import (
+    AggregationLevel,
+    RolloutVariant,
+    normalized_wasserstein_1,
+)
 from src.util.checkpoint import atomic_write_csv
 
 APPROXIMATION_PAIRS: tuple[tuple[str, str, str], ...] = (

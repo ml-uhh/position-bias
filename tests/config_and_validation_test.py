@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tokenize
+import tomllib
 from typing import Any, assert_never
 
 import numpy as np
@@ -22,7 +24,11 @@ from src.rollout.attention import (
 from src.rollout.content_prior import ScalarContentPriorConfig, make_content_priors
 from src.rollout.kernel import AlibiKernelConfig, EmpiricalTransportKernelConfig
 from src.rollout.lambda_schedule import CustomLambdaScheduleConfig, make_lambda_schedule
-from src.rollout.main import RolloutConfig, compute_attention_kernels, compute_model_results
+from src.rollout.main import (
+    RolloutConfig,
+    compute_attention_kernels,
+    compute_model_results,
+)
 from src.rollout.mask import CausalMaskConfig, SlidingWindowMaskConfig, make_mask
 from src.util.configs import EvalConfig, InterventionConfig
 from src.util.profiles import load_measured_profile, normalize_profile
@@ -447,3 +453,27 @@ def test_models_and_util_contain_only_active_modules() -> None:
     )
     for path in excluded_paths:
         assert not path.exists(), f"Unexpected module present: {path}"
+
+
+def test_pyproject_enforces_unrestricted_line_length_and_strict_ty() -> None:
+    """Verify pyproject.toml leaves line length unrestricted, enables strict ty checks, and forbids type-ignore comments."""
+    data = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+    ruff_cfg = data.get("tool", {}).get("ruff", {})
+    assert "line-length" not in ruff_cfg
+    assert "E501" in ruff_cfg["lint"]["ignore"]
+
+    ty_cfg = data["tool"]["ty"]
+    assert ty_cfg["analysis"]["respect-type-ignore-comments"] is False
+    assert ty_cfg["rules"]["all"] == "error"
+
+    ignore_pattern = re.compile(r"#\s*(type|pyright):\s*ignore")
+    offenders: list[str] = []
+    for root in (Path("src"), Path("scripts"), Path("tests")):
+        for path in sorted(root.rglob("*.py")):
+            with tokenize.open(path) as handle:
+                offenders.extend(
+                    f"{path}:{token.start[0]}: {token.string}"
+                    for token in tokenize.generate_tokens(handle.readline)
+                    if token.type == tokenize.COMMENT and ignore_pattern.search(token.string)
+                )
+    assert not offenders, f"Found forbidden type-ignore comments: {offenders}"

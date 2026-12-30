@@ -292,7 +292,7 @@ def sign_agreement(delta_predicted: np.ndarray, delta_measured: np.ndarray) -> f
 
 def spearman_corr(delta_predicted: np.ndarray, delta_measured: np.ndarray) -> float:
     """Return Spearman rank correlation between predicted and measured deltas."""
-    return float(spearmanr(delta_predicted, delta_measured)[0])  # pyright: ignore[reportArgumentType]
+    return float(spearmanr(delta_predicted, delta_measured)[0])
 
 
 def paired_profile_bootstrap_ci(

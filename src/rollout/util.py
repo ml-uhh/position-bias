@@ -12,7 +12,11 @@ import numpy as np
 from numpy.typing import NDArray
 import scienceplots
 
-from src.metrics.metrics import AggregationLevel, RolloutVariant, profile_distance_metrics
+from src.metrics.metrics import (
+    AggregationLevel,
+    RolloutVariant,
+    profile_distance_metrics,
+)
 
 _SCIENCEPLOTS_MODULE = scienceplots
 

@@ -15,7 +15,11 @@ from transformers import PreTrainedModel
 
 from src.metrics.metrics import LambdaVariant, RolloutVariant, compute_lambda_variants
 from src.rollout.engine import rollout_last_rows
-from src.util.checkpoint import atomic_torch_save, atomic_write_npz, load_validated_checkpoint
+from src.util.checkpoint import (
+    atomic_torch_save,
+    atomic_write_npz,
+    load_validated_checkpoint,
+)
 from src.util.configs import EvalConfig, ForwardMeasurementConfig
 from src.util.execution import (
     CachedPromptStream,

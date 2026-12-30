@@ -15,7 +15,6 @@ from transformers.models.qwen2.modeling_qwen2 import (
     repeat_kv,
 )
 from transformers.processing_utils import Unpack
-from transformers.utils.deprecation import deprecate_kwarg
 
 from src.models.source_contributions import (
     capture_source_contribution_state,
@@ -28,7 +27,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 
-class Qwen2AttentionWrapper(Qwen2Attention):  # type: ignore[misc]
+class Qwen2AttentionWrapper(Qwen2Attention):
     """Wrapper around Qwen2Attention for transient source-projection capture."""
 
     o_proj: nn.Linear
@@ -69,7 +68,6 @@ class Qwen2AttentionWrapper(Qwen2Attention):  # type: ignore[misc]
         )
 
     @override
-    @deprecate_kwarg("past_key_value", new_name="past_key_values", version="4.58")  # type: ignore[misc]
     def forward(
         self,
         hidden_states: torch.Tensor,
@@ -118,7 +116,7 @@ class Qwen2AttentionWrapper(Qwen2Attention):  # type: ignore[misc]
                 cache_kwargs,
             )
 
-        attention_interface: Callable = eager_attention_forward  # type: ignore[type-arg]
+        attention_interface: Callable[..., tuple[torch.Tensor, torch.Tensor | None]] = eager_attention_forward
         if self.config._attn_implementation != "eager":  # noqa: SLF001
             attention_interface = ALL_ATTENTION_FUNCTIONS[
                 self.config._attn_implementation  # noqa: SLF001

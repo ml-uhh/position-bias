@@ -17,7 +17,10 @@ from src.metrics.metrics import (
     RolloutVariant,
     profile_distance_metrics,
 )
-from src.rollout.approximations import compute_approximation_rows, save_approximation_csv
+from src.rollout.approximations import (
+    compute_approximation_rows,
+    save_approximation_csv,
+)
 from src.rollout.content_prior import ScalarContentPriorConfig
 from src.rollout.engine import (
     add_residual,

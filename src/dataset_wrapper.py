@@ -1,7 +1,7 @@
 """Dataset wrapper for sequence filtering and streaming iterator cleanup."""
 
 from collections.abc import Iterator
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, override
 
 import datasets
 from einops import rearrange
@@ -12,7 +12,8 @@ from transformers import PreTrainedTokenizer
 if TYPE_CHECKING:
     from src.util.configs import EvalConfig
 
-class DatasetWrapper(IterableDataset):  # type: ignore[misc]
+
+class DatasetWrapper(IterableDataset[dict[str, torch.Tensor]]):
     """Iterable dataset wrapper applying a character-length prefilter and exact token-length truncation."""
 
     def __init__(
@@ -38,6 +39,7 @@ class DatasetWrapper(IterableDataset):  # type: ignore[misc]
 
         self.dataset = self.dataset.filter(lambda x: len(x["text"]) >= self.seq_length)
 
+    @override
     def __iter__(self) -> Iterator[dict[str, torch.Tensor]]:
         """
         Iterate over the dataset, yielding only valid-length sequences.

@@ -35,7 +35,11 @@ from src.util.configs import (
     ForwardMeasurementConfig,
     HFModelConfig,
 )
-from src.util.execution import CachedPromptStream, GracefulStopContext, extract_model_revision
+from src.util.execution import (
+    CachedPromptStream,
+    GracefulStopContext,
+    extract_model_revision,
+)
 from src.util.provenance import (
     ProvenanceMetadata,
     git_commit,

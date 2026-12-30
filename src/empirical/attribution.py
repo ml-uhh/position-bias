@@ -11,7 +11,11 @@ from torch import Tensor, nn
 from tqdm import tqdm
 from transformers import PreTrainedModel
 
-from src.util.checkpoint import atomic_torch_save, atomic_write_npy, load_validated_checkpoint
+from src.util.checkpoint import (
+    atomic_torch_save,
+    atomic_write_npy,
+    load_validated_checkpoint,
+)
 from src.util.configs import AttributionMeasurementConfig, EvalConfig
 from src.util.execution import (
     CachedPromptStream,

@@ -18,7 +18,11 @@ from src.rollout.attention import AttentionConfig
 from src.rollout.content_prior import ScalarContentPriorConfig
 from src.rollout.kernel import AlibiKernelConfig
 from src.rollout.lambda_schedule import CustomLambdaScheduleConfig
-from src.rollout.main import RolloutConfig, compute_attention_kernels, compute_model_results
+from src.rollout.main import (
+    RolloutConfig,
+    compute_attention_kernels,
+    compute_model_results,
+)
 from src.util.configs import (
     EvalConfig,
     HFModelConfig,

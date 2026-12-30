@@ -11,7 +11,11 @@ from transformers import (
     PreTrainedModel,
     PreTrainedTokenizer,
 )
-from transformers.models.bloom.modeling_bloom import BloomAttention, BloomBlock, BloomForCausalLM
+from transformers.models.bloom.modeling_bloom import (
+    BloomAttention,
+    BloomBlock,
+    BloomForCausalLM,
+)
 from transformers.models.falcon.modeling_falcon import (
     FalconAttention,
     FalconDecoderLayer,

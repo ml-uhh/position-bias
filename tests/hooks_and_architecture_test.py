@@ -27,7 +27,10 @@ from transformers.models.mpt.modeling_mpt import MptBlock
 from transformers.models.qwen2.modeling_qwen2 import Qwen2DecoderLayer
 from transformers.models.qwen3.modeling_qwen3 import Qwen3DecoderLayer
 from transformers.models.smollm3.configuration_smollm3 import SmolLM3Config
-from transformers.models.smollm3.modeling_smollm3 import SmolLM3DecoderLayer, SmolLM3ForCausalLM
+from transformers.models.smollm3.modeling_smollm3 import (
+    SmolLM3DecoderLayer,
+    SmolLM3ForCausalLM,
+)
 
 from src.empirical import intervention as empirical_intervention, main as empirical_main
 from src.intervention.intervention import BetaScale

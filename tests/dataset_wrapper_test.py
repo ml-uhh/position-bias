@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, cast, override
 
 import datasets
 import pydantic
@@ -111,6 +111,7 @@ def test_dataset_wrapper_closes_underlying_iterator_on_early_stop() -> None:
         def filter(self, fn: Callable[[dict[str, str]], bool]) -> "_ClosableDataset":
             return _ClosableDataset([row for row in self._rows if fn(row)])
 
+        @override
         def __iter__(self) -> Iterator[dict[str, str]]:
             self.last_iterator = _ClosableIter(self._rows)
             return self.last_iterator
@@ -118,9 +119,11 @@ def test_dataset_wrapper_closes_underlying_iterator_on_early_stop() -> None:
     holder: list[_ClosableIter] = []
 
     class _TrackedDataset(_ClosableDataset):
+        @override
         def filter(self, fn: Callable[[dict[str, str]], bool]) -> "_TrackedDataset":
             return _TrackedDataset([row for row in self._rows if fn(row)])
 
+        @override
         def __iter__(self) -> Iterator[dict[str, str]]:
             it = _ClosableIter(self._rows)
             holder.append(it)

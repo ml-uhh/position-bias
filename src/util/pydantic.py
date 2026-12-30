@@ -1,9 +1,14 @@
 """Utility functions for Pydantic configurations."""
 
-from pathlib import Path
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
 
 import pydantic
 from pydantic_yaml import parse_yaml_file_as, to_yaml_file
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 def check_is_yaml(path: Path) -> None:
