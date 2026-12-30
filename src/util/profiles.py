@@ -2,13 +2,17 @@
 
 from pathlib import Path
 
+import einops
 from jaxtyping import Float, Shaped
 import numpy as np
 
 
 def normalize_profile(values: Shaped[np.ndarray, "..."]) -> Float[np.ndarray, " sequence_length"]:
     """Validate and normalize a non-negative 1D influence profile."""
-    profile: Float[np.ndarray, " sequence_length"] = np.asarray(values, dtype=np.float64).reshape(-1)
+    profile: Float[np.ndarray, " sequence_length"] = einops.rearrange(
+        np.asarray(values, dtype=np.float64),
+        "... -> (...)",
+    )
     if not np.all(np.isfinite(profile)) or np.any(profile < 0):
         raise ValueError("Profile must be finite and non-negative.")
     total = float(profile.sum())

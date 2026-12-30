@@ -2,6 +2,7 @@
 
 from typing import Protocol
 
+import einops
 from jaxtyping import Float, Int
 import torch
 from torch import nn
@@ -27,20 +28,19 @@ def project_values_by_head(
         )
     head_count = value_states.shape[1]
     head_dimension = value_states.shape[-1]
-    output_dimension, input_dimension = module.o_proj.weight.shape
+    _output_dimension, input_dimension = module.o_proj.weight.shape
     if input_dimension != head_count * head_dimension:
         raise ValueError("Output projection shape does not match the captured heads")
-    head_projection_weights: Float[torch.Tensor, "hidden heads head_dim"] = (
-        module.o_proj.weight.reshape(
-            output_dimension,
-            head_count,
-            head_dimension,
-        )
+    head_projection_weights: Float[torch.Tensor, "hidden heads head_dim"] = einops.rearrange(
+        module.o_proj.weight,
+        "hidden (heads head_dim) -> hidden heads head_dim",
+        heads=head_count,
+        head_dim=head_dimension,
     )
-    return torch.einsum(
-        "bhkd,ohd->bhko",
+    return einops.einsum(
         value_states,
         head_projection_weights,
+        "batch heads key head_dim, hidden heads head_dim -> batch heads key hidden",
     )
 
 
@@ -121,10 +121,10 @@ def value_source_removal_scores(
             query_start:query_stop,
             :,
         ]
-        projected_sources: Float[torch.Tensor, "batch chunk key hidden"] = torch.einsum(
-            "bhik,bhko->biko",
+        projected_sources: Float[torch.Tensor, "batch chunk key hidden"] = einops.einsum(
             probabilities,
             projected_values,
+            "batch heads chunk key, batch heads key hidden -> batch chunk key hidden",
         )
         local_queries: Int[torch.Tensor, " chunk"] = torch.arange(
             query_stop - query_start,
@@ -159,7 +159,7 @@ def value_source_removal_scores(
                 keepdim=True,
             )
             removed_norm: Float[torch.Tensor, "batch chunk key"] = torch.linalg.vector_norm(
-                target_chunk.unsqueeze(2) - contribution.float(),
+                einops.rearrange(target_chunk, "batch chunk hidden -> batch chunk 1 hidden") - contribution.float(),
                 ord=1,
                 dim=-1,
             )

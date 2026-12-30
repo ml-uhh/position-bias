@@ -2,6 +2,7 @@
 
 from typing import TYPE_CHECKING, override
 
+import einops
 from jaxtyping import Float, Int, Shaped
 import torch
 from torch import nn
@@ -13,7 +14,6 @@ from transformers.models.smollm3.modeling_smollm3 import (
     SmolLM3Attention,
     apply_rotary_pos_emb,
     eager_attention_forward,
-    repeat_kv,
 )
 from transformers.processing_utils import Unpack
 
@@ -104,17 +104,20 @@ class SmolLM3AttentionWrapper(SmolLM3Attention):
             Attention output and attention weights.
 
         """
-        input_shape = hidden_states.shape[:-1]
-        hidden_shape = (*input_shape, -1, self.head_dim)
-
-        query_states: Float[torch.Tensor, "batch heads sequence_length head_dim"] = (
-            self.q_proj(hidden_states).view(hidden_shape).transpose(1, 2)
+        query_states: Float[torch.Tensor, "batch heads sequence_length head_dim"] = einops.rearrange(
+            self.q_proj(hidden_states),
+            "batch sequence_length (heads head_dim) -> batch heads sequence_length head_dim",
+            head_dim=self.head_dim,
         )
-        key_states: Float[torch.Tensor, "batch kv_heads sequence_length head_dim"] = (
-            self.k_proj(hidden_states).view(hidden_shape).transpose(1, 2)
+        key_states: Float[torch.Tensor, "batch kv_heads sequence_length head_dim"] = einops.rearrange(
+            self.k_proj(hidden_states),
+            "batch sequence_length (kv_heads head_dim) -> batch kv_heads sequence_length head_dim",
+            head_dim=self.head_dim,
         )
-        value_states: Float[torch.Tensor, "batch kv_heads sequence_length head_dim"] = (
-            self.v_proj(hidden_states).view(hidden_shape).transpose(1, 2)
+        value_states: Float[torch.Tensor, "batch kv_heads sequence_length head_dim"] = einops.rearrange(
+            self.v_proj(hidden_states),
+            "batch sequence_length (kv_heads head_dim) -> batch kv_heads sequence_length head_dim",
+            head_dim=self.head_dim,
         )
 
         if self.use_rope:
@@ -171,12 +174,16 @@ class SmolLM3AttentionWrapper(SmolLM3Attention):
             capture_source_contribution_state(
                 self,
                 attn_weights,
-                repeat_kv(value_states, self.num_key_value_groups),
+                einops.repeat(
+                    value_states,
+                    "batch kv_heads key_sequence_length head_dim -> batch (kv_heads group) key_sequence_length head_dim",
+                    group=self.num_key_value_groups,
+                ),
             )
 
-        attn_output_flat: Float[torch.Tensor, "batch sequence_length hidden"] = attn_output.reshape(
-            *input_shape,
-            -1,
+        attn_output_flat: Float[torch.Tensor, "batch sequence_length hidden"] = einops.rearrange(
+            attn_output,
+            "batch sequence_length heads head_dim -> batch sequence_length (heads head_dim)",
         ).contiguous()
         projected: Float[torch.Tensor, "batch sequence_length hidden"] = self.o_proj(attn_output_flat)
         return projected, attn_weights
