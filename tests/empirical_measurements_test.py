@@ -422,7 +422,7 @@ def _make_prompt_stream(
 ) -> CachedPromptStream:
     monkeypatch.setattr(
         "src.util.execution.load_wrapped_dataset",
-        lambda _cfg, _tok: [],
+        lambda _cfg, **_kw: [],
     )
     stream = CachedPromptStream(
         eval_config=eval_cfg,
@@ -447,8 +447,8 @@ def test_forward_branch_stats_and_lambdas(
     batches = _sample_batches()
     stats = empirical_intervention.capture_branch_statistics(
         model,
-        batches[0]["input_ids"],
-        batches[0]["attention_mask"],
+        input_ids=batches[0]["input_ids"],
+        attention_mask=batches[0]["attention_mask"],
     )
     torch.testing.assert_close(
         stats,
@@ -586,13 +586,13 @@ def test_output_attribution_values_and_corpus_mean(
 
     full_attr, full_prob = empirical_attribution.output_probability_attribution(
         model,
-        batches[0]["input_ids"],
-        batches[0]["attention_mask"],
+        input_ids=batches[0]["input_ids"],
+        attention_mask=batches[0]["attention_mask"],
     )
     pad_attr, pad_prob = empirical_attribution.output_probability_attribution(
         model,
-        padded_ids,
-        padded_mask,
+        input_ids=padded_ids,
+        attention_mask=padded_mask,
     )
     expected = EXPECTED_ATTRIBUTION[arch_name]
     assert np.allclose(full_attr[0].numpy(), expected["full_attr"], atol=1e-7, rtol=0.0)
@@ -609,8 +609,8 @@ def test_output_attribution_values_and_corpus_mean(
     )
     second_attr, _ = empirical_attribution.output_probability_attribution(
         model,
-        batches[1]["input_ids"],
-        batches[1]["attention_mask"],
+        input_ids=batches[1]["input_ids"],
+        attention_mask=batches[1]["attention_mask"],
     )
     expected_mean = 0.5 * (full_attr[0].double().numpy() + second_attr[0].double().numpy())
     stream = _make_prompt_stream(eval_cfg, batches, monkeypatch, skip_batches=0)
@@ -643,20 +643,20 @@ def test_blankout_and_matched_gradient_values(
 
     scores_b1, target_b1, z0_b1 = empirical_blankout.blankout_profile(
         model,
-        batches[0]["input_ids"],
-        batches[0]["attention_mask"],
+        input_ids=batches[0]["input_ids"],
+        attention_mask=batches[0]["attention_mask"],
         position_batch_size=1,
     )
     scores_b3, target_b3, z0_b3 = empirical_blankout.blankout_profile(
         model,
-        batches[0]["input_ids"],
-        batches[0]["attention_mask"],
+        input_ids=batches[0]["input_ids"],
+        attention_mask=batches[0]["attention_mask"],
         position_batch_size=3,
     )
     grad = empirical_blankout.probability_gradient(
         model,
-        batches[0]["input_ids"],
-        batches[0]["attention_mask"],
+        input_ids=batches[0]["input_ids"],
+        attention_mask=batches[0]["attention_mask"],
         target=target_b3,
     )
     assert target_b1 == target_b3 == expected["target_id"]
@@ -804,7 +804,7 @@ def test_single_load_multitask_skip_and_rope_prerequisite(
         load_calls += 1
         return bloom, object()
 
-    def fake_dataset(_cfg: EvalConfig, _tok: object) -> list[dict[str, torch.Tensor]]:
+    def fake_dataset(_cfg: EvalConfig, **_kw: object) -> list[dict[str, torch.Tensor]]:
         nonlocal dataset_calls
         dataset_calls += 1
         return _unbatched(batches)
@@ -893,13 +893,16 @@ def test_graceful_stop_restores_handlers_and_resumes_all_tasks(
     )
     monkeypatch.setattr(
         "src.util.execution.load_wrapped_dataset",
-        lambda _c, _t: _interrupt_after_first(_unbatched(batches)),
+        lambda _c, **_kw: _interrupt_after_first(_unbatched(batches)),
     )
     assert not empirical_main.run_empirical(cfg, seed=42, checkpoint_every=1, no_resume=False)
     assert (cfg.save_path / "intervention" / "baseline_checkpoint.pt").exists()
     assert signal.getsignal(signal.SIGINT) is orig_sigint
 
-    monkeypatch.setattr("src.util.execution.load_wrapped_dataset", lambda _c, _t: _unbatched(batches))
+    monkeypatch.setattr(
+        "src.util.execution.load_wrapped_dataset",
+        lambda _c, **_kw: _unbatched(batches),
+    )
     assert empirical_main.run_empirical(cfg, seed=42, checkpoint_every=1, no_resume=False)
     assert not (cfg.save_path / "intervention" / "baseline_checkpoint.pt").exists()
     with np.load(cfg.save_path / "intervention" / "baseline_branch_stats.npz", allow_pickle=False) as branch_npz:

@@ -51,8 +51,8 @@ def test_output_probability_attribution_and_resume(
 
     attr, prob = empirical_attribution.output_probability_attribution(
         model,
-        input_ids,
-        attention_mask,
+        input_ids=input_ids,
+        attention_mask=attention_mask,
     )
     embeds = model.get_input_embeddings()(input_ids).detach()
     embeds.requires_grad = True
@@ -95,7 +95,8 @@ def test_output_probability_attribution_and_resume(
             empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object())
         )
         monkeypatch.setattr(
-            "src.util.execution.load_wrapped_dataset", lambda _cfg, _tok: list(batches)
+            "src.util.execution.load_wrapped_dataset",
+            lambda _cfg, **_kw: list(batches),
         )
 
         # Default output directory derived from config.save_path / "attribution"
@@ -130,7 +131,7 @@ def test_output_probability_attribution_and_resume(
         resume_dir = resume_cfg.save_path / "attribution"
         monkeypatch.setattr(
             "src.util.execution.load_wrapped_dataset",
-            lambda _cfg, _tok: InterruptAfterFirst(batches),
+            lambda _cfg, **_kw: InterruptAfterFirst(batches),
         )
         assert not empirical_main.run_empirical(
             resume_cfg,
@@ -141,7 +142,8 @@ def test_output_probability_attribution_and_resume(
         assert (resume_dir / "output_attribution_checkpoint.pt").exists()
 
         monkeypatch.setattr(
-            "src.util.execution.load_wrapped_dataset", lambda _cfg, _tok: list(batches)
+            "src.util.execution.load_wrapped_dataset",
+            lambda _cfg, **_kw: list(batches),
         )
         assert empirical_main.run_empirical(
             resume_cfg,
@@ -230,13 +232,18 @@ def test_load_causal_lm_and_wrapped_dataset_offline(
         save_path=tmp_path,
         hf_model_config=HFModelConfig(model_id="tiny/qwen2"),
     )
-    loaded_model, loaded_tok = load_causal_lm(cfg, eager_attention=True, wrap_attention=True)
+    loaded_model, loaded_tok = load_causal_lm(
+        cfg,
+        eager_attention=True,
+        wrap_attention=True,
+        validate_architecture=False,
+    )
     assert loaded_tok.pad_token == "<eos>"
     assert loaded_model.config.use_cache is False
     assert model_calls[-1]["dtype"] is torch.bfloat16
     assert model_calls[-1]["attn_implementation"] == "eager"
     assert isinstance(cast("Any", loaded_model).model.layers[0].self_attn, Qwen2AttentionWrapper)
 
-    wrapped = load_wrapped_dataset(cfg, loaded_tok)
+    wrapped = load_wrapped_dataset(cfg, tokenizer=loaded_tok)
     item = next(iter(wrapped))
     assert item["input_ids"].shape == (4,)

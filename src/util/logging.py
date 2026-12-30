@@ -108,7 +108,7 @@ class LoggerWrapper:
         cls,
         config: LoggingConfig,
         *,
-        is_main_process: bool = True,
+        is_main_process: bool,
     ) -> None:
         """
         Configure structured stdout and optional file handlers from `config`.

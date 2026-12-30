@@ -54,7 +54,9 @@ def uniform_causal_baseline(n: int) -> Float[np.ndarray, "sequence_length sequen
 
 
 def load_shapley_schedules(
-    branch_stats: Path, betas: tuple[float, ...]
+    branch_stats: Path,
+    *,
+    betas: tuple[float, ...],
 ) -> dict[float, list[float]]:
     """Compute corpus-mean counterfactual schedules from unmodified forward statistics."""
     arrays = read_npz_arrays(branch_stats)
@@ -135,32 +137,34 @@ def normalize(
     return profile / profile.sum()
 
 
-def tail_width(length: int, tail_fraction: float = DEFAULT_TAIL_FRACTION) -> int:
+def tail_width(length: int, *, tail_fraction: float) -> int:
     """Return the ceiling endpoint window width for a given sequence length and fraction."""
     return math.ceil(tail_fraction * length)
 
 
 def prefix_mass(
     profile: Float[np.ndarray, " sequence_length"],
-    tail_fraction: float = DEFAULT_TAIL_FRACTION,
+    *,
+    tail_fraction: float,
 ) -> float:
     """Sum influence mass over the leading ``tail_fraction`` of positions."""
-    return float(np.sum(profile[: tail_width(profile.shape[0], tail_fraction)]))
+    return float(np.sum(profile[: tail_width(profile.shape[0], tail_fraction=tail_fraction)]))
 
 
 def recency_mass(
     profile: Float[np.ndarray, " sequence_length"],
-    tail_fraction: float = DEFAULT_TAIL_FRACTION,
+    *,
+    tail_fraction: float,
 ) -> float:
     """Sum influence mass over the trailing ``tail_fraction`` of positions."""
-    return float(np.sum(profile[-tail_width(profile.shape[0], tail_fraction) :]))
+    return float(np.sum(profile[-tail_width(profile.shape[0], tail_fraction=tail_fraction) :]))
 
 
 def paired_bootstrap_ci(
     raw_beta: Float[np.ndarray, "prompts sequence_length"],
     raw_one: Float[np.ndarray, "prompts sequence_length"],
-    stat_fn: Callable[[Float[np.ndarray, " sequence_length"]], float],
     *,
+    stat_fn: Callable[[Float[np.ndarray, " sequence_length"]], float],
     n_resamples: int,
     seed: int,
 ) -> tuple[float, float]:
@@ -224,31 +228,31 @@ def load_beta_outputs(
 
 
 def compute_deltas(
+    *,
     predicted: dict[float, Float[np.ndarray, " sequence_length"]],
     grad_profile: dict[float, Float[np.ndarray, " sequence_length"]],
     betas: tuple[float, ...],
-    *,
-    tail_fraction: float = DEFAULT_TAIL_FRACTION,
+    tail_fraction: float,
 ) -> tuple[dict[float, float], dict[float, float], dict[float, float], dict[float, float]]:
     """Compute predicted and measured prefix/recency mass shifts relative to ``beta=1.0``."""
     delta_prefix_predicted = {
-        beta: prefix_mass(predicted[beta], tail_fraction)
-        - prefix_mass(predicted[1.0], tail_fraction)
+        beta: prefix_mass(predicted[beta], tail_fraction=tail_fraction)
+        - prefix_mass(predicted[1.0], tail_fraction=tail_fraction)
         for beta in betas
     }
     delta_recency_predicted = {
-        beta: recency_mass(predicted[beta], tail_fraction)
-        - recency_mass(predicted[1.0], tail_fraction)
+        beta: recency_mass(predicted[beta], tail_fraction=tail_fraction)
+        - recency_mass(predicted[1.0], tail_fraction=tail_fraction)
         for beta in betas
     }
     delta_prefix_measured = {
-        beta: prefix_mass(grad_profile[beta], tail_fraction)
-        - prefix_mass(grad_profile[1.0], tail_fraction)
+        beta: prefix_mass(grad_profile[beta], tail_fraction=tail_fraction)
+        - prefix_mass(grad_profile[1.0], tail_fraction=tail_fraction)
         for beta in betas
     }
     delta_recency_measured = {
-        beta: recency_mass(grad_profile[beta], tail_fraction)
-        - recency_mass(grad_profile[1.0], tail_fraction)
+        beta: recency_mass(grad_profile[beta], tail_fraction=tail_fraction)
+        - recency_mass(grad_profile[1.0], tail_fraction=tail_fraction)
         for beta in betas
     }
     return (
@@ -261,11 +265,11 @@ def compute_deltas(
 
 def compute_cis(
     raw: dict[float, Float[np.ndarray, "prompts sequence_length"]],
-    betas: tuple[float, ...],
     *,
+    betas: tuple[float, ...],
     bootstrap_samples: int,
     seed: int,
-    tail_fraction: float = DEFAULT_TAIL_FRACTION,
+    tail_fraction: float,
 ) -> tuple[dict[float, tuple[float, float]], dict[float, tuple[float, float]]]:
     """Compute paired bootstrap confidence intervals for prefix and recency mass shifts."""
     prefix_fn = partial(prefix_mass, tail_fraction=tail_fraction)
@@ -276,12 +280,16 @@ def compute_cis(
         if beta == 1.0:
             continue
         ci_prefix[beta] = paired_bootstrap_ci(
-            raw[beta], raw[1.0], prefix_fn, n_resamples=bootstrap_samples, seed=seed
+            raw[beta],
+            raw[1.0],
+            stat_fn=prefix_fn,
+            n_resamples=bootstrap_samples,
+            seed=seed,
         )
         ci_recency[beta] = paired_bootstrap_ci(
             raw[beta],
             raw[1.0],
-            recency_fn,
+            stat_fn=recency_fn,
             n_resamples=bootstrap_samples,
             seed=seed,
         )
@@ -290,6 +298,7 @@ def compute_cis(
 
 def delta_profile(
     profile: dict[float, Float[np.ndarray, " sequence_length"]],
+    *,
     beta: float,
 ) -> Float[np.ndarray, " sequence_length"]:
     """Return the position-wise profile difference between ``beta`` and ``beta=1.0``."""
@@ -326,12 +335,12 @@ def spearman_corr(
 def paired_profile_bootstrap_ci(
     raw_beta: Float[np.ndarray, "prompts sequence_length"],
     raw_one: Float[np.ndarray, "prompts sequence_length"],
+    *,
     delta_predicted: Float[np.ndarray, " sequence_length"],
     stat_fn: Callable[
         [Float[np.ndarray, " sequence_length"], Float[np.ndarray, " sequence_length"]],
         float,
     ],
-    *,
     n_resamples: int,
     seed: int,
 ) -> tuple[float, float]:
@@ -367,11 +376,11 @@ class ProfileTrendStats(NamedTuple):
 
 
 def compute_profile_trend(
+    *,
     raw: dict[float, Float[np.ndarray, "prompts sequence_length"]],
     predicted: dict[float, Float[np.ndarray, " sequence_length"]],
     grad_profile: dict[float, Float[np.ndarray, " sequence_length"]],
     betas: tuple[float, ...],
-    *,
     bootstrap_samples: int,
     seed: int,
 ) -> dict[float, ProfileTrendStats]:
@@ -380,15 +389,15 @@ def compute_profile_trend(
     for beta in betas:
         if beta == 1.0:
             continue
-        delta_predicted: Float[np.ndarray, " sequence_length"] = delta_profile(predicted, beta)
-        delta_measured: Float[np.ndarray, " sequence_length"] = delta_profile(grad_profile, beta)
+        delta_predicted: Float[np.ndarray, " sequence_length"] = delta_profile(predicted, beta=beta)
+        delta_measured: Float[np.ndarray, " sequence_length"] = delta_profile(grad_profile, beta=beta)
         trend[beta] = ProfileTrendStats(
             sign_agreement=sign_agreement(delta_predicted, delta_measured),
             sign_agreement_ci=paired_profile_bootstrap_ci(
                 raw[beta],
                 raw[1.0],
-                delta_predicted,
-                sign_agreement,
+                delta_predicted=delta_predicted,
+                stat_fn=sign_agreement,
                 n_resamples=bootstrap_samples,
                 seed=seed,
             ),
@@ -396,8 +405,8 @@ def compute_profile_trend(
             spearman_ci=paired_profile_bootstrap_ci(
                 raw[beta],
                 raw[1.0],
-                delta_predicted,
-                spearman_corr,
+                delta_predicted=delta_predicted,
+                stat_fn=spearman_corr,
                 n_resamples=bootstrap_samples,
                 seed=seed,
             ),
@@ -420,10 +429,10 @@ class BetaSweepTrendStats(NamedTuple):
 
 def paired_sweep_bootstrap_ci(
     raw: dict[float, Float[np.ndarray, "prompts sequence_length"]],
+    *,
     betas_sorted: list[float],
     predicted_delta: dict[float, float],
     mass_fn: Callable[[Float[np.ndarray, " sequence_length"]], float],
-    *,
     n_resamples: int,
     seed: int,
 ) -> tuple[float, float]:
@@ -451,16 +460,16 @@ def paired_sweep_bootstrap_ci(
 
 
 def compute_beta_sweep_trend(
+    *,
     raw: dict[float, Float[np.ndarray, "prompts sequence_length"]],
     delta_prefix_predicted: dict[float, float],
     delta_recency_predicted: dict[float, float],
     delta_prefix_measured: dict[float, float],
-    *,
     delta_recency_measured: dict[float, float],
     betas: tuple[float, ...],
     bootstrap_samples: int,
     seed: int,
-    tail_fraction: float = DEFAULT_TAIL_FRACTION,
+    tail_fraction: float,
 ) -> BetaSweepTrendStats:
     """
     Compute trend statistics across the beta axis.
@@ -478,18 +487,18 @@ def compute_beta_sweep_trend(
         prefix_trend=spearman_corr(pred_prefix, meas_prefix),
         prefix_trend_ci=paired_sweep_bootstrap_ci(
             raw,
-            betas_sorted,
-            delta_prefix_predicted,
-            prefix_fn,
+            betas_sorted=betas_sorted,
+            predicted_delta=delta_prefix_predicted,
+            mass_fn=prefix_fn,
             n_resamples=bootstrap_samples,
             seed=seed,
         ),
         recency_trend=spearman_corr(pred_recency, meas_recency),
         recency_trend_ci=paired_sweep_bootstrap_ci(
             raw,
-            betas_sorted,
-            delta_recency_predicted,
-            recency_fn,
+            betas_sorted=betas_sorted,
+            predicted_delta=delta_recency_predicted,
+            mass_fn=recency_fn,
             n_resamples=bootstrap_samples,
             seed=seed,
         ),
@@ -524,6 +533,7 @@ def compute_baseline_w1(
 
 def compute_stability(
     final_logits: dict[float, Float[np.ndarray, "prompts vocab"]],
+    *,
     betas: tuple[float, ...],
 ) -> dict[float, dict[str, float]]:
     """Compute mean KL divergence and top-1 agreement against `beta=1.0` logits."""
@@ -583,7 +593,7 @@ def main(
         raise ValueError("Provide exactly one of --baseline-rollout-config or --kernel-npz")
 
     icfg = load_config(intervention_config, InterventionConfig)
-    LoggerWrapper.initialize(icfg.logging_config)
+    LoggerWrapper.initialize(icfg.logging_config, is_main_process=True)
     beta_values = icfg.betas
     is_sweep = icfg.sweep
     stem = "beta_sweep_results" if is_sweep else "beta_results"
@@ -591,7 +601,7 @@ def main(
         branch_stats if branch_stats is not None else root / "baseline_branch_stats.npz"
     )
 
-    shapley_schedules = load_shapley_schedules(resolved_branch_stats, beta_values)
+    shapley_schedules = load_shapley_schedules(resolved_branch_stats, betas=beta_values)
     calibration = "norm_shapley"
     attention_kernels = resolve_baseline_kernels(
         baseline_rollout_config=baseline_rollout_config,
@@ -615,14 +625,14 @@ def main(
         delta_prefix_measured,
         delta_recency_measured,
     ) = compute_deltas(
-        predicted,
-        grad_profile,
-        beta_values,
+        predicted=predicted,
+        grad_profile=grad_profile,
+        betas=beta_values,
         tail_fraction=icfg.tail_fraction,
     )
     ci_prefix, ci_recency = compute_cis(
         raw,
-        beta_values,
+        betas=beta_values,
         bootstrap_samples=icfg.bootstrap_samples,
         seed=icfg.seed,
         tail_fraction=icfg.tail_fraction,
@@ -631,21 +641,21 @@ def main(
         attention_kernels,
         grad_profile_beta_one=grad_profile[1.0],
     )
-    stability = compute_stability(final_logits, beta_values)
+    stability = compute_stability(final_logits, betas=beta_values)
     profile_trend = compute_profile_trend(
-        raw,
-        predicted,
-        grad_profile,
-        beta_values,
+        raw=raw,
+        predicted=predicted,
+        grad_profile=grad_profile,
+        betas=beta_values,
         bootstrap_samples=icfg.bootstrap_samples,
         seed=icfg.seed,
     )
     beta_sweep_trend = (
         compute_beta_sweep_trend(
-            raw,
-            delta_prefix_predicted,
-            delta_recency_predicted,
-            delta_prefix_measured,
+            raw=raw,
+            delta_prefix_predicted=delta_prefix_predicted,
+            delta_recency_predicted=delta_recency_predicted,
+            delta_prefix_measured=delta_prefix_measured,
             delta_recency_measured=delta_recency_measured,
             betas=beta_values,
             bootstrap_samples=icfg.bootstrap_samples,

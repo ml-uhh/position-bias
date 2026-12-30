@@ -120,8 +120,8 @@ def _init_accumulators(
 
 def _record_branch_batch(
     capture: BranchActivationCapture | AlibiAttentionCapture | TransportActivationCapture,
-    state: dict[str, Any],
     *,
+    state: dict[str, Any],
     target_device: torch.device | None,
 ) -> dict[str, Float[Tensor, "batch layers"]]:
     lambda_names: tuple[str, ...] = get_args(LambdaVariant)
@@ -146,9 +146,10 @@ def _record_branch_batch(
 
 def _record_alibi_batch(
     capture: AlibiAttentionCapture,
+    *,
     state: dict[str, Any],
 ) -> int:
-    stacked_lambdas = _record_branch_batch(capture, state, target_device=None)
+    stacked_lambdas = _record_branch_batch(capture, state=state, target_device=None)
     attention_kernels: Float[Tensor, "batch layers sequence_length sequence_length"] = capture.attention_kernels()
     state["transport_kernel_sum"] += einops.reduce(
         attention_kernels,
@@ -160,8 +161,8 @@ def _record_alibi_batch(
 
 def _record_transport_batch(
     capture: TransportActivationCapture,
-    state: dict[str, Any],
     *,
+    state: dict[str, Any],
     kernel_only: bool,
 ) -> int:
     transport_kernels: Float[Tensor, "batch layers sequence_length sequence_length"] = capture.transport_kernels()
@@ -175,7 +176,7 @@ def _record_transport_batch(
     if kernel_only:
         return batch_size
 
-    stacked_lambdas = _record_branch_batch(capture, state, target_device=rollout_device)
+    stacked_lambdas = _record_branch_batch(capture, state=state, target_device=rollout_device)
     for name, batch_lambda in stacked_lambdas.items():
         accumulate_mixed_kernel_sum(
             state["mixed_kernel_sums"][name],
@@ -266,10 +267,10 @@ def _save_forward_checkpoint(
 
 def _forward_batch_step(
     model: PreTrainedModel,
+    *,
     capture: BranchActivationCapture | AlibiAttentionCapture | TransportActivationCapture,
     batch: dict[str, Int[Tensor, "batch sequence_length"]],
     state: dict[str, Any],
-    *,
     mode: str,
 ) -> int:
     capture.clear()
@@ -280,12 +281,12 @@ def _forward_batch_step(
     if isinstance(capture, TransportActivationCapture):
         return _record_transport_batch(
             capture,
-            state,
+            state=state,
             kernel_only=mode == "rope_kernel_only",
         )
     if isinstance(capture, AlibiAttentionCapture):
-        return _record_alibi_batch(capture, state)
-    stacked = _record_branch_batch(capture, state, target_device=None)
+        return _record_alibi_batch(capture, state=state)
+    stacked = _record_branch_batch(capture, state=state, target_device=None)
     return int(next(iter(stacked.values())).shape[0])
 
 
@@ -357,9 +358,9 @@ def run_forward_measurement(
         for batch_index, batch in progress:
             batch_size = _forward_batch_step(
                 model,
-                capture,
-                batch,
-                state,
+                capture=capture,
+                batch=batch,
+                state=state,
                 mode=forward_config.mode,
             )
             state["sample_count"] = int(state["sample_count"]) + batch_size

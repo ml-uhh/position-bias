@@ -87,7 +87,10 @@ def test_full_intervention_pipeline_and_alibi_rope_report_parity(
     save_config(rollout_path, rollout_cfg)
 
     monkeypatch.setattr(empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object()))
-    monkeypatch.setattr("src.util.execution.load_wrapped_dataset", lambda _cfg, _tok: list(batches))
+    monkeypatch.setattr(
+        "src.util.execution.load_wrapped_dataset",
+        lambda _cfg, **_kw: list(batches),
+    )
 
     assert empirical_main.run_empirical(eval_cfg, seed=42, checkpoint_every=2, no_resume=False)
     alibi_root = eval_cfg.save_path / "intervention"
@@ -212,18 +215,22 @@ def test_mpt_intervention_dispatch_and_mocked_loaders(
 
     with torch.no_grad():
         ref = mpt(input_ids=input_ids, attention_mask=attention_mask, use_cache=False).logits
-        with intervention.BetaScale(mpt, 1.0):
+        with intervention.BetaScale(mpt, beta=1.0):
             scaled_one = mpt(
                 input_ids=input_ids, attention_mask=attention_mask, use_cache=False
             ).logits
-        with intervention.BetaScale(mpt, 0.5):
+        with intervention.BetaScale(mpt, beta=0.5):
             scaled_half = mpt(
                 input_ids=input_ids, attention_mask=attention_mask, use_cache=False
             ).logits
     torch.testing.assert_close(scaled_one, ref)
     assert not torch.allclose(scaled_half, ref)
 
-    stats = empirical_intervention.capture_branch_statistics(mpt, input_ids, attention_mask)
+    stats = empirical_intervention.capture_branch_statistics(
+        mpt,
+        input_ids=input_ids,
+        attention_mask=attention_mask,
+    )
     assert stats.shape == (2, 3)
     assert torch.isfinite(stats).all()
 
@@ -255,7 +262,12 @@ def test_mpt_intervention_dispatch_and_mocked_loaders(
         sequence_length=4,
         hf_model_config=HFModelConfig(model_id="tiny/mpt"),
     )
-    loaded_model, loaded_tok = load_causal_lm(cfg, validate_architecture=True)
+    loaded_model, loaded_tok = load_causal_lm(
+        cfg,
+        eager_attention=False,
+        wrap_attention=False,
+        validate_architecture=True,
+    )
     assert loaded_model is mpt
     assert loaded_tok.pad_token == "<eos>"
 
@@ -263,7 +275,7 @@ def test_mpt_intervention_dispatch_and_mocked_loaders(
         {"text": ["a b c d e", "f g h i j"]}
     ).to_iterable_dataset()
     monkeypatch.setattr("src.dataset_wrapper.datasets.load_dataset", lambda *_a, **_k: offline_ds)
-    loaded_prompts = list(load_wrapped_dataset(cfg, loaded_tok))
+    loaded_prompts = list(load_wrapped_dataset(cfg, tokenizer=loaded_tok))
     assert len(loaded_prompts) == 2
     assert loaded_prompts[0]["input_ids"].shape == (4,)
 
@@ -405,7 +417,10 @@ def test_intervention_default_save_path_and_resume_skip(
         return model, object()
 
     monkeypatch.setattr(empirical_main, "load_causal_lm", fake_loader)
-    monkeypatch.setattr("src.util.execution.load_wrapped_dataset", lambda _cfg, _tok: list(batches))
+    monkeypatch.setattr(
+        "src.util.execution.load_wrapped_dataset",
+        lambda _cfg, **_kw: list(batches),
+    )
 
     intervention_dir = run_dir / "intervention"
     assert empirical_main.run_empirical(eval_cfg, seed=7, checkpoint_every=1, no_resume=False)

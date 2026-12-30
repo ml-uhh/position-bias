@@ -171,7 +171,7 @@ def main(
 ) -> None:
     """Run all empirical GPU measurements configured in an `EvalConfig` YAML file."""
     config = load_config(config_path, EvalConfig)
-    LoggerWrapper.initialize(config.logging_config)
+    LoggerWrapper.initialize(config.logging_config, is_main_process=True)
     run_empirical(
         config,
         seed=seed,

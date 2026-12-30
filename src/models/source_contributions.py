@@ -55,6 +55,7 @@ def initialize_source_contribution_state(
 
 def capture_source_contribution_state(
     module: SourceContributionAttention,
+    *,
     attention_probs: Float[torch.Tensor, "batch heads query key"],
     expanded_value_states: Float[torch.Tensor, "batch heads key head_dim"],
 ) -> None:
@@ -82,7 +83,8 @@ def value_source_removal_scores(
             Float[torch.Tensor, "batch query hidden"],
         ]
     ],
-    query_chunk_size: int = 16,
+    *,
+    query_chunk_size: int,
 ) -> list[Float[torch.Tensor, "batch query key"]]:
     """
     Return ALTI scores for exact per-source ``A V W_O`` vectors.

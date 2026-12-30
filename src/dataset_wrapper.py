@@ -19,6 +19,7 @@ class DatasetWrapper(IterableDataset[dict[str, Int[torch.Tensor, " sequence_leng
 
     def __init__(
         self,
+        *,
         dataset: Any,  # noqa: ANN401
         tokenizer: Any,  # noqa: ANN401
         seq_length: int,
@@ -79,6 +80,7 @@ class DatasetWrapper(IterableDataset[dict[str, Int[torch.Tensor, " sequence_leng
 
 def load_wrapped_dataset(
     eval_config: "EvalConfig",
+    *,
     tokenizer: PreTrainedTokenizer,
 ) -> DatasetWrapper:
     """Load the configured Hugging Face dataset and wrap it with length filtering."""
@@ -91,8 +93,8 @@ def load_wrapped_dataset(
         streaming=dataset_config.streaming,
     )
     return DatasetWrapper(
-        dataset,
-        tokenizer,
+        dataset=dataset,
+        tokenizer=tokenizer,
         seq_length=eval_config.sequence_length,
     )
 

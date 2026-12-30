@@ -561,7 +561,10 @@ def evaluate_command(
 ) -> None:
     """Evaluate corpus rollouts on CPU for ALiBi or RoPE models with one canonical schema."""
     config = load_config(rollout_config, RolloutConfig) if rollout_config is not None else None
-    LoggerWrapper.initialize(config.logging_config if config is not None else LoggingConfig())
+    LoggerWrapper.initialize(
+        config.logging_config if config is not None else LoggingConfig(),
+        is_main_process=True,
+    )
     resolved_forward, resolved_output, resolved_measured = _resolve_evaluation_paths(
         run_dir=run_dir,
         forward_stats=forward_stats,
@@ -604,7 +607,10 @@ def evaluate_command(
             LoggerWrapper.info("Approximation ladder row", **row)
         return
 
-    measured: Float[np.ndarray, " sequence_length"] = load_measured_profile(resolved_measured, layer)
+    measured: Float[np.ndarray, " sequence_length"] = load_measured_profile(
+        resolved_measured,
+        layer=layer,
+    )
     metric_rows = _save_corpus_results(
         output_dir=resolved_output,
         measured=measured,
@@ -632,7 +638,7 @@ def standalone_command(
 ) -> None:
     """Compute a standalone theoretical rollout matrix, per-layer distributions, and plots."""
     config = load_config(config_file, RolloutConfig)
-    LoggerWrapper.initialize(config.logging_config)
+    LoggerWrapper.initialize(config.logging_config, is_main_process=True)
     resolved_save_dir = save_dir if save_dir is not None else config.save_dir
     results = compute_model_results(config)
 
@@ -692,7 +698,7 @@ def monotonicity_command(
     if (profiles is None) == (rollout_config is None):
         raise ValueError("Provide exactly one of --profiles or --rollout-config")
     if profiles is not None:
-        LoggerWrapper.initialize(LoggingConfig())
+        LoggerWrapper.initialize(LoggingConfig(), is_main_process=True)
         if profiles.suffix == ".npy":
             kernels = np.asarray(np.load(profiles, allow_pickle=False), dtype=np.float64)
         else:
@@ -704,7 +710,7 @@ def monotonicity_command(
     else:
         assert rollout_config is not None
         config = load_config(rollout_config, RolloutConfig)
-        LoggerWrapper.initialize(config.logging_config)
+        LoggerWrapper.initialize(config.logging_config, is_main_process=True)
         kernels = compute_attention_kernels(config, archive=None)
 
     rows = analyze_kernels(kernels, threshold=threshold)

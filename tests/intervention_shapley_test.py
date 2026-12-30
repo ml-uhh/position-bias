@@ -27,7 +27,11 @@ def test_capture_branch_statistics_on_bloom() -> None:
     input_ids = torch.tensor([[1, 2, 3, 4]])
     attention_mask = torch.ones_like(input_ids)
 
-    statistics = capture_branch_statistics(model, input_ids, attention_mask)
+    statistics = capture_branch_statistics(
+        model,
+        input_ids=input_ids,
+        attention_mask=attention_mask,
+    )
 
     assert statistics.shape == (3, 3)
     assert torch.isfinite(statistics).all()

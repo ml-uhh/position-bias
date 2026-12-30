@@ -212,7 +212,7 @@ def test_load_wrapped_dataset_forwards_revision_and_config_fields(
         hf_model_config=HFModelConfig(model_id="tiny/bloom"),
         dataset_config=dataset_config,
     )
-    wrapped = load_wrapped_dataset(eval_cfg, cast("Any", _StubTokenizer()))
+    wrapped = load_wrapped_dataset(eval_cfg, tokenizer=cast("Any", _StubTokenizer()))
     sample = next(iter(wrapped))
     assert sample["input_ids"].shape == (4,)
     assert COMMIT_SHA_RE.fullmatch(dataset_config.revision)
@@ -274,7 +274,12 @@ def test_load_causal_lm_forwards_revision_and_resolves_model_revision(
             max_memory=max_memory,
         ),
     )
-    model, tokenizer = load_causal_lm(eval_cfg)
+    model, tokenizer = load_causal_lm(
+        eval_cfg,
+        eager_attention=False,
+        wrap_attention=False,
+        validate_architecture=False,
+    )
     assert tokenizer.pad_token == "<eos>"
     assert model.config.use_cache is False
     for call in (tokenizer_calls[-1], model_calls[-1]):
@@ -286,7 +291,7 @@ def test_load_causal_lm_forwards_revision_and_resolves_model_revision(
     assert model_calls[-1]["dtype"] is torch.bfloat16
 
     fallback = "6232703e399354503377bf59dfbb8397fd569e4a"
-    assert extract_model_revision(model) is None
+    assert extract_model_revision(model, fallback=None) is None
     assert extract_model_revision(model, fallback=fallback) == fallback
     monkeypatch.setattr(model.config, "_commit_hash", "")
     assert extract_model_revision(model, fallback=fallback) == fallback

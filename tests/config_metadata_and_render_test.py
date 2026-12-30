@@ -441,21 +441,21 @@ def test_beta_report_standard_and_sweep_metrics(tmp_path: Path) -> None:
     assert std_metrics["seed"] == 11
 
     kernels = compute_attention_kernels(rollout_cfg, archive=None)
-    schedules = beta_report.load_shapley_schedules(branch_stats, betas)
+    schedules = beta_report.load_shapley_schedules(branch_stats, betas=betas)
     predicted = {
         beta: beta_report.predict_beta_profile(kernels, schedule=schedules[beta]) for beta in betas
     }
     dp_pred, dr_pred, dp_meas, dr_meas = beta_report.compute_deltas(
-        predicted,
-        grad_by_beta,
-        betas,
+        predicted=predicted,
+        grad_profile=grad_by_beta,
+        betas=betas,
         tail_fraction=0.25,
     )
     sweep_stats = beta_report.compute_beta_sweep_trend(
-        raw_by_beta,
-        dp_pred,
-        dr_pred,
-        dp_meas,
+        raw=raw_by_beta,
+        delta_prefix_predicted=dp_pred,
+        delta_recency_predicted=dr_pred,
+        delta_prefix_measured=dp_meas,
         delta_recency_measured=dr_meas,
         betas=betas,
         bootstrap_samples=25,

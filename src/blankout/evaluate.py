@@ -31,6 +31,7 @@ def paper_rollout_profiles(
 
 def evaluate_blankout_directory(
     blankout_dir: Path,
+    *,
     rollout_profiles: Path,
 ) -> list[dict[str, str | float]]:
     """Compare saved raw blank-out and gradient scores against a rollout NPZ bundle on CPU."""
@@ -84,7 +85,11 @@ def evaluate_blankout_directory(
     return rows
 
 
-def resolve_rollout_profiles(run_dir: Path | None, rollout_profiles: Path | None) -> Path:
+def resolve_rollout_profiles(
+    *,
+    run_dir: Path | None,
+    rollout_profiles: Path | None,
+) -> Path:
     """Resolve the rollout NPZ bundle path from an explicit override or run directory."""
     if rollout_profiles is not None:
         return rollout_profiles
@@ -116,7 +121,7 @@ def main(
     ] = None,
 ) -> None:
     """Evaluate blank-out profiles against a saved rollout NPZ bundle on CPU."""
-    LoggerWrapper.initialize(LoggingConfig())
+    LoggerWrapper.initialize(LoggingConfig(), is_main_process=True)
     resolved_blankout_dir = (
         blankout_dir
         if blankout_dir is not None
@@ -124,8 +129,14 @@ def main(
     )
     if resolved_blankout_dir is None:
         raise ValueError("Provide run_dir or --blankout-dir.")
-    resolved_rollout_profiles = resolve_rollout_profiles(run_dir, rollout_profiles)
-    rows = evaluate_blankout_directory(resolved_blankout_dir, resolved_rollout_profiles)
+    resolved_rollout_profiles = resolve_rollout_profiles(
+        run_dir=run_dir,
+        rollout_profiles=rollout_profiles,
+    )
+    rows = evaluate_blankout_directory(
+        resolved_blankout_dir,
+        rollout_profiles=resolved_rollout_profiles,
+    )
     for row in rows:
         LoggerWrapper.info("Blank-out evaluation metric", **row)
 

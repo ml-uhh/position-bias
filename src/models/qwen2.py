@@ -38,6 +38,7 @@ class Qwen2AttentionWrapper(Qwen2Attention):
 
     def __init__(
         self,
+        *,
         config: Qwen2Config,
         layer_idx: int,
     ) -> None:
@@ -64,7 +65,8 @@ class Qwen2AttentionWrapper(Qwen2Attention):
                 Float[torch.Tensor, "batch query hidden"],
             ]
         ],
-        query_chunk_size: int = 16,
+        *,
+        query_chunk_size: int,
     ) -> list[Float[torch.Tensor, "batch query key"]]:
         """Return forward-only ALTI scores for exact source vectors."""
         return value_source_removal_scores(
@@ -172,8 +174,8 @@ class Qwen2AttentionWrapper(Qwen2Attention):
                 )
             capture_source_contribution_state(
                 self,
-                attn_weights,
-                einops.repeat(
+                attention_probs=attn_weights,
+                expanded_value_states=einops.repeat(
                     value_states,
                     "batch kv_heads key_sequence_length head_dim -> batch (kv_heads group) key_sequence_length head_dim",
                     group=self.num_key_value_groups,

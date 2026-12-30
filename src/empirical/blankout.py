@@ -63,9 +63,9 @@ def blank_positions(
 @torch.no_grad()
 def blankout_profile(
     model: PreTrainedModel,
+    *,
     input_ids: Int[Tensor, "..."],
     attention_mask: Int[Tensor, "..."],
-    *,
     position_batch_size: int,
 ) -> tuple[Float[Tensor, " sequence_length"], int, float]:
     """Compute per-position blank-out influence for a single prompt."""
@@ -114,9 +114,9 @@ def blankout_profile(
 
 def probability_gradient(
     model: PreTrainedModel,
+    *,
     input_ids: Int[Tensor, "1 sequence_length"],
     attention_mask: Int[Tensor, "1 sequence_length"],
-    *,
     target: int,
 ) -> Float[Tensor, " sequence_length"]:
     """Compute per-position input-embedding L2 gradient norms for a fixed target token."""
@@ -349,14 +349,14 @@ def run_blankout_measurement(
             b_scores: Float[Tensor, " sequence_length"]
             b_scores, target, _ = blankout_profile(
                 model,
-                token_ids,
-                mask,
+                input_ids=token_ids,
+                attention_mask=mask,
                 position_batch_size=blankout_config.position_batch_size,
             )
             g_scores: Float[Tensor, " sequence_length"] = probability_gradient(
                 model,
-                token_ids,
-                mask,
+                input_ids=token_ids,
+                attention_mask=mask,
                 target=target,
             )
             blanks.append(b_scores.numpy())

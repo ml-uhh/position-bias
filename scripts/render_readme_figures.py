@@ -32,7 +32,7 @@ def main(
 ) -> None:
     """Render the eight representative 256-token profile PNGs displayed in README.md."""
     config = load_config(config_path, PaperRenderConfig)
-    LoggerWrapper.initialize(config.logging_config)
+    LoggerWrapper.initialize(config.logging_config, is_main_process=True)
     written = render_readme_figures(
         config=config,
         results_dir=results_dir,

@@ -48,7 +48,7 @@ def configure_determinism(seed: int) -> None:
 def extract_model_revision(
     model: "PreTrainedModel",
     *,
-    fallback: str | None = None,
+    fallback: str | None,
 ) -> str | None:
     """Resolve the loaded model commit hash from `model.config` with `fallback` as default."""
     revision = getattr(model.config, "_commit_hash", None)
@@ -235,7 +235,7 @@ class CachedPromptStream:
         if self._exhausted:
             return None
         if self._iterator is None:
-            wrapped = load_wrapped_dataset(self._eval_config, self._tokenizer)
+            wrapped = load_wrapped_dataset(self._eval_config, tokenizer=self._tokenizer)
             # Single-process iteration avoids duplicating streaming dataset shards.
             dataloader: DataLoader[dict[str, Int[Tensor, "batch sequence_length"]]] = DataLoader(
                 wrapped,

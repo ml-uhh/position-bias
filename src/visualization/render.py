@@ -289,7 +289,7 @@ def rollout_profiles(directory: Path) -> dict[str, Float[np.ndarray, " axis"]]:
         }
 
 
-def write_table(output_dir: Path, stem: str, rows: list[dict[str, Any]]) -> None:
+def write_table(output_dir: Path, *, stem: str, rows: list[dict[str, Any]]) -> None:
     """Write CSV rows for one paper table."""
     if not rows:
         return
@@ -310,7 +310,7 @@ def _append_mean_row(
     return [dict(row) for row in rows] + [mean_row]
 
 
-def render_model_table(config: PaperRenderConfig, output_dir: Path) -> None:
+def render_model_table(config: PaperRenderConfig, *, output_dir: Path) -> None:
     """Render the model inventory table."""
     rows = [
         {
@@ -321,11 +321,12 @@ def render_model_table(config: PaperRenderConfig, output_dir: Path) -> None:
         }
         for model, spec in config.models.items()
     ]
-    write_table(output_dir, "models", rows)
+    write_table(output_dir, stem="models", rows=rows)
 
 
 def render_main_rollout_table(
     config: PaperRenderConfig,
+    *,
     results_dir: Path,
     output_dir: Path,
 ) -> None:
@@ -348,11 +349,12 @@ def render_main_rollout_table(
                 "norm_shapley": metrics["norm_shapley"],
             },
         )
-    write_table(output_dir, "main_wasserstein_256", rows)
+    write_table(output_dir, stem="main_wasserstein_256", rows=rows)
 
 
 def render_rollout_grid_table(
     config: PaperRenderConfig,
+    *,
     results_dir: Path,
     output_dir: Path,
 ) -> None:
@@ -381,11 +383,12 @@ def render_rollout_grid_table(
                 column = f"{dataset}_{variant}"
                 row[column] = metrics[variant] if metrics is not None else ""
         rows.append(row)
-    write_table(output_dir, "wasserstein_256", rows)
+    write_table(output_dir, stem="wasserstein_256", rows=rows)
 
 
 def render_context_rollout_table(
     config: PaperRenderConfig,
+    *,
     results_dir: Path,
     output_dir: Path,
 ) -> None:
@@ -406,11 +409,12 @@ def render_context_rollout_table(
             row["fixed_half"] = metrics["fixed_half"]
             row["norm_shapley"] = metrics["norm_shapley"]
             rows.append(row)
-    write_table(output_dir, "wasserstein_2048", rows)
+    write_table(output_dir, stem="wasserstein_2048", rows=rows)
 
 
 def render_blankout_table(
     config: PaperRenderConfig,
+    *,
     results_dir: Path,
     output_dir: Path,
 ) -> None:
@@ -437,11 +441,12 @@ def render_blankout_table(
         label_key="model",
         metric_keys=BLANKOUT_COLUMNS,
     )
-    write_table(output_dir, "blankout", table_rows)
+    write_table(output_dir, stem="blankout", rows=table_rows)
 
 
 def render_approximation_table(
     config: PaperRenderConfig,
+    *,
     results_dir: Path,
     output_dir: Path,
 ) -> None:
@@ -473,11 +478,12 @@ def render_approximation_table(
                 column = f"{dataset}_{component}"
                 row[column] = metrics[component] if metrics is not None else ""
         rows.append(row)
-    write_table(output_dir, "approximation_errors", rows)
+    write_table(output_dir, stem="approximation_errors", rows=rows)
 
 
 def render_mixing_table(
     config: PaperRenderConfig,
+    *,
     results_dir: Path,
     output_dir: Path,
 ) -> None:
@@ -503,11 +509,12 @@ def render_mixing_table(
         label_key="model",
         metric_keys=MIXING_ABLATION_COLUMNS,
     )
-    write_table(output_dir, "mixing_ablation", table_rows)
+    write_table(output_dir, stem="mixing_ablation", rows=table_rows)
 
 
 def render_monotonicity_table(
     config: PaperRenderConfig,
+    *,
     results_dir: Path,
     output_dir: Path,
 ) -> None:
@@ -528,11 +535,12 @@ def render_monotonicity_table(
                     "unconditional_shortfall": float(aggregate["threshold_unconditional_mean"]),
                 },
             )
-    write_table(output_dir, "monotonicity", rows)
+    write_table(output_dir, stem="monotonicity", rows=rows)
 
 
 def render_intervention_tables(
     config: PaperRenderConfig,
+    *,
     results_dir: Path,
     output_dir: Path,
 ) -> None:
@@ -578,11 +586,11 @@ def render_intervention_tables(
                 float(stability["top1_unchanged_fraction"]) * PERCENT_SCALE
             )
         stability_rows.append(stability_row)
-    write_table(output_dir, "intervention_deltas", delta_rows)
-    write_table(output_dir, "intervention_stability", stability_rows)
+    write_table(output_dir, stem="intervention_deltas", rows=delta_rows)
+    write_table(output_dir, stem="intervention_stability", rows=stability_rows)
 
 
-def render_license_table(config: PaperRenderConfig, output_dir: Path) -> None:
+def render_license_table(config: PaperRenderConfig, *, output_dir: Path) -> None:
     """Render the model and dataset license manifest table."""
     rows = [
         {
@@ -594,7 +602,7 @@ def render_license_table(config: PaperRenderConfig, output_dir: Path) -> None:
         }
         for entry in config.licenses
     ]
-    write_table(output_dir, "licenses", rows)
+    write_table(output_dir, stem="licenses", rows=rows)
 
 
 def _apply_paper_style() -> None:
@@ -610,6 +618,7 @@ def _apply_paper_style() -> None:
 
 def _family_model_colors(
     config: PaperRenderConfig,
+    *,
     family: Literal["alibi", "rope"],
 ) -> dict[str, str]:
     models = [name for name, spec in config.models.items() if spec.family == family]
@@ -621,6 +630,7 @@ def _family_model_colors(
 
 def _collect_profile_rows(
     models: Sequence[str],
+    *,
     dataset_profiles: Mapping[str, Mapping[str, Float[np.ndarray, " axis"]]],
 ) -> list[tuple[str, Mapping[str, Float[np.ndarray, " axis"]]]]:
     return [(model, dataset_profiles[model]) for model in models if model in dataset_profiles]
@@ -972,6 +982,7 @@ def build_context_grid_figure(
 
 
 def _render_composite_profile_and_lambda_figures(
+    *,
     config: PaperRenderConfig,
     figure_root: Path,
     primary_profiles: Mapping[str, Mapping[str, Float[np.ndarray, " axis"]]],
@@ -991,7 +1002,7 @@ def _render_composite_profile_and_lambda_figures(
         ("figure_3_rope_profiles.pdf", config.resolved_figure_3_models),
     )
     for filename, roster in composite_profile_specs:
-        rows = _collect_profile_rows(roster, primary_profiles)
+        rows = _collect_profile_rows(roster, dataset_profiles=primary_profiles)
         if not rows:
             continue
         fig = build_profile_grid_figure(rows=rows, include_column_captions=True)
@@ -1005,13 +1016,14 @@ def _render_composite_profile_and_lambda_figures(
         panels = lambda_panels[family]
         if not panels:
             continue
-        colors = _family_model_colors(config, family)
+        colors = _family_model_colors(config, family=family)
         fig = build_lambda_grid_figure(panels=panels, model_colors=colors)
         _save_pdf(fig, figure_root / filename)
 
 
 def render_profiles_and_lambdas(
     config: PaperRenderConfig,
+    *,
     results_dir: Path,
     output_dir: Path,
 ) -> None:
@@ -1061,15 +1073,16 @@ def render_profiles_and_lambdas(
                 lambda_panels[family].append((dataset_label, entries))
 
     _render_composite_profile_and_lambda_figures(
-        config,
-        figure_root,
-        primary_profiles,
-        lambda_panels,
+        config=config,
+        figure_root=figure_root,
+        primary_profiles=primary_profiles,
+        lambda_panels=lambda_panels,
     )
 
 
 def render_context_profiles(
     config: PaperRenderConfig,
+    *,
     results_dir: Path,
     output_dir: Path,
 ) -> None:
@@ -1118,20 +1131,20 @@ def main(
 ) -> None:
     """Render all available paper tables and figures from canonical result directories."""
     config = load_config(config_path, PaperRenderConfig)
-    LoggerWrapper.initialize(config.logging_config)
+    LoggerWrapper.initialize(config.logging_config, is_main_process=True)
     output_dir.mkdir(parents=True, exist_ok=True)
-    render_model_table(config, output_dir)
-    render_main_rollout_table(config, results_dir, output_dir)
-    render_rollout_grid_table(config, results_dir, output_dir)
-    render_context_rollout_table(config, results_dir, output_dir)
-    render_blankout_table(config, results_dir, output_dir)
-    render_approximation_table(config, results_dir, output_dir)
-    render_mixing_table(config, results_dir, output_dir)
-    render_monotonicity_table(config, results_dir, output_dir)
-    render_intervention_tables(config, results_dir, output_dir)
-    render_license_table(config, output_dir)
-    render_profiles_and_lambdas(config, results_dir, output_dir)
-    render_context_profiles(config, results_dir, output_dir)
+    render_model_table(config, output_dir=output_dir)
+    render_main_rollout_table(config, results_dir=results_dir, output_dir=output_dir)
+    render_rollout_grid_table(config, results_dir=results_dir, output_dir=output_dir)
+    render_context_rollout_table(config, results_dir=results_dir, output_dir=output_dir)
+    render_blankout_table(config, results_dir=results_dir, output_dir=output_dir)
+    render_approximation_table(config, results_dir=results_dir, output_dir=output_dir)
+    render_mixing_table(config, results_dir=results_dir, output_dir=output_dir)
+    render_monotonicity_table(config, results_dir=results_dir, output_dir=output_dir)
+    render_intervention_tables(config, results_dir=results_dir, output_dir=output_dir)
+    render_license_table(config, output_dir=output_dir)
+    render_profiles_and_lambdas(config, results_dir=results_dir, output_dir=output_dir)
+    render_context_profiles(config, results_dir=results_dir, output_dir=output_dir)
     LoggerWrapper.info("Rendered available tables and figures", output_dir=str(output_dir))
 
 

@@ -422,13 +422,13 @@ def test_attribution_gradients_across_architectures(arch_name: str) -> None:
     expected = EXPECTED_ATTRIBUTION_BY_ARCH[arch_name]
     full_attr, full_prob = empirical_attribution.output_probability_attribution(
         model,
-        full_ids,
-        full_mask,
+        input_ids=full_ids,
+        attention_mask=full_mask,
     )
     pad_attr, pad_prob = empirical_attribution.output_probability_attribution(
         model,
-        padded_ids,
-        padded_mask,
+        input_ids=padded_ids,
+        attention_mask=padded_mask,
     )
     assert float(full_prob.item()) == pytest.approx(expected["prob"], abs=1e-6)
     assert np.allclose(full_attr[0].numpy(), expected["attr"], atol=1e-6, rtol=0.0)
@@ -447,8 +447,8 @@ def test_wrapped_rope_attribution_gradients(arch_name: str) -> None:
 
     full_attr, full_prob = empirical_attribution.output_probability_attribution(
         model,
-        full_ids,
-        full_mask,
+        input_ids=full_ids,
+        attention_mask=full_mask,
     )
     assert float(full_prob.item()) == pytest.approx(expected["prob"], abs=1e-6)
     assert np.allclose(full_attr[0].numpy(), expected["attr"], atol=1e-6, rtol=0.0)
@@ -464,8 +464,8 @@ def test_blankout_probability_gradients_across_architectures(arch_name: str) -> 
 
     gradient = empirical_blankout.probability_gradient(
         model,
-        input_ids,
-        attention_mask,
+        input_ids=input_ids,
+        attention_mask=attention_mask,
         target=target_id,
     )
     assert np.allclose(gradient.numpy(), EXPECTED_GRADIENT_BY_ARCH[arch_name], atol=1e-6, rtol=0.0)
@@ -655,8 +655,8 @@ def test_gradient_memory_scope_preserves_accelerate_disk_offload(tmp_path: Path)
 
     attr, prob = empirical_attribution.output_probability_attribution(
         dispatched,
-        input_ids,
-        attention_mask,
+        input_ids=input_ids,
+        attention_mask=attention_mask,
     )
     assert float(prob.item()) == pytest.approx(expected["prob"], abs=1e-6)
     assert np.allclose(attr[0].numpy(), expected["attr"], atol=1e-6, rtol=0.0)
@@ -707,7 +707,7 @@ def test_single_load_run_empirical_restores_model_state(
     monkeypatch.setattr(empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object()))
     monkeypatch.setattr(
         "src.util.execution.load_wrapped_dataset",
-        lambda _cfg, _tok: list(samples),
+        lambda _cfg, **_kw: list(samples),
     )
     cfg = EvalConfig(
         batch_size=1,

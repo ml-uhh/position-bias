@@ -51,6 +51,7 @@ def attribution_is_complete(*, output_dir: Path) -> bool:
 
 def output_probability_attribution(
     model: PreTrainedModel,
+    *,
     input_ids: Int[Tensor, "batch sequence_length"],
     attention_mask: Int[Tensor, "batch sequence_length"],
 ) -> tuple[Float[Tensor, "batch sequence_length"], Float[Tensor, " batch"]]:
@@ -180,8 +181,8 @@ def run_attribution_measurement(
         attribution_result: tuple[Float[Tensor, "batch sequence_length"], Float[Tensor, " batch"]] = (
             output_probability_attribution(
                 model,
-                batch["input_ids"],
-                batch["attention_mask"],
+                input_ids=batch["input_ids"],
+                attention_mask=batch["attention_mask"],
             )
         )
         attribution, confidence = attribution_result

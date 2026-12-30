@@ -279,7 +279,7 @@ def test_all_entrypoints_produce_expected_outputs(
     model = _build_tiny_bloom()
     monkeypatch.setattr(
         "src.util.execution.load_wrapped_dataset",
-        lambda _cfg, _tok: _sample_unbatched(),
+        lambda _cfg, **_kw: _sample_unbatched(),
     )
     monkeypatch.setattr(
         empirical_main,
@@ -365,6 +365,7 @@ def test_logger_wrapper_formats_and_exception_rendering(
             console_colors=True,
             log_format=log_format,
         ),
+        is_main_process=True,
     )
 
     LoggerWrapper.debug("debug event", detail=1)
@@ -417,6 +418,7 @@ def test_logger_wrapper_level_filtering_and_file_modes(
             console_colors=False,
             log_format="json",
         ),
+        is_main_process=True,
     )
     LoggerWrapper.debug("first debug")
     LoggerWrapper.info("first info")
@@ -438,6 +440,7 @@ def test_logger_wrapper_level_filtering_and_file_modes(
             console_colors=False,
             log_format="json",
         ),
+        is_main_process=True,
     )
     LoggerWrapper.debug("second debug")
     LoggerWrapper.info("second info")
@@ -454,6 +457,7 @@ def test_logger_wrapper_level_filtering_and_file_modes(
             console_colors=False,
             log_format="json",
         ),
+        is_main_process=True,
     )
     LoggerWrapper.info("fresh entry")
     overwritten_lines = [json.loads(line)["event"] for line in log_file.read_text(encoding="utf-8").splitlines()]
@@ -495,6 +499,7 @@ def test_logger_wrapper_non_main_process_and_idempotent_init(
             console_colors=False,
             log_format="json",
         ),
+        is_main_process=True,
     )
     after_first_init = len(root_logger.handlers)
     assert after_first_init == initial_count + 2
@@ -504,6 +509,7 @@ def test_logger_wrapper_non_main_process_and_idempotent_init(
             console_colors=False,
             log_format="json",
         ),
+        is_main_process=True,
     )
     assert len(root_logger.handlers) == after_first_init
     assert not (tmp_path / "other.log").exists()
@@ -609,7 +615,7 @@ def test_declarative_yaml_logging_configs_write_structured_files(
     model = _build_tiny_bloom()
     monkeypatch.setattr(
         "src.util.execution.load_wrapped_dataset",
-        lambda _cfg, _tok: _sample_unbatched(),
+        lambda _cfg, **_kw: _sample_unbatched(),
     )
     monkeypatch.setattr(
         empirical_main,

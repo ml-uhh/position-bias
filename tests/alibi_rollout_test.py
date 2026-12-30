@@ -348,7 +348,10 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
     )
     measured_raw = np.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], dtype=np.float64)
     np.save(measured_path, measured_raw)
-    assert np.allclose(load_measured_profile(measured_path, -1), normalize_profile(measured_raw))
+    assert np.allclose(
+        load_measured_profile(measured_path, layer=-1),
+        normalize_profile(measured_raw),
+    )
 
     batches = [
         {
@@ -370,7 +373,8 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
     try:
         monkeypatch.setattr(empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object()))
         monkeypatch.setattr(
-            "src.util.execution.load_wrapped_dataset", lambda _cfg, _tok: list(batches)
+            "src.util.execution.load_wrapped_dataset",
+            lambda _cfg, **_kw: list(batches),
         )
 
         # Default output path: <cfg.save_path>/forward/forward_stats.npz
@@ -406,7 +410,7 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
         resume_dir = resume_cfg.save_path / "forward"
         monkeypatch.setattr(
             "src.util.execution.load_wrapped_dataset",
-            lambda _cfg, _tok: InterruptAfterFirst(batches),
+            lambda _cfg, **_kw: InterruptAfterFirst(batches),
         )
         assert not empirical_main.run_empirical(
             resume_cfg,
@@ -417,7 +421,8 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
         assert (resume_dir / "forward_checkpoint.pt").exists()
 
         monkeypatch.setattr(
-            "src.util.execution.load_wrapped_dataset", lambda _cfg, _tok: list(batches)
+            "src.util.execution.load_wrapped_dataset",
+            lambda _cfg, **_kw: list(batches),
         )
         assert empirical_main.run_empirical(
             resume_cfg,
@@ -573,7 +578,8 @@ def test_alibi_rollout_attention_kernel_npy(
     ]
     monkeypatch.setattr(empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object()))
     monkeypatch.setattr(
-        "src.util.execution.load_wrapped_dataset", lambda _cfg, _tok: list(batches)
+        "src.util.execution.load_wrapped_dataset",
+        lambda _cfg, **_kw: list(batches),
     )
     assert empirical_main.run_empirical(eval_cfg, seed=42, checkpoint_every=0, no_resume=False)
 

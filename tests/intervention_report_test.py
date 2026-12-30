@@ -1,10 +1,13 @@
 """Sanity checks for the attention-scaling intervention report."""
 
+from functools import partial
+
 import numpy as np
 import pydantic
 import pytest
 
 from src.intervention.beta_report import (
+    DEFAULT_TAIL_FRACTION,
     compute_beta_sweep_trend,
     paired_bootstrap_ci,
     predict_beta_profile,
@@ -53,14 +56,14 @@ def test_predicted_profile_at_beta_one_matches_unmodified_final_row() -> None:
 def test_prefix_and_recency_mass_pick_correct_positions() -> None:
     """prefix_mass sums leading tail_width positions, recency_mass sums trailing ones."""
     profile = np.arange(256, dtype=float)
-    width = tail_width(256)
+    width = tail_width(256, tail_fraction=DEFAULT_TAIL_FRACTION)
     assert width == 26
 
     expected_prefix = float(np.sum(np.arange(width)))
     expected_recency = float(np.sum(np.arange(256 - width, 256)))
 
-    assert prefix_mass(profile) == expected_prefix
-    assert recency_mass(profile) == expected_recency
+    assert prefix_mass(profile, tail_fraction=DEFAULT_TAIL_FRACTION) == expected_prefix
+    assert recency_mass(profile, tail_fraction=DEFAULT_TAIL_FRACTION) == expected_recency
 
     custom_width = tail_width(256, tail_fraction=0.2)
     assert custom_width == 52
@@ -77,13 +80,14 @@ def test_paired_bootstrap_ci_is_deterministic_and_pairs_indices() -> None:
     raw_beta = rng.uniform(size=(n, 256))
     raw_one = rng.uniform(size=(n, 256))
 
-    ci_a = paired_bootstrap_ci(raw_beta, raw_one, prefix_mass, n_resamples=200, seed=42)
-    ci_b = paired_bootstrap_ci(raw_beta, raw_one, prefix_mass, n_resamples=200, seed=42)
+    prefix_fn = partial(prefix_mass, tail_fraction=DEFAULT_TAIL_FRACTION)
+    ci_a = paired_bootstrap_ci(raw_beta, raw_one, stat_fn=prefix_fn, n_resamples=200, seed=42)
+    ci_b = paired_bootstrap_ci(raw_beta, raw_one, stat_fn=prefix_fn, n_resamples=200, seed=42)
     assert ci_a == ci_b
 
     # If raw_beta and raw_one are identical, every paired resample's difference is exactly 0,
     # regardless of which indices are drawn (that's what "paired" buys us).
-    ci_zero = paired_bootstrap_ci(raw_beta, raw_beta, prefix_mass, n_resamples=200, seed=1)
+    ci_zero = paired_bootstrap_ci(raw_beta, raw_beta, stat_fn=prefix_fn, n_resamples=200, seed=1)
     assert ci_zero == (0.0, 0.0)
 
 
@@ -119,7 +123,7 @@ def test_intervention_config_validates_beta_ordering_uniqueness_and_reference_po
 
 def _profile_with_prefix_recency_mass(target_prefix: float, target_recency: float) -> np.ndarray:
     """Length-256 profile with an exact prefix mass and recency mass, uniform in between."""
-    width = tail_width(256)
+    width = tail_width(256, tail_fraction=DEFAULT_TAIL_FRACTION)
     profile = np.zeros(256)
     profile[:width] = target_prefix / width
     profile[-width:] = target_recency / width
@@ -172,14 +176,15 @@ def test_compute_beta_sweep_trend_detects_perfect_monotonic_agreement() -> None:
     delta_recency_predicted = {beta: -delta_prefix_predicted[beta] for beta in betas}
 
     stats = compute_beta_sweep_trend(
-        raw,
-        delta_prefix_predicted,
-        delta_recency_predicted,
-        delta_prefix_measured,
+        raw=raw,
+        delta_prefix_predicted=delta_prefix_predicted,
+        delta_recency_predicted=delta_recency_predicted,
+        delta_prefix_measured=delta_prefix_measured,
         delta_recency_measured=delta_recency_measured,
         betas=betas,
         bootstrap_samples=25,
         seed=0,
+        tail_fraction=DEFAULT_TAIL_FRACTION,
     )
 
     assert stats.prefix_trend == pytest.approx(1.0)
@@ -195,35 +200,39 @@ def test_compute_beta_sweep_trend_ci_is_deterministic() -> None:
     rng = np.random.default_rng(1)
     raw = {beta: rng.uniform(size=(n_prompts, 256)) for beta in betas}
     delta_prefix_measured = {
-        beta: prefix_mass(raw[beta].mean(axis=0)) - prefix_mass(raw[1.0].mean(axis=0))
+        beta: prefix_mass(raw[beta].mean(axis=0), tail_fraction=DEFAULT_TAIL_FRACTION)
+        - prefix_mass(raw[1.0].mean(axis=0), tail_fraction=DEFAULT_TAIL_FRACTION)
         for beta in betas
     }
     delta_recency_measured = {
-        beta: recency_mass(raw[beta].mean(axis=0)) - recency_mass(raw[1.0].mean(axis=0))
+        beta: recency_mass(raw[beta].mean(axis=0), tail_fraction=DEFAULT_TAIL_FRACTION)
+        - recency_mass(raw[1.0].mean(axis=0), tail_fraction=DEFAULT_TAIL_FRACTION)
         for beta in betas
     }
     delta_prefix_predicted = {0.6: -0.06, 0.8: -0.03, 1.0: 0.0, 1.2: 0.02, 1.4: 0.05}
     delta_recency_predicted = {beta: -delta_prefix_predicted[beta] for beta in betas}
 
     stats_a = compute_beta_sweep_trend(
-        raw,
-        delta_prefix_predicted,
-        delta_recency_predicted,
-        delta_prefix_measured,
+        raw=raw,
+        delta_prefix_predicted=delta_prefix_predicted,
+        delta_recency_predicted=delta_recency_predicted,
+        delta_prefix_measured=delta_prefix_measured,
         delta_recency_measured=delta_recency_measured,
         betas=betas,
         bootstrap_samples=50,
         seed=7,
+        tail_fraction=DEFAULT_TAIL_FRACTION,
     )
     stats_b = compute_beta_sweep_trend(
-        raw,
-        delta_prefix_predicted,
-        delta_recency_predicted,
-        delta_prefix_measured,
+        raw=raw,
+        delta_prefix_predicted=delta_prefix_predicted,
+        delta_recency_predicted=delta_recency_predicted,
+        delta_prefix_measured=delta_prefix_measured,
         delta_recency_measured=delta_recency_measured,
         betas=betas,
         bootstrap_samples=50,
         seed=7,
+        tail_fraction=DEFAULT_TAIL_FRACTION,
     )
 
     assert stats_a == stats_b

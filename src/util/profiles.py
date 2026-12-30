@@ -21,7 +21,7 @@ def normalize_profile(values: Shaped[np.ndarray, "..."]) -> Float[np.ndarray, " 
     return np.asarray(profile / total, dtype=np.float64)
 
 
-def load_measured_profile(path: Path, layer: int) -> Float[np.ndarray, " sequence_length"]:
+def load_measured_profile(path: Path, *, layer: int) -> Float[np.ndarray, " sequence_length"]:
     """Load a measured profile from `.npy` with `allow_pickle=False` and normalize it."""
     if path.suffix != ".npy":
         raise ValueError(f"Expected .npy measured profile, got {path}.")

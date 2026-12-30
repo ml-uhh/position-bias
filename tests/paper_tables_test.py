@@ -108,7 +108,11 @@ def test_monotonicity_table_selects_aggregate_row_across_datasets(tmp_path: Path
             ],
         )
 
-    render_paper_outputs.render_monotonicity_table(config, results_dir, output_dir)
+    render_paper_outputs.render_monotonicity_table(
+        config,
+        results_dir=results_dir,
+        output_dir=output_dir,
+    )
 
     rows = render_paper_outputs.read_csv(output_dir / "tables" / "monotonicity.csv")
     assert len(rows) == len(expected_entries)
@@ -124,13 +128,13 @@ def test_write_table_skips_empty_rows_and_writes_utf8_csv(tmp_path: Path) -> Non
     """Table writer skips empty row lists and round-trips non-empty rows as UTF-8 CSV."""
     output_dir = tmp_path / "paper_outputs"
 
-    render_paper_outputs.write_table(output_dir, "empty", [])
+    render_paper_outputs.write_table(output_dir, stem="empty", rows=[])
     assert not (output_dir / "tables" / "empty.csv").exists()
 
     render_paper_outputs.write_table(
         output_dir,
-        "sample",
-        [{"model": "falcon-rw-7b", "score": 0.25}],
+        stem="sample",
+        rows=[{"model": "falcon-rw-7b", "score": 0.25}],
     )
     rows = render_paper_outputs.read_csv(output_dir / "tables" / "sample.csv")
     assert rows == [{"model": "falcon-rw-7b", "score": "0.25"}]
@@ -179,7 +183,7 @@ def test_table_1_models_uses_alibi_and_rope_casing(tmp_path: Path) -> None:
     )
     output_dir = tmp_path / "paper_outputs"
 
-    render_paper_outputs.render_model_table(config, output_dir)
+    render_paper_outputs.render_model_table(config, output_dir=output_dir)
 
     rows = render_paper_outputs.read_csv(output_dir / "tables" / "models.csv")
     assert len(rows) == 10
@@ -235,8 +239,16 @@ def test_tables_2_and_3_separate_primary_and_multi_dataset_pivot(tmp_path: Path)
             norm_shapley=shap,
         )
 
-    render_paper_outputs.render_main_rollout_table(config, results_dir, output_dir)
-    render_paper_outputs.render_rollout_grid_table(config, results_dir, output_dir)
+    render_paper_outputs.render_main_rollout_table(
+        config,
+        results_dir=results_dir,
+        output_dir=output_dir,
+    )
+    render_paper_outputs.render_rollout_grid_table(
+        config,
+        results_dir=results_dir,
+        output_dir=output_dir,
+    )
 
     main_rows = render_paper_outputs.read_csv(output_dir / "tables" / "main_wasserstein_256.csv")
     assert list(main_rows[0]) == ["model", "attention_only", "fixed_half", "norm_shapley"]
@@ -304,7 +316,11 @@ def test_table_4_approximation_errors_pivots_and_scales_to_1e_minus_3(tmp_path: 
             ],
         )
 
-    render_paper_outputs.render_approximation_table(config, results_dir, output_dir)
+    render_paper_outputs.render_approximation_table(
+        config,
+        results_dir=results_dir,
+        output_dir=output_dir,
+    )
 
     rows = render_paper_outputs.read_csv(output_dir / "tables" / "approximation_errors.csv")
     by_model = {row["model"]: row for row in rows}
@@ -360,7 +376,11 @@ def test_table_5_context_rollout_adapts_dataset_column(tmp_path: Path) -> None:
         intervention_models=[],
     )
     single_out = tmp_path / "single"
-    render_paper_outputs.render_context_rollout_table(single_cfg, results_dir, single_out)
+    render_paper_outputs.render_context_rollout_table(
+        single_cfg,
+        results_dir=results_dir,
+        output_dir=single_out,
+    )
     single_rows = render_paper_outputs.read_csv(single_out / "tables" / "wasserstein_2048.csv")
     assert list(single_rows[0]) == ["model", "attention_only", "fixed_half", "norm_shapley"]
     assert float(single_rows[0]["norm_shapley"]) == pytest.approx(0.05, abs=1e-12)
@@ -372,7 +392,11 @@ def test_table_5_context_rollout_adapts_dataset_column(tmp_path: Path) -> None:
         intervention_models=[],
     )
     multi_out = tmp_path / "multi"
-    render_paper_outputs.render_context_rollout_table(multi_cfg, results_dir, multi_out)
+    render_paper_outputs.render_context_rollout_table(
+        multi_cfg,
+        results_dir=results_dir,
+        output_dir=multi_out,
+    )
     multi_rows = render_paper_outputs.read_csv(multi_out / "tables" / "wasserstein_2048.csv")
     assert list(multi_rows[0]) == [
         "model",
@@ -404,8 +428,16 @@ def test_tables_6_and_9_append_exact_mean_row_and_skip_empty(tmp_path: Path) -> 
         intervention_models=[],
     )
     empty_out = tmp_path / "empty_outputs"
-    render_paper_outputs.render_blankout_table(config, tmp_path / "missing", empty_out)
-    render_paper_outputs.render_mixing_table(config, tmp_path / "missing", empty_out)
+    render_paper_outputs.render_blankout_table(
+        config,
+        results_dir=tmp_path / "missing",
+        output_dir=empty_out,
+    )
+    render_paper_outputs.render_mixing_table(
+        config,
+        results_dir=tmp_path / "missing",
+        output_dir=empty_out,
+    )
     assert not (empty_out / "tables" / "blankout.csv").exists()
     assert not (empty_out / "tables" / "mixing_ablation.csv").exists()
 
@@ -439,8 +471,16 @@ def test_tables_6_and_9_append_exact_mean_row_and_skip_empty(tmp_path: Path) -> 
     )
 
     output_dir = tmp_path / "paper_outputs"
-    render_paper_outputs.render_blankout_table(config, results_dir, output_dir)
-    render_paper_outputs.render_mixing_table(config, results_dir, output_dir)
+    render_paper_outputs.render_blankout_table(
+        config,
+        results_dir=results_dir,
+        output_dir=output_dir,
+    )
+    render_paper_outputs.render_mixing_table(
+        config,
+        results_dir=results_dir,
+        output_dir=output_dir,
+    )
 
     blankout_rows = render_paper_outputs.read_csv(output_dir / "tables" / "blankout.csv")
     assert [row["model"] for row in blankout_rows] == ["falcon-rw-7b", "qwen2.5-7b", "Mean"]
@@ -492,7 +532,11 @@ def test_tables_7_and_8_split_percentage_point_deltas_and_pivoted_stability(
         results_dir / "fineweb-edu" / "256" / "bloom-7b1" / "intervention" / "beta_results_metrics.json",
     )
 
-    render_paper_outputs.render_intervention_tables(config, results_dir, output_dir)
+    render_paper_outputs.render_intervention_tables(
+        config,
+        results_dir=results_dir,
+        output_dir=output_dir,
+    )
 
     assert not (output_dir / "tables" / "intervention.csv").exists()
 
@@ -529,7 +573,7 @@ def test_table_10_license_manifest_from_default_render_config(tmp_path: Path) ->
     )
     output_dir = tmp_path / "paper_outputs"
 
-    render_paper_outputs.render_license_table(config, output_dir)
+    render_paper_outputs.render_license_table(config, output_dir=output_dir)
 
     rows = render_paper_outputs.read_csv(output_dir / "tables" / "licenses.csv")
     assert len(rows) == 10
@@ -546,5 +590,5 @@ def test_table_10_license_manifest_from_default_render_config(tmp_path: Path) ->
         licenses=(),
     )
     empty_out = tmp_path / "empty_licenses"
-    render_paper_outputs.render_license_table(empty_cfg, empty_out)
+    render_paper_outputs.render_license_table(empty_cfg, output_dir=empty_out)
     assert not (empty_out / "tables" / "licenses.csv").exists()

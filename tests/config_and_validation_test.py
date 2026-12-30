@@ -355,16 +355,16 @@ def test_metrics_and_profiles_edge_cases(tmp_path: Path) -> None:
         dtype=np.float64,
     )
     np.save(npy_2d, array_2d)
-    assert np.allclose(load_measured_profile(npy_2d, 1), np.array([0.0, 0.5, 0.5, 0.0, 0.0]))
-    assert np.allclose(load_measured_profile(npy_2d, -1), np.array([0.0, 0.0, 0.0, 0.25, 0.75]))
+    assert np.allclose(load_measured_profile(npy_2d, layer=1), np.array([0.0, 0.5, 0.5, 0.0, 0.0]))
+    assert np.allclose(load_measured_profile(npy_2d, layer=-1), np.array([0.0, 0.0, 0.0, 0.25, 0.75]))
 
     npy_3d = tmp_path / "profile_3d.npy"
     np.save(npy_3d, np.ones((2, 2, 3), dtype=np.float64))
     with pytest.raises(ValueError, match="Expected 1D or layer-by-position"):
-        load_measured_profile(npy_3d, 0)
+        load_measured_profile(npy_3d, layer=0)
 
     with pytest.raises(ValueError, match=r"Expected \.npy"):
-        load_measured_profile(tmp_path / "profile.pt", 0)
+        load_measured_profile(tmp_path / "profile.pt", layer=0)
 
 
 def test_alibi_rollout_configs_follow_uniform_geometric_slope_convention() -> None:

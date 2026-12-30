@@ -1,6 +1,6 @@
 """Centralized typed forward hooks for activation capture, transport kernels, and branch scaling."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from types import TracebackType
 from typing import Self
 
@@ -128,6 +128,33 @@ class BranchActivationCapture:
         self._residuals = [None] * self.num_layers
         self._attention_outputs = [None] * self.num_layers
 
+    def _make_residual_hook(
+        self,
+        index: int,
+    ) -> Callable[[nn.Module, tuple[object, ...]], None]:
+        def capture_residual(_module: nn.Module, args: tuple[object, ...]) -> None:
+            residual = args[0]
+            if not isinstance(residual, Tensor):
+                raise TypeError(
+                    f"Layer {index} decoder input must be a Tensor, got {type(residual).__name__}."
+                )
+            self._residuals[index] = residual.detach()
+
+        return capture_residual
+
+    def _make_attention_hook(
+        self,
+        index: int,
+    ) -> Callable[[nn.Module, tuple[object, ...], HookOutput], None]:
+        def capture_attention(
+            _module: nn.Module,
+            _args: tuple[object, ...],
+            output: HookOutput,
+        ) -> None:
+            self._attention_outputs[index] = extract_attention_tensor(output).detach()
+
+        return capture_attention
+
     def open(self) -> Self:
         """Register pre-hooks on decoder layers and forward hooks on attention submodules."""
         if self._handles:
@@ -136,31 +163,12 @@ class BranchActivationCapture:
         for layer_idx, (layer, attention_module) in enumerate(
             zip(self._decoder_layers, self._attention_modules, strict=True),
         ):
-
-            def capture_residual(
-                _module: nn.Module,
-                args: tuple[object, ...],
-                *,
-                index: int = layer_idx,
-            ) -> None:
-                residual = args[0]
-                if not isinstance(residual, Tensor):
-                    raise TypeError(
-                        f"Layer {index} decoder input must be a Tensor, got {type(residual).__name__}."
-                    )
-                self._residuals[index] = residual.detach()
-
-            def capture_attention(
-                _module: nn.Module,
-                _args: tuple[object, ...],
-                output: HookOutput,
-                *,
-                index: int = layer_idx,
-            ) -> None:
-                self._attention_outputs[index] = extract_attention_tensor(output).detach()
-
-            self._handles.append(layer.register_forward_pre_hook(capture_residual))
-            self._handles.append(attention_module.register_forward_hook(capture_attention))
+            self._handles.append(
+                layer.register_forward_pre_hook(self._make_residual_hook(layer_idx)),
+            )
+            self._handles.append(
+                attention_module.register_forward_hook(self._make_attention_hook(layer_idx)),
+            )
         return self
 
     def close(self) -> None:
@@ -259,67 +267,80 @@ class AlibiAttentionCapture:
         self._attention_outputs = [None] * self.num_layers
         self._attention_kernels = [None] * self.num_layers
 
+    def _make_residual_hook(
+        self,
+        index: int,
+    ) -> Callable[[nn.Module, tuple[object, ...]], None]:
+        def capture_residual(_module: nn.Module, args: tuple[object, ...]) -> None:
+            residual = args[0]
+            if not isinstance(residual, Tensor):
+                raise TypeError(
+                    f"Layer {index} decoder input must be a Tensor, got {type(residual).__name__}."
+                )
+            self._residuals[index] = residual.detach()
+
+        return capture_residual
+
+    def _make_branch_output_hook(
+        self,
+        index: int,
+    ) -> Callable[[nn.Module, tuple[object, ...], HookOutput], None]:
+        def capture_branch_output(
+            _module: nn.Module,
+            _args: tuple[object, ...],
+            output: HookOutput,
+        ) -> None:
+            self._attention_outputs[index] = extract_attention_tensor(output).detach()
+
+        return capture_branch_output
+
+    def _make_attention_kernel_hook(
+        self,
+        index: int,
+    ) -> Callable[[nn.Module, tuple[object, ...], tuple[object, ...]], tuple[object, ...]]:
+        def capture_attention_kernel(
+            _module: nn.Module,
+            _args: tuple[object, ...],
+            output: tuple[object, ...],
+        ) -> tuple[object, ...]:
+            if len(output) < 2 or not isinstance(output[1], Tensor):
+                raise RuntimeError(
+                    f"Layer {index} ALiBi attention module did not return attention probabilities."
+                )
+            head_mean: Float[Tensor, "batch query key"] = einops.reduce(
+                output[1].detach().to(dtype=torch.float64),
+                "batch heads query key -> batch query key",
+                "mean",
+            ).cpu()
+            self._attention_kernels[index] = row_normalize_with_identity(head_mean)
+            # Return None in slot 1 so the outer model loop releases the 4D attention tensor immediately.
+            return (output[0], None, *output[2:])
+
+        return capture_attention_kernel
+
     def open(self) -> Self:
         """Register layer, branch, and streaming attention-probability hooks."""
         if self._handles:
             raise RuntimeError("AlibiAttentionCapture hooks are already registered.")
         self.clear()
+
+        def enable_attentions(
+            _module: nn.Module,
+            args: tuple[object, ...],
+            kwargs: dict[str, object],
+        ) -> tuple[tuple[object, ...], dict[str, object]]:
+            return args, {**kwargs, "output_attentions": True}
+
         for layer_idx, (layer, branch_module, attention_module) in enumerate(
             zip(self._decoder_layers, self._branch_modules, self._attention_modules, strict=True),
         ):
-
-            def capture_residual(
-                _module: nn.Module,
-                args: tuple[object, ...],
-                *,
-                index: int = layer_idx,
-            ) -> None:
-                residual = args[0]
-                if not isinstance(residual, Tensor):
-                    raise TypeError(
-                        f"Layer {index} decoder input must be a Tensor, got {type(residual).__name__}."
-                    )
-                self._residuals[index] = residual.detach()
-
-            def capture_branch_output(
-                _module: nn.Module,
-                _args: tuple[object, ...],
-                output: HookOutput,
-                *,
-                index: int = layer_idx,
-            ) -> None:
-                self._attention_outputs[index] = extract_attention_tensor(output).detach()
-
-            def enable_attentions(
-                _module: nn.Module,
-                args: tuple[object, ...],
-                kwargs: dict[str, object],
-            ) -> tuple[tuple[object, ...], dict[str, object]]:
-                return args, {**kwargs, "output_attentions": True}
-
-            def capture_attention_kernel(
-                _module: nn.Module,
-                _args: tuple[object, ...],
-                output: tuple[object, ...],
-                *,
-                index: int = layer_idx,
-            ) -> tuple[object, ...]:
-                if len(output) < 2 or not isinstance(output[1], Tensor):
-                    raise RuntimeError(
-                        f"Layer {index} ALiBi attention module did not return attention probabilities."
-                    )
-                head_mean: Float[Tensor, "batch query key"] = einops.reduce(
-                    output[1].detach().to(dtype=torch.float64),
-                    "batch heads query key -> batch query key",
-                    "mean",
-                ).cpu()
-                self._attention_kernels[index] = row_normalize_with_identity(head_mean)
-                # Return None in slot 1 so the outer model loop releases the 4D attention tensor immediately.
-                return (output[0], None, *output[2:])
-
-            self._handles.append(layer.register_forward_pre_hook(capture_residual))
+            self._handles.append(
+                layer.register_forward_pre_hook(self._make_residual_hook(layer_idx)),
+            )
             # Register branch capture first so Falcon and MPT read the original output tuple.
-            self._handles.append(branch_module.register_forward_hook(capture_branch_output))
+            self._handles.append(
+                branch_module.register_forward_hook(self._make_branch_output_hook(layer_idx)),
+            )
             if isinstance(attention_module, BloomAttention | FalconAttention):
                 self._handles.append(
                     attention_module.register_forward_pre_hook(
@@ -327,7 +348,11 @@ class AlibiAttentionCapture:
                         with_kwargs=True,
                     )
                 )
-            self._handles.append(attention_module.register_forward_hook(capture_attention_kernel))
+            self._handles.append(
+                attention_module.register_forward_hook(
+                    self._make_attention_kernel_hook(layer_idx),
+                ),
+            )
         return self
 
     def close(self) -> None:
@@ -435,6 +460,56 @@ class TransportActivationCapture:
         self._attention_outputs = [None] * self.num_layers
         self._transport_scores = [None] * self.num_layers
 
+    def _make_residual_hook(
+        self,
+        index: int,
+    ) -> Callable[[nn.Module, tuple[object, ...]], None]:
+        def capture_residual(_module: nn.Module, args: tuple[object, ...]) -> None:
+            residual = args[0]
+            if not isinstance(residual, Tensor):
+                raise TypeError(
+                    f"Layer {index} decoder input must be a Tensor, got {type(residual).__name__}."
+                )
+            self._residuals[index] = residual.detach()
+
+        return capture_residual
+
+    def _make_transport_hook(
+        self,
+        index: int,
+        *,
+        layer_wrapper: RopeAttentionWrapper,
+    ) -> Callable[[nn.Module, tuple[object, ...], HookOutput], None]:
+        def capture_transport(
+            _module: nn.Module,
+            _args: tuple[object, ...],
+            output: HookOutput,
+        ) -> None:
+            attention_output: Float[Tensor, "batch sequence_length hidden"] = extract_attention_tensor(
+                output,
+            )
+            residual = self._residuals[index]
+            if residual is None:
+                raise RuntimeError(f"Layer {index} residual was not captured.")
+            try:
+                self._residuals[index] = residual.to(
+                    device=attention_output.device,
+                    dtype=torch.float32,
+                ).detach()
+                self._attention_outputs[index] = attention_output.detach()
+                attention_raw: Float[Tensor, "batch sequence_length sequence_length"]
+                (attention_raw,) = layer_wrapper.value_source_removal_scores(
+                    [(None, attention_output.float())],
+                    query_chunk_size=self._query_chunk_size,
+                )
+                self._transport_scores[index] = row_normalize_with_identity(
+                    attention_raw
+                ).detach()
+            finally:
+                layer_wrapper.clear_source_projection_state()
+
+        return capture_transport
+
     def open(self) -> Self:
         """Enable wrapper source-projection capture and register layer hooks."""
         if self._handles:
@@ -444,53 +519,14 @@ class TransportActivationCapture:
             zip(self._decoder_layers, self._attention_wrappers, strict=True),
         ):
             wrapper.capture_source_projection_state = True
-
-            def capture_residual(
-                _module: nn.Module,
-                args: tuple[object, ...],
-                *,
-                index: int = layer_idx,
-            ) -> None:
-                residual = args[0]
-                if not isinstance(residual, Tensor):
-                    raise TypeError(
-                        f"Layer {index} decoder input must be a Tensor, got {type(residual).__name__}."
-                    )
-                self._residuals[index] = residual.detach()
-
-            def capture_transport(
-                _module: nn.Module,
-                _args: tuple[object, ...],
-                output: HookOutput,
-                *,
-                index: int = layer_idx,
-                layer_wrapper: RopeAttentionWrapper = wrapper,
-            ) -> None:
-                attention_output: Float[Tensor, "batch sequence_length hidden"] = extract_attention_tensor(
-                    output,
-                )
-                residual = self._residuals[index]
-                if residual is None:
-                    raise RuntimeError(f"Layer {index} residual was not captured.")
-                try:
-                    self._residuals[index] = residual.to(
-                        device=attention_output.device,
-                        dtype=torch.float32,
-                    ).detach()
-                    self._attention_outputs[index] = attention_output.detach()
-                    attention_raw: Float[Tensor, "batch sequence_length sequence_length"]
-                    (attention_raw,) = layer_wrapper.value_source_removal_scores(
-                        [(None, attention_output.float())],
-                        query_chunk_size=self._query_chunk_size,
-                    )
-                    self._transport_scores[index] = row_normalize_with_identity(
-                        attention_raw
-                    ).detach()
-                finally:
-                    layer_wrapper.clear_source_projection_state()
-
-            self._handles.append(layer.register_forward_pre_hook(capture_residual))
-            self._handles.append(wrapper.register_forward_hook(capture_transport))
+            self._handles.append(
+                layer.register_forward_pre_hook(self._make_residual_hook(layer_idx)),
+            )
+            self._handles.append(
+                wrapper.register_forward_hook(
+                    self._make_transport_hook(layer_idx, layer_wrapper=wrapper),
+                ),
+            )
         return self
 
     def close(self) -> None:

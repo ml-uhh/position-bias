@@ -46,7 +46,7 @@ def test_dataset_wrapper_filters_char_and_token_lengths_on_map_and_iterable_data
     tokenizer = _StubTokenizer()
 
     for source in (ds, ds.to_iterable_dataset()):
-        items = list(DatasetWrapper(source, tokenizer, seq_length=6))
+        items = list(DatasetWrapper(dataset=source, tokenizer=tokenizer, seq_length=6))
         assert len(items) == 1
         assert items[0]["input_ids"].shape == (6,)
         assert items[0]["attention_mask"].shape == (6,)
@@ -78,7 +78,7 @@ def test_dataset_wrapper_character_prefilter_precedes_tokenization() -> None:
             return {"input_ids": ids, "attention_mask": mask}
 
     ds = datasets.Dataset.from_dict({"text": ["abcd", "abcdef"]})
-    items = list(DatasetWrapper(ds, _SubCharacterTokenizer(), seq_length=6))
+    items = list(DatasetWrapper(dataset=ds, tokenizer=_SubCharacterTokenizer(), seq_length=6))
     assert len(items) == 1
     assert items[0]["input_ids"].shape == (6,)
     assert items[0]["attention_mask"].shape == (6,)
@@ -135,7 +135,7 @@ def test_dataset_wrapper_closes_underlying_iterator_on_early_stop() -> None:
             {"text": "f g h i j"},
         ],
     )
-    gen = iter(DatasetWrapper(source, _StubTokenizer(), seq_length=4))
+    gen = iter(DatasetWrapper(dataset=source, tokenizer=_StubTokenizer(), seq_length=4))
     first = next(gen)
     assert first["input_ids"].shape == (4,)
     assert len(holder) == 1

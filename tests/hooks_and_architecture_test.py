@@ -500,8 +500,8 @@ def test_branch_statistics_and_alibi_forward_match_all_architectures(
     batches = _sample_batches()
     stats = empirical_intervention.capture_branch_statistics(
         model,
-        batches[0]["input_ids"],
-        batches[0]["attention_mask"],
+        input_ids=batches[0]["input_ids"],
+        attention_mask=batches[0]["attention_mask"],
     )
     assert stats.shape == (2, 3)
     assert stats.dtype == torch.float64
@@ -531,7 +531,7 @@ def test_branch_statistics_and_alibi_forward_match_all_architectures(
         monkeypatch.setattr(empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object()))
         monkeypatch.setattr(
             "src.util.execution.load_wrapped_dataset",
-            lambda _cfg, _tok: [{k: v[0] for k, v in b.items()} for b in batches],
+            lambda _cfg, **_kw: [{k: v[0] for k, v in b.items()} for b in batches],
         )
         empirical_main.main(
             config_path=eval_path,
@@ -583,7 +583,7 @@ def test_rope_forward_transport_capture_values_and_cleanup(
         monkeypatch.setattr(empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object()))
         monkeypatch.setattr(
             "src.util.execution.load_wrapped_dataset",
-            lambda _cfg, _tok: [{k: v[0] for k, v in b.items()} for b in batches],
+            lambda _cfg, **_kw: [{k: v[0] for k, v in b.items()} for b in batches],
         )
         empirical_main.main(
             config_path=eval_path,
@@ -637,7 +637,7 @@ def test_beta_scale_forward_gradients_and_exception_cleanup(arch_name: str) -> N
     base_grad = torch.autograd.grad(base_logits.sum(), base_embeds)[0]
 
     identity_embeds = embed(input_ids).detach().requires_grad_(requires_grad=True)
-    with BetaScale(model, 1.0):
+    with BetaScale(model, beta=1.0):
         identity_logits = model(
             inputs_embeds=identity_embeds,
             attention_mask=attention_mask,
@@ -649,7 +649,7 @@ def test_beta_scale_forward_gradients_and_exception_cleanup(arch_name: str) -> N
     assert torch.equal(base_grad, identity_grad)
 
     scaled_embeds = embed(input_ids).detach().requires_grad_(requires_grad=True)
-    with BetaScale(model, 1.5):
+    with BetaScale(model, beta=1.5):
         scaled_logits = model(
             inputs_embeds=scaled_embeds,
             attention_mask=attention_mask,
@@ -660,7 +660,7 @@ def test_beta_scale_forward_gradients_and_exception_cleanup(arch_name: str) -> N
     assert not torch.equal(base_logits, scaled_logits)
     assert not torch.equal(base_grad, scaled_grad)
 
-    with pytest.raises(RuntimeError, match="boom"), BetaScale(model, 1.5):
+    with pytest.raises(RuntimeError, match="boom"), BetaScale(model, beta=1.5):
         raise RuntimeError("boom")
     _assert_no_hooks_registered(model)
 

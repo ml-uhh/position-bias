@@ -36,7 +36,11 @@ def test_removal_scores_match_brute_force_source_vectors() -> None:
     )
     values = torch.randn(1, 2, 3, 2)
     residual = torch.randn(1, 3, 4)
-    capture_source_contribution_state(module, probabilities, values)
+    capture_source_contribution_state(
+        module,
+        attention_probs=probabilities,
+        expanded_value_states=values,
+    )
 
     source_vectors = []
     for query_index in range(3):

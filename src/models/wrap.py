@@ -17,6 +17,7 @@ from src.util.logging import LoggerWrapper
 
 
 def _replace_attention_module[WrapperT: nn.Module](
+    *,
     current: nn.Module,
     replacement: WrapperT,
     reference_weight: Float[torch.Tensor, "out_features in_features"],
@@ -34,9 +35,9 @@ def _wrap_qwen2_layers(model: Qwen2ForCausalLM) -> None:
     for layer_idx, layer in enumerate(model.model.layers):
         assert isinstance(layer, Qwen2DecoderLayer)
         layer.self_attn = _replace_attention_module(
-            layer.self_attn,
-            Qwen2AttentionWrapper(config=model.config, layer_idx=layer_idx),
-            layer.self_attn.q_proj.weight,
+            current=layer.self_attn,
+            replacement=Qwen2AttentionWrapper(config=model.config, layer_idx=layer_idx),
+            reference_weight=layer.self_attn.q_proj.weight,
         )
 
 
@@ -44,9 +45,9 @@ def _wrap_qwen3_layers(model: Qwen3ForCausalLM) -> None:
     for layer_idx, layer in enumerate(model.model.layers):
         assert isinstance(layer, Qwen3DecoderLayer)
         layer.self_attn = _replace_attention_module(
-            layer.self_attn,
-            Qwen3AttentionWrapper(config=model.config, layer_idx=layer_idx),
-            layer.self_attn.q_proj.weight,
+            current=layer.self_attn,
+            replacement=Qwen3AttentionWrapper(config=model.config, layer_idx=layer_idx),
+            reference_weight=layer.self_attn.q_proj.weight,
         )
 
 
@@ -54,9 +55,9 @@ def _wrap_smollm3_layers(model: SmolLM3ForCausalLM) -> None:
     for layer_idx, layer in enumerate(model.model.layers):
         assert isinstance(layer, SmolLM3DecoderLayer)
         layer.self_attn = _replace_attention_module(
-            layer.self_attn,
-            SmolLM3AttentionWrapper(config=model.config, layer_idx=layer_idx),
-            layer.self_attn.q_proj.weight,
+            current=layer.self_attn,
+            replacement=SmolLM3AttentionWrapper(config=model.config, layer_idx=layer_idx),
+            reference_weight=layer.self_attn.q_proj.weight,
         )
 
 

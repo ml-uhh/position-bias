@@ -828,13 +828,13 @@ def test_alibi_attention_checkpoint_resume_parity(
         monkeypatch.setattr(empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object()))
         monkeypatch.setattr(
             "src.util.execution.load_wrapped_dataset",
-            lambda _cfg, _tok: list(dataset_items),
+            lambda _cfg, **_kw: list(dataset_items),
         )
         assert empirical_main.run_empirical(full_cfg, seed=42, checkpoint_every=1, no_resume=True)
 
         monkeypatch.setattr(
             "src.util.execution.load_wrapped_dataset",
-            lambda _cfg, _tok: _InterruptAfterFirst(dataset_items),
+            lambda _cfg, **_kw: _InterruptAfterFirst(dataset_items),
         )
         assert not empirical_main.run_empirical(
             resume_cfg,
@@ -846,7 +846,7 @@ def test_alibi_attention_checkpoint_resume_parity(
 
         monkeypatch.setattr(
             "src.util.execution.load_wrapped_dataset",
-            lambda _cfg, _tok: list(dataset_items),
+            lambda _cfg, **_kw: list(dataset_items),
         )
         assert empirical_main.run_empirical(
             resume_cfg,
@@ -982,7 +982,7 @@ def test_alibi_attention_rollout_invariance_and_monotonicity_render(tmp_path: Pa
         intervention_models=[],
         intervention_betas=(),
     )
-    render_monotonicity_table(render_cfg, results_dir, output_dir)
+    render_monotonicity_table(render_cfg, results_dir=results_dir, output_dir=output_dir)
     with (output_dir / "tables" / "monotonicity.csv").open(encoding="utf-8", newline="") as stream:
         table_rows = list(csv.DictReader(stream))
     assert len(table_rows) == 1

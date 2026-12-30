@@ -344,7 +344,7 @@ def _run_tiny_pipeline(
     output = tmp_path / "paper_outputs"
     monkeypatch.setattr(
         "src.util.execution.load_wrapped_dataset",
-        lambda _cfg, _tok: _sample_unbatched(),
+        lambda _cfg, **_kw: _sample_unbatched(),
     )
     icfg_path = tmp_path / "intervention.yaml"
     save_config(
@@ -764,8 +764,16 @@ def test_render_ignores_noncanonical_filenames(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    render_paper_outputs.render_monotonicity_table(config, results, output)
-    render_paper_outputs.render_intervention_tables(config, results, output)
+    render_paper_outputs.render_monotonicity_table(
+        config,
+        results_dir=results,
+        output_dir=output,
+    )
+    render_paper_outputs.render_intervention_tables(
+        config,
+        results_dir=results,
+        output_dir=output,
+    )
     assert not (output / "tables" / "monotonicity.csv").exists()
     assert not (output / "tables" / "intervention_deltas.csv").exists()
     assert not (output / "tables" / "intervention_stability.csv").exists()

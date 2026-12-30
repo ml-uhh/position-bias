@@ -247,7 +247,7 @@ def test_falcon_rw_style_beta_one_reproduces_unmodified_output() -> None:
 
     with torch.no_grad():
         baseline = model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False).logits
-        with BetaScale(model, 1.0):
+        with BetaScale(model, beta=1.0):
             scaled = model(
                 input_ids=input_ids,
                 attention_mask=attention_mask,
@@ -309,7 +309,7 @@ def test_bloom_beta_one_reproduces_unmodified_output() -> None:
 
     with torch.no_grad():
         baseline = model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False).logits
-        with BetaScale(model, 1.0):
+        with BetaScale(model, beta=1.0):
             scaled = model(
                 input_ids=input_ids,
                 attention_mask=attention_mask,
@@ -357,7 +357,7 @@ def test_bloom_beta_scales_dense_output_before_residual_add() -> None:
     handle.remove()
 
     scaled_captured: list[torch.Tensor] = []
-    with BetaScale(model, beta):
+    with BetaScale(model, beta=beta):
         handle = dense.register_forward_hook(capture_hook(scaled_captured))
         try:
             with torch.no_grad():
@@ -401,7 +401,7 @@ def test_mpt_attention_modules_and_beta_one() -> None:
     attention_mask = torch.ones(1, 6, dtype=torch.long)
     with torch.no_grad():
         baseline = model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False).logits
-        with BetaScale(model, 1.0):
+        with BetaScale(model, beta=1.0):
             scaled = model(
                 input_ids=input_ids,
                 attention_mask=attention_mask,
@@ -421,7 +421,7 @@ def test_qwen2_attention_modules_and_beta_one() -> None:
     attention_mask = torch.ones(1, 6, dtype=torch.long)
     with torch.no_grad():
         baseline = model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False).logits
-        with BetaScale(model, 1.0):
+        with BetaScale(model, beta=1.0):
             scaled = model(
                 input_ids=input_ids,
                 attention_mask=attention_mask,
@@ -441,7 +441,7 @@ def test_qwen3_attention_modules_and_beta_one() -> None:
     attention_mask = torch.ones(1, 6, dtype=torch.long)
     with torch.no_grad():
         baseline = model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False).logits
-        with BetaScale(model, 1.0):
+        with BetaScale(model, beta=1.0):
             scaled = model(
                 input_ids=input_ids,
                 attention_mask=attention_mask,
@@ -461,7 +461,7 @@ def test_smollm3_attention_modules_and_beta_one() -> None:
     attention_mask = torch.ones(1, 6, dtype=torch.long)
     with torch.no_grad():
         baseline = model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False).logits
-        with BetaScale(model, 1.0):
+        with BetaScale(model, beta=1.0):
             scaled = model(
                 input_ids=input_ids,
                 attention_mask=attention_mask,

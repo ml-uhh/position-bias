@@ -179,7 +179,8 @@ def test_rope_two_stage_forward_resume_and_cpu_rollout(  # noqa: C901, PLR0915
             empirical_main, "load_causal_lm", lambda _cfg, **_kw: (factory(), object())
         )
         monkeypatch.setattr(
-            "src.util.execution.load_wrapped_dataset", lambda _cfg, _tok: list(batches)
+            "src.util.execution.load_wrapped_dataset",
+            lambda _cfg, **_kw: list(batches),
         )
 
         # 1. Forward pass (4 paper schedules from 1 transport kernel per layer)
@@ -265,7 +266,7 @@ def test_rope_two_stage_forward_resume_and_cpu_rollout(  # noqa: C901, PLR0915
         )
         blankout_rows = evaluate_blankout_directory(
             blankout_dir,
-            paper_dir / "rollout_results.npz",
+            rollout_profiles=paper_dir / "rollout_results.npz",
         )
         assert len(blankout_rows) == 5
 
@@ -289,7 +290,7 @@ def test_rope_two_stage_forward_resume_and_cpu_rollout(  # noqa: C901, PLR0915
         resume_dir = resume_cfg.save_path / "forward"
         monkeypatch.setattr(
             "src.util.execution.load_wrapped_dataset",
-            lambda _cfg, _tok: InterruptAfterFirst(batches),
+            lambda _cfg, **_kw: InterruptAfterFirst(batches),
         )
         assert not empirical_main.run_empirical(
             resume_cfg,
@@ -300,7 +301,8 @@ def test_rope_two_stage_forward_resume_and_cpu_rollout(  # noqa: C901, PLR0915
         assert (resume_dir / "forward_checkpoint.pt").exists()
 
         monkeypatch.setattr(
-            "src.util.execution.load_wrapped_dataset", lambda _cfg, _tok: list(batches)
+            "src.util.execution.load_wrapped_dataset",
+            lambda _cfg, **_kw: list(batches),
         )
         assert empirical_main.run_empirical(
             resume_cfg,
@@ -473,7 +475,12 @@ def test_row_normalize_with_identity_and_load_eager_model(
         sequence_length=6,
         hf_model_config=HFModelConfig(model_id="tiny/qwen2"),
     )
-    model, tok = load_causal_lm(cfg, eager_attention=True, wrap_attention=True)
+    model, tok = load_causal_lm(
+        cfg,
+        eager_attention=True,
+        wrap_attention=True,
+        validate_architecture=False,
+    )
     assert tok.pad_token == "<eos>"
     assert captured["attn_implementation"] == "eager"
     assert captured["dtype"] is torch.bfloat16
@@ -530,7 +537,8 @@ def test_rope_rollout_config_and_mismatch_guards(
             empirical_main, "load_causal_lm", lambda _cfg, **_kw: (factory(), object())
         )
         monkeypatch.setattr(
-            "src.util.execution.load_wrapped_dataset", lambda _cfg, _tok: list(batches)
+            "src.util.execution.load_wrapped_dataset",
+            lambda _cfg, **_kw: list(batches),
         )
         empirical_main.main(
             config_path=eval_path,

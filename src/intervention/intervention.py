@@ -12,7 +12,7 @@ from src.util.logging import LoggerWrapper
 class BetaScale:
     """Scale each supported model's pre-residual attention branch output by `beta`."""
 
-    def __init__(self, model: PreTrainedModel, beta: float) -> None:
+    def __init__(self, model: PreTrainedModel, *, beta: float) -> None:
         """
         Prepare a beta-scaling intervention for `model`.
 

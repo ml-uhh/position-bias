@@ -170,7 +170,10 @@ def test_rope_kernel_only_matches_transport_and_monotonicity(
     run_dir = tmp_path / "results" / "fineweb-edu" / "256" / arch_name
 
     monkeypatch.setattr(empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object()))
-    monkeypatch.setattr("src.util.execution.load_wrapped_dataset", lambda _cfg, _tok: list(items))
+    monkeypatch.setattr(
+        "src.util.execution.load_wrapped_dataset",
+        lambda _cfg, **_kw: list(items),
+    )
 
     transport_cfg = EvalConfig(
         batch_size=1,
@@ -272,13 +275,13 @@ def test_rope_kernel_only_checkpoint_resume_parity(
         monkeypatch.setattr(empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object()))
         monkeypatch.setattr(
             "src.util.execution.load_wrapped_dataset",
-            lambda _cfg, _tok: list(items),
+            lambda _cfg, **_kw: list(items),
         )
         assert empirical_main.run_empirical(full_cfg, seed=42, checkpoint_every=1, no_resume=True)
 
         monkeypatch.setattr(
             "src.util.execution.load_wrapped_dataset",
-            lambda _cfg, _tok: _InterruptAfterFirst(items),
+            lambda _cfg, **_kw: _InterruptAfterFirst(items),
         )
         assert not empirical_main.run_empirical(
             resume_cfg,
@@ -290,7 +293,7 @@ def test_rope_kernel_only_checkpoint_resume_parity(
 
         monkeypatch.setattr(
             "src.util.execution.load_wrapped_dataset",
-            lambda _cfg, _tok: list(items),
+            lambda _cfg, **_kw: list(items),
         )
         assert empirical_main.run_empirical(
             resume_cfg,
@@ -365,7 +368,7 @@ def test_render_monotonicity_table_reads_canonical_path(tmp_path: Path) -> None:
         intervention_models=[],
         intervention_betas=(),
     )
-    render_monotonicity_table(render_cfg, results_dir, output_dir)
+    render_monotonicity_table(render_cfg, results_dir=results_dir, output_dir=output_dir)
 
     with (output_dir / "tables" / "monotonicity.csv").open(encoding="utf-8", newline="") as stream:
         rows = {row["model"]: row for row in csv.DictReader(stream)}

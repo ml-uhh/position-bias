@@ -91,7 +91,10 @@ def _setup_blankout_fixture(
         for i in range(4)
     ]
     monkeypatch.setattr(empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object()))
-    monkeypatch.setattr("src.util.execution.load_wrapped_dataset", lambda _cfg, _tok: list(samples))
+    monkeypatch.setattr(
+        "src.util.execution.load_wrapped_dataset",
+        lambda _cfg, **_kw: list(samples),
+    )
     return eval_cfg, rollout_npz
 
 
@@ -109,10 +112,16 @@ def test_blankout_batching_fixed_target_and_manual_scores() -> None:
     ids = torch.arange(7)[None]
     mask = torch.ones_like(ids)
     small, target, z0 = empirical_blankout.blankout_profile(
-        cast("Any", model), ids, mask, position_batch_size=1
+        cast("Any", model),
+        input_ids=ids,
+        attention_mask=mask,
+        position_batch_size=1,
     )
     batched, t2, z2 = empirical_blankout.blankout_profile(
-        cast("Any", model), ids, mask, position_batch_size=3
+        cast("Any", model),
+        input_ids=ids,
+        attention_mask=mask,
+        position_batch_size=3,
     )
     torch.testing.assert_close(small, batched, atol=2e-6, rtol=2e-6)
     assert target == t2
@@ -123,7 +132,10 @@ def test_blankout_batching_fixed_target_and_manual_scores() -> None:
         expected = abs(z0 - float(model(emb).logits[0, -1, target].detach()))
         assert float(small[j]) == pytest.approx(expected, abs=1e-5)
     gradient = empirical_blankout.probability_gradient(
-        cast("Any", model), ids, mask, target=target
+        cast("Any", model),
+        input_ids=ids,
+        attention_mask=mask,
+        target=target,
     )
     assert tuple(gradient.shape) == (7,)
     assert float(gradient.sum()) > 0

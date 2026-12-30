@@ -44,6 +44,7 @@ RopeAttentionWrapper = Qwen2AttentionWrapper | Qwen3AttentionWrapper | SmolLM3At
 
 def _collect_layers[BlockT: nn.Module](
     raw_blocks: Iterable[nn.Module],
+    *,
     block_type: type[BlockT],
     extract_attention: Callable[[BlockT], nn.Module],
 ) -> tuple[list[nn.Module], list[nn.Module]]:
@@ -64,7 +65,11 @@ def architecture_layers(model: nn.Module) -> tuple[list[nn.Module], list[nn.Modu
     """
     match model:
         case MptForCausalLM():
-            return _collect_layers(model.transformer.blocks, MptBlock, lambda block: block.attn)
+            return _collect_layers(
+                model.transformer.blocks,
+                block_type=MptBlock,
+                extract_attention=lambda block: block.attn,
+            )
         case FalconForCausalLM():
             if model.config.new_decoder_architecture or model.config.parallel_attn:
                 raise NotImplementedError(
@@ -72,8 +77,8 @@ def architecture_layers(model: nn.Module) -> tuple[list[nn.Module], list[nn.Modu
                 )
             return _collect_layers(
                 model.transformer.h,
-                FalconDecoderLayer,
-                lambda layer: layer.self_attention,
+                block_type=FalconDecoderLayer,
+                extract_attention=lambda layer: layer.self_attention,
             )
         case BloomForCausalLM():
             if model.config.pretraining_tp > 1 and model.config.slow_but_exact:
@@ -82,26 +87,26 @@ def architecture_layers(model: nn.Module) -> tuple[list[nn.Module], list[nn.Modu
                 )
             return _collect_layers(
                 model.transformer.h,
-                BloomBlock,
-                lambda block: block.self_attention.dense,
+                block_type=BloomBlock,
+                extract_attention=lambda block: block.self_attention.dense,
             )
         case Qwen2ForCausalLM():
             return _collect_layers(
                 model.model.layers,
-                Qwen2DecoderLayer,
-                lambda layer: layer.self_attn,
+                block_type=Qwen2DecoderLayer,
+                extract_attention=lambda layer: layer.self_attn,
             )
         case Qwen3ForCausalLM():
             return _collect_layers(
                 model.model.layers,
-                Qwen3DecoderLayer,
-                lambda layer: layer.self_attn,
+                block_type=Qwen3DecoderLayer,
+                extract_attention=lambda layer: layer.self_attn,
             )
         case SmolLM3ForCausalLM():
             return _collect_layers(
                 model.model.layers,
-                SmolLM3DecoderLayer,
-                lambda layer: layer.self_attn,
+                block_type=SmolLM3DecoderLayer,
+                extract_attention=lambda layer: layer.self_attn,
             )
         case _:
             raise TypeError(f"Unsupported model architecture: {type(model).__name__}.")
@@ -209,9 +214,9 @@ def attention_branch_modules(model: nn.Module) -> list[nn.Module]:
 def load_causal_lm(
     eval_config: "EvalConfig",
     *,
-    eager_attention: bool = False,
-    wrap_attention: bool = False,
-    validate_architecture: bool = False,
+    eager_attention: bool,
+    wrap_attention: bool,
+    validate_architecture: bool,
 ) -> tuple[PreTrainedModel, PreTrainedTokenizer]:
     """Load an eval-mode causal LM and tokenizer from an `EvalConfig`."""
     model_config = eval_config.hf_model_config

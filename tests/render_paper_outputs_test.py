@@ -335,7 +335,11 @@ def test_render_paper_outputs_dotted_model_profile_filename(tmp_path: Path) -> N
         lambda_ci95_norm_shapley=np.array([0.02, 0.03]),
     )
 
-    render_paper_outputs.render_profiles_and_lambdas(config, results, output)
+    render_paper_outputs.render_profiles_and_lambdas(
+        config,
+        results_dir=results,
+        output_dir=output,
+    )
     plt.close("all")
 
     assert (output / "figures" / "profiles" / "qwen2.5-7b_fineweb-edu_256.pdf").exists()

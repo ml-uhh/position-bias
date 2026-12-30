@@ -88,6 +88,7 @@ def intervention_is_complete(
 
 def capture_branch_statistics(
     model: PreTrainedModel,
+    *,
     input_ids: Int[Tensor, "1 sequence_length"],
     attention_mask: Int[Tensor, "1 sequence_length"],
 ) -> Float[Tensor, "layers 3"]:
@@ -118,7 +119,7 @@ def process_beta_prompt(
     inputs_embeds: Float[Tensor, "1 sequence_length hidden"] = embed(device_ids).detach()
     inputs_embeds.requires_grad = True
 
-    with BetaScale(model, beta), GradientMemoryScope(model):
+    with BetaScale(model, beta=beta), GradientMemoryScope(model):
         outputs = model(inputs_embeds=inputs_embeds, attention_mask=device_mask, use_cache=False)
         final_logits: Float[Tensor, " vocab"] = outputs.logits[0, -1, :].float()
         probs: Float[Tensor, " vocab"] = torch.softmax(final_logits, dim=-1)
@@ -204,7 +205,13 @@ def _measure_baseline_from_existing_manifest(
     for index in tqdm(range(start_idx, num_prompts), initial=start_idx, total=num_prompts, desc="Baseline branch stats"):
         input_ids = einops.rearrange(input_ids_all[index], "seq -> 1 seq").to(device)
         attention_mask = einops.rearrange(attention_mask_all[index], "seq -> 1 seq").to(device)
-        statistics_list.append(capture_branch_statistics(model, input_ids, attention_mask))
+        statistics_list.append(
+            capture_branch_statistics(
+                model,
+                input_ids=input_ids,
+                attention_mask=attention_mask,
+            ),
+        )
         done = index + 1
         if checkpoint_every and done % checkpoint_every == 0:
             atomic_torch_save({"signature": signature, "statistics": statistics_list}, checkpoint_path)
@@ -424,8 +431,8 @@ def _ensure_manifest_and_branch_stats(
 
 def _run_beta_condition(
     model: PreTrainedModel,
-    manifest_data: dict[str, Any],
     *,
+    manifest_data: dict[str, Any],
     beta: float,
     output_dir: Path,
     eval_config: EvalConfig,
@@ -602,7 +609,7 @@ def run_intervention_measurement(
     for beta_value in intervention_config.betas:
         completed = _run_beta_condition(
             model,
-            manifest_data,
+            manifest_data=manifest_data,
             beta=beta_value,
             output_dir=output_dir / f"beta_{beta_value}",
             eval_config=eval_config,
