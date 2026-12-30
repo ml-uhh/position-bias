@@ -57,6 +57,7 @@
     <nav aria-label="Research">
       <a href="https://arxiv.org/abs/2602.16837"><span>Read the </span>paper<svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
       <a href="https://github.com/ml-uhh/position-bias"><span>Explore the </span>code<svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
+      <button type="button" class="cite-open">Cite</button>
     </nav>
   </header>
   <main>
@@ -66,7 +67,7 @@
         <p class="authors"><a href="https://geranium12.github.io/">Hanna Herasimchyk</a>, <a href="https://robinlabryga.github.io/">Robin Labryga</a>,<br> <a href="https://tomo61098.github.io/">Tomislav Prusina</a> &amp; <a href="https://laue.ai">Sören Laue</a></p>
         <p class="affiliation">University of Hamburg</p>
         <p class="lead">A Transformer can give the same information different weight depending on where it appears in a prompt.</p>
-        <p>When a model makes less use of information in the middle than at either end, we call it <em>Lost in the Middle</em>. Part of this bias can arise from the architecture itself.</p>
+        <p>When a model makes less use of information in the middle than at either end, the effect is known as <em>Lost in the Middle</em>. Part of this bias can arise from the architecture itself.</p>
         <a class="cta" href="#animation">Explore the rollout<svg class="icon" aria-hidden="true"><use href="#down"/></svg></a>
       </div>
       <figure class="illustration">
@@ -98,8 +99,8 @@
     <section id="animation" class="experiment" aria-labelledby="animation-title">
       <div class="wrap">
         <div class="section-head">
-          <h2 id="animation-title">Same architecture.<br> Three mixing rules.</h2>
-          <p>Play through 36 layers to see where each rule concentrates influence. The fourth panel shows the full model’s measured influence throughout. At the final layer, the same curve appears over each prediction as a dashed line.</p>
+          <h2 id="animation-title">Only adaptive residual aligns with the real model</h2>
+          <p>Play through 36 layers to see where each rollout concentrates influence. The fourth panel shows the full model’s measured influence throughout. At the final layer, the same curve appears over each prediction as a dashed line.</p>
         </div>
         <div class="figure-line"><strong>Falcon-RW-7B · ALiBi</strong><span>FineWeb-Edu · 256 tokens</span></div>
         <div class="interactive" hidden>
@@ -115,11 +116,11 @@
         </div>
         <div class="fallback">
           <img src="rollout-final.png" width="1320" height="520" alt="At the last layer, both baselines concentrate on the first token. Adaptive mixing retains influence at both ends.">
-          <p>Final profile distances are 0.66 for attention only, 0.63 for fixed residual mixing and 0.03 for adaptive mixing. <a href="rollout-animation.gif">Watch the rollout as a GIF</a> or <a href="index.html#animation">reload the interactive figure</a>.</p>
+          <p>Final agreement with measured influence is 0.34 for attention only, 0.37 for fixed residual mixing and 0.97 for adaptive mixing. <a href="rollout-animation.gif">Watch the rollout as a GIF</a> or <a href="index.html#animation">reload the interactive figure</a>.</p>
         </div>
         <details class="note"><summary>How to read the graphs</summary>
           <p>Each line distributes 100% of the influence over 256 input positions. The vertical axes adjust separately to reveal the shapes. Use a shared linear or log scale to compare heights directly. We measured influence only at the final layer, so the fourth panel stays fixed during playback.</p>
-          <p>Profile distance is the normalized Wasserstein distance between each prediction and the measurement. It measures how far influence would have to move, on average, to make the two distributions match. Zero means an exact match. One means moving all the influence from one end to the other.</p>
+          <p>Agreement with measured is one minus the normalized Wasserstein distance between each prediction and the measurement, which measures how far influence would have to move on average to make the two distributions match. One means an exact match. Zero means moving all the influence from one end to the other.</p>
         </details>
       </div>
     </section>
@@ -140,7 +141,7 @@
       <div class="wrap">
         <div class="section-head">
           <h2 id="rope-title">Does the pattern hold with RoPE?</h2>
-          <p>ALiBi adds a distance penalty to attention scores. Rotary position embeddings (RoPE) encode position by rotating queries and keys. Compare the final predictions with measured influence across ten models from the paper.</p>
+          <p>ALiBi adds a distance penalty to attention scores. Rotary position embeddings (RoPE) encode position by rotating queries and keys. Compare the final predictions with measured influence across the five RoPE and five ALiBi models from the paper.</p>
         </div>
         <div class="interactive" hidden>
           <div class="figure-line"><label>Model <select id="rope-model"></select></label><span id="model-meta">RoPE · FineWeb-Edu · 256 tokens</span></div>
@@ -148,7 +149,7 @@
           <p class="sr" role="status" id="model-status"></p>
         </div>
         <div class="fallback">
-          <p>For Qwen3-8B-Base the final distances are 0.58 for attention only, 0.57 for fixed residual mixing and 0.09 for adaptive mixing. <a href="index.html#rope">Reload the comparison</a> or <a href="https://github.com/ml-uhh/position-bias#representative-rope-profile-qwen3-8b-base">see the static profiles</a>.</p>
+          <p>For Qwen3-8B-Base, final agreement with measured influence is 0.42 for attention only, 0.43 for fixed residual mixing and 0.91 for adaptive mixing. <a href="index.html#rope">Reload the comparison</a> or <a href="https://github.com/ml-uhh/position-bias#representative-rope-profile-qwen3-8b-base">see the static profiles</a>.</p>
         </div>
         <details class="note"><summary>How we isolate position from content</summary>
           <p>For ALiBi, we set the content logits to zero and keep the positional slopes. With RoPE, removing the content logits would remove the positional signal too. We instead average forward contributions across the corpus, including the value and output projections that determine what attention writes into the model.</p>
@@ -159,8 +160,9 @@
     <section class="wrap spread results" aria-labelledby="results-title">
       <h2 id="results-title">Across ten models and three corpora</h2>
       <div class="copy">
-        <p>Adaptive mixing reduced the average distance to measured influence by <strong>about 85%</strong> compared with either baseline. Across the 30 model–dataset settings, the mean distance was <strong>0.62</strong> for attention only, <strong>0.60</strong> for fixed residual mixing and <strong>0.09</strong> for adaptive mixing.</p>
+        <p>Across the 30 model–dataset settings, mean agreement with measured influence reached <strong>0.91</strong> for adaptive mixing, compared with <strong>0.38</strong> for attention only and <strong>0.40</strong> for fixed residual mixing. That corresponds to reducing the mean Wasserstein distance from <strong>0.62</strong> and <strong>0.60</strong> to <strong>0.09</strong>, a drop of <strong>about 85%</strong>.</p>
         <p>We used input gradients to measure how much each position influences the next prediction. These profiles often show the pattern associated with Lost in the Middle, with stronger influence at the beginning and end. Task accuracy is a separate question.</p>
+        <p>The same pattern holds at 2,048 tokens and under token blank-out measurements.</p>
       </div>
     </section>
   </main>
@@ -168,7 +170,7 @@
   <footer>
     <div class="wrap">
       <a class="paper-title" href="https://arxiv.org/abs/2602.16837">A Structural Theory of Position Bias in Transformers<svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
-      <nav aria-label="Research materials"><a href="https://arxiv.org/abs/2602.16837">Paper</a><a href="https://github.com/ml-uhh/position-bias">Code</a><button type="button" id="cite-open">Cite</button></nav>
+      <nav aria-label="Research materials"><a href="https://arxiv.org/abs/2602.16837">Paper</a><a href="https://github.com/ml-uhh/position-bias">Code</a><button type="button" class="cite-open">Cite</button></nav>
     </div>
   </footer>
   <dialog class="cite-dialog" id="cite-dialog" aria-labelledby="cite-title">

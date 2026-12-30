@@ -96,7 +96,7 @@ function comparison(root, n) {
     '<button type="button" data-scale="linear" aria-pressed="false">Linear</button>' +
     '<button type="button" data-scale="log" aria-pressed="false">Log</button></div></div>' +
     '<div class="panels"></div><div class="reading"><span></span>' +
-    '<span>Smaller distances mean closer agreement.</span></div>' +
+    '<span>Agreement ranges from 0 to 1 (exact match).</span></div>' +
     '<details class="inspect"><summary>Inspect a token</summary><div class="inspector">' +
     '<label for="' + id + '">Position <span></span></label>' +
     '<input type="range" min="1" max="' + n + '" value="' + n/2 + '" id="' + id + '">' +
@@ -120,14 +120,16 @@ function comparison(root, n) {
     panel.className = 'panel ' + key;
     panel.innerHTML = '<div class="panel-head"><span class="role">' + role + '</span><h3>' + name + '</h3></div>' +
       '<p class="gloss">' + gloss + '</p><svg role="img"></svg>' +
-      (reference ? '<p class="metric"><span>Reference</span><b>Final layer</b></p>' :
-        '<p class="metric"><span>Distance</span><strong></strong></p>') +
+      (reference ? '<p class="metric metric-note"><span>Final layer</span></p>' :
+        '<div class="metric"><div class="metric-row"><span>Agreement with measured</span><strong></strong></div>' +
+        '<div class="meter" aria-hidden="true"><span class="meter-fill"></span></div></div>') +
       '<span class="tip" hidden></span>';
     root.querySelector('.panels').append(panel);
     const svg = panel.querySelector('svg');
     const tip = panel.querySelector('.tip');
-    const metric = panel.querySelector('.metric strong');
-    const refLabel = reference ? panel.querySelector('.metric span') : null;
+    const metricBox = panel.querySelector('.metric');
+    const metric = reference ? null : metricBox.querySelector('strong');
+    const meterFill = reference ? null : metricBox.querySelector('.meter-fill');
     let left, right, X, Y, bottom, lastScale = null;
     function draw(mode, sharedMax) {
       const profile = profiles[key];
@@ -162,11 +164,14 @@ function comparison(root, n) {
         '<g class="cursor" visibility="hidden"><path class="guide"/><circle class="point" r="4"/></g>';
       if (reference) {
         panel.classList.toggle('waiting', !distances);
-        refLabel.textContent = distances ? 'Reference' : 'Target';
         return;
       }
-      metric.textContent = distances ? distances[key].toFixed(2) : 'At final layer';
-      metric.classList.toggle('pending', !distances);
+      const a = distances ? Math.min(1, Math.max(0, 1 - distances[key])) : null;
+      metricBox.classList.toggle('pending', a === null);
+      metric.textContent = a !== null ? a.toFixed(2) : '—';
+      if (a === null) metric.setAttribute('aria-label', 'evaluated at final layer');
+      else metric.removeAttribute('aria-label');
+      meterFill.style.width = a !== null ? (a * 100).toFixed(1) + '%' : '0%';
     }
     function mark(i, hovering) {
       const cursor = svg.querySelector('.cursor');
@@ -248,6 +253,7 @@ function animateFalcon(data) {
   const finalBtn = $('#final');
   const status = $('#announcement');
   const note = $('#frame-note');
+  $('#falcon').insertBefore(note, $('#falcon .inspect'));
   let timer = null;
   function show(layer) {
     const final = layer === data.depth;
@@ -260,7 +266,7 @@ function animateFalcon(data) {
     update(current, final ? data.w1 : null);
     note.textContent = layer === 0
       ? 'Before any mixing, all influence starts at the last token.'
-      : `The first quarter of the prompt receives ${regionShare(current.attention, 0, .25)} of the influence with attention only, ${regionShare(current.fixed, 0, .25)} with fixed mixing and ${regionShare(current.adaptive, 0, .25)} with adaptive mixing. The last quarter retains ${regionShare(current.attention, .75, 1)}, ${regionShare(current.fixed, .75, 1)} and ${regionShare(current.adaptive, .75, 1)}.${final ? ` We measured ${regionShare(data.measured, 0, .25)} in the first quarter and ${regionShare(data.measured, .75, 1)} in the last.` : ''}`;
+      : `The first quarter of the prompt receives ${regionShare(current.attention, 0, .25)} of the influence with attention only, ${regionShare(current.fixed, 0, .25)} with fixed mixing and ${regionShare(current.adaptive, 0, .25)} with adaptive mixing. The last quarter retains ${regionShare(current.attention, .75, 1)}, ${regionShare(current.fixed, .75, 1)} and ${regionShare(current.adaptive, .75, 1)}, respectively.${final ? ` We measured ${regionShare(data.measured, 0, .25)} in the first quarter and ${regionShare(data.measured, .75, 1)} in the last.` : ''}`;
     play.querySelector('span').textContent = timer !== null ? 'Pause' : layer && !final ? 'Resume' : 'Play layers';
     play.querySelector('use').setAttribute('href', timer !== null ? '#pause-icon' : '#play-icon');
   }
@@ -312,8 +318,8 @@ function compareModels(data) {
     const model = data.models[Number(select.value)];
     update(model.profiles, model.w1);
     meta.textContent = model.encoding + ' · FineWeb-Edu · ' + data.n + ' tokens';
-    $('#model-status').textContent = model.name + ' (' + model.encoding + '). Distances. ' +
-      methods.map(([k,label]) => label + ' ' + model.w1[k].toFixed(2)).join(', ');
+    $('#model-status').textContent = model.name + ' (' + model.encoding + '). Agreement with measured: ' +
+      methods.map(([k,label]) => label + ' ' + (1 - model.w1[k]).toFixed(2)).join(', ');
   };
   select.onchange();
 }
@@ -337,12 +343,12 @@ if (window.POSITION_BIAS_DATA) {
 }
 
 const citeDialog = $('#cite-dialog');
-const citeOpen = $('#cite-open');
+const citeOpens = [...document.querySelectorAll('.cite-open')];
 const citeClose = $('#cite-close');
 const copyBib = $('#copy-bib');
-if (citeDialog && citeOpen) {
+if (citeDialog && citeOpens.length) {
   let resetTimer = null;
-  citeOpen.onclick = () => citeDialog.showModal();
+  citeOpens.forEach(btn => { btn.onclick = () => citeDialog.showModal(); });
   if (citeClose) citeClose.onclick = () => citeDialog.close();
   citeDialog.onclick = (e) => { if (e.target === citeDialog) citeDialog.close(); };
   citeDialog.addEventListener('close', () => {

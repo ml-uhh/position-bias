@@ -35,6 +35,7 @@ GREEN = "#006954"
 SOFT = "#445f5b"
 LINE = "#c8d6cf"
 RULE = "#b9ccc2"
+METER_BG = "#cfddd5"
 GRID = "#b6c9bf"
 BLUE = "#22618d"
 OCHRE = "#985411"
@@ -128,7 +129,7 @@ def draw_hline(fig, fig_w, fig_h, x0, x1, y, color=RULE, lw_px=1.0, zorder=2, al
     fig.add_artist(line)
 
 
-def draw_vline(fig, fig_w, fig_h, x, y0, y1, color=RULE, lw_px=1.0, zorder=2):
+def draw_vline(fig, fig_w, fig_h, x, y0, y1, color=RULE, lw_px=1.0, zorder=2, alpha=1.0):
     line = plt.Line2D(
         [x / fig_w, x / fig_w],
         [y0 / fig_h, y1 / fig_h],
@@ -137,6 +138,7 @@ def draw_vline(fig, fig_w, fig_h, x, y0, y1, color=RULE, lw_px=1.0, zorder=2):
         linewidth=pt(lw_px),
         solid_capstyle="butt",
         zorder=zorder,
+        alpha=alpha,
     )
     fig.add_artist(line)
 
@@ -266,6 +268,8 @@ def draw_panels(
     y_xlabel,
     y_metric_rule,
     y_metric,
+    y_meter: float,
+    meter_h: float,
     y_div_bottom,
     y_div_top,
     y_label_pad,
@@ -394,15 +398,43 @@ def draw_panels(
 
         draw_hline(fig, fig_w, fig_h, px0, px1, y_metric_rule, color=RULE, lw_px=1.0, alpha=panel_alpha)
         if is_ref:
-            ref_label = "Reference" if is_final else "Target"
-            fig.text(px0 / fig_w, y_metric / fig_h, ref_label, fontproperties=fp(FONT_SANS_REG, metric_label_px), color=SOFT, va="center", ha="left", alpha=panel_alpha)
-            fig.text(px1 / fig_w, y_metric / fig_h, "Final layer", fontproperties=fp(FONT_SANS_SEMI, ref_value_px), color=MEASURED, va="center", ha="right", alpha=panel_alpha)
+            fig.text(px0 / fig_w, y_metric / fig_h, "Final layer", fontproperties=fp(FONT_SANS_REG, metric_label_px), color=SOFT, va="center", ha="left", alpha=panel_alpha)
         else:
-            fig.text(px0 / fig_w, y_metric / fig_h, "Distance", fontproperties=fp(FONT_SANS_REG, metric_label_px), color=SOFT, va="center", ha="left")
+            metric_alpha = 1.0 if is_final else 0.55
+            fig.text(px0 / fig_w, y_metric / fig_h, "Agreement with measured", fontproperties=fp(FONT_SANS_REG, metric_label_px), color=SOFT, va="center", ha="left", alpha=metric_alpha)
+            agree = min(1.0, max(0.0, 1.0 - float(w1[key]))) if is_final else 0.0
             if is_final:
-                fig.text(px1 / fig_w, y_metric / fig_h, f"{w1[key]:.2f}", fontproperties=fp(FONT_SANS_BOLD, metric_value_px), color=color, va="center", ha="right")
+                fig.text(px1 / fig_w, y_metric / fig_h, f"{agree:.2f}", fontproperties=fp(FONT_SANS_BOLD, metric_value_px), color=color, va="center", ha="right")
             else:
-                fig.text(px1 / fig_w, y_metric / fig_h, "At final layer", fontproperties=fp(FONT_SANS_MED, ref_value_px), color=color, va="center", ha="right")
+                fig.text(px1 / fig_w, y_metric / fig_h, "—", fontproperties=fp(FONT_SANS_MED, metric_value_px), color=SOFT, va="center", ha="right", alpha=metric_alpha)
+            ax_meter = fig.add_axes([px0 / fig_w, y_meter / fig_h, panel_w / fig_w, meter_h / fig_h])
+            ax_meter.set_facecolor("none")
+            ax_meter.set_xlim(0, panel_w)
+            ax_meter.set_ylim(0, meter_h)
+            ax_meter.axis("off")
+            ax_meter.add_patch(
+                FancyBboxPatch(
+                    (0, 0),
+                    panel_w,
+                    meter_h,
+                    boxstyle=f"round,pad=0,rounding_size={meter_h / 2.0}",
+                    facecolor=METER_BG,
+                    edgecolor="none",
+                    alpha=metric_alpha,
+                )
+            )
+            if is_final:
+                fill_w = max(meter_h, panel_w * agree)
+                ax_meter.add_patch(
+                    FancyBboxPatch(
+                        (0, 0),
+                        fill_w,
+                        meter_h,
+                        boxstyle=f"round,pad=0,rounding_size={meter_h / 2.0}",
+                        facecolor=color,
+                        edgecolor="none",
+                    )
+                )
 
 
 def save_optimized_png(fig, out_path: Path) -> tuple[tuple[int, int], int]:
@@ -458,8 +490,10 @@ def build_rollout_figure(
         plot_bottom=119.0,
         plot_h=190.0,
         y_xlabel=95.0,
-        y_metric_rule=81.0,
-        y_metric=58.0,
+        y_metric_rule=83.0,
+        y_metric=64.0,
+        y_meter=46.5,
+        meter_h=5.0,
         y_div_bottom=41.0,
         y_div_top=400.0,
         y_label_pad=45.0,
@@ -467,8 +501,8 @@ def build_rollout_figure(
         title_px=21.0,
         gloss_px=14.5,
         tick_px=13.5,
-        metric_label_px=15.5,
-        metric_value_px=21.0,
+        metric_label_px=14.0,
+        metric_value_px=20.0,
         ref_value_px=15.5,
         line_px=2.3,
         dash_px=1.45,
@@ -479,7 +513,7 @@ def build_rollout_figure(
     draw_hline(fig, w, h, pad_x, w - pad_x, 38.0, color=RULE, lw_px=1.0)
     scale_label = "Shared log scale (0–100%)" if log_scale else "Separate linear scales per panel"
     fig.text(pad_x / w, 20.0 / h, f"Influence by input position · {scale_label}", fontproperties=fp(FONT_SANS_REG, 14.0), color=SOFT, va="center", ha="left")
-    fig.text((w - pad_x) / w, 20.0 / h, "Smaller distances mean closer agreement.", fontproperties=fp(FONT_SANS_REG, 14.0), color=SOFT, va="center", ha="right")
+    fig.text((w - pad_x) / w, 20.0 / h, "Agreement ranges from 0 to 1 (exact match).", fontproperties=fp(FONT_SANS_REG, 14.0), color=SOFT, va="center", ha="right")
     return fig
 
 
@@ -667,8 +701,10 @@ def render_og_card(n: int, depth: int, profiles: dict[str, np.ndarray], w1: dict
         plot_bottom=116.0,
         plot_h=153.0,
         y_xlabel=94.0,
-        y_metric_rule=80.0,
-        y_metric=58.0,
+        y_metric_rule=82.0,
+        y_metric=64.0,
+        y_meter=46.5,
+        meter_h=4.5,
         y_div_bottom=43.0,
         y_div_top=331.0,
         y_label_pad=41.0,
@@ -676,8 +712,8 @@ def render_og_card(n: int, depth: int, profiles: dict[str, np.ndarray], w1: dict
         title_px=18.5,
         gloss_px=13.0,
         tick_px=12.5,
-        metric_label_px=14.0,
-        metric_value_px=19.0,
+        metric_label_px=13.0,
+        metric_value_px=18.5,
         ref_value_px=14.5,
         line_px=2.2,
         dash_px=1.4,
@@ -685,7 +721,7 @@ def render_og_card(n: int, depth: int, profiles: dict[str, np.ndarray], w1: dict
 
     draw_hline(fig, w, h, pad_x, w - pad_x, 38.0, color=RULE, lw_px=1.0)
     fig.text(pad_x / w, 20.0 / h, "Influence by input position · Separate linear scales per panel", fontproperties=fp(FONT_SANS_REG, 13.0), color=SOFT, va="center", ha="left")
-    fig.text((w - pad_x) / w, 20.0 / h, "Smaller distances mean closer agreement.", fontproperties=fp(FONT_SANS_REG, 13.0), color=SOFT, va="center", ha="right")
+    fig.text((w - pad_x) / w, 20.0 / h, "Agreement ranges from 0 to 1 (exact match).", fontproperties=fp(FONT_SANS_REG, 13.0), color=SOFT, va="center", ha="right")
 
     return save_optimized_png(fig, OUT_OG)
 
