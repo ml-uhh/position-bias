@@ -183,11 +183,11 @@ intervention semantics without downloading model weights.
 ## Citation
 
 ```bibtex
-@article{herasimchyk2026structural,
-  title   = {A Structural Theory of Position Bias in Transformers},
-  author  = {Herasimchyk, Hanna and Labryga, Robin and Prusina, Tomislav and Laue, Sören},
-  journal = {arXiv preprint arXiv:2602.16837},
-  year    = {2026}
+@inproceedings{herasimchyk2027positionbias,
+  title     = {A Structural Theory of Position Bias in Transformers},
+  author    = {Herasimchyk, Hanna and Labryga, Robin and Prusina, Tomislav and Laue, Sören},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2027}
 }
 ```
 
