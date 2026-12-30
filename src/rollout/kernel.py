@@ -69,7 +69,13 @@ class MeasuredHeadKernelConfig(BaseKernelConfig):
 
     @pydantic.model_validator(mode="after")
     def validate_head_weights(self) -> "MeasuredHeadKernelConfig":
-        """Validate optional head-weight shapes and positivity."""
+        """
+        Validate optional head-weight shapes and positivity.
+
+        Returns:
+            Validated `MeasuredHeadKernelConfig` instance.
+
+        """
         if self.head_weights is None:
             return self
         if len(self.head_weights) == 0:

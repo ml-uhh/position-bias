@@ -33,7 +33,13 @@ class AttentionConfig(pydantic.BaseModel):
 
     @pydantic.model_validator(mode="after")
     def validate_heads(self) -> "AttentionConfig":
-        """Validate ALiBi slopes and optional head-weight shapes."""
+        """
+        Validate ALiBi slopes and optional head-weight shapes.
+
+        Returns:
+            Validated `AttentionConfig` instance.
+
+        """
         if len(self.alibi_slopes) == 0:
             raise ValueError("alibi_slopes must be non-empty")
         first_width = len(self.alibi_slopes[0])

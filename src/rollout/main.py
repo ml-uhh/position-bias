@@ -95,7 +95,13 @@ class RolloutConfig(pydantic.BaseModel):
 
     @pydantic.model_validator(mode="after")
     def validate_layer_counts(self) -> "RolloutConfig":
-        """Validate kernel layer dimensions against `num_layers`."""
+        """
+        Validate kernel layer dimensions against `num_layers`.
+
+        Returns:
+            Validated `RolloutConfig` instance.
+
+        """
         match self.kernel_config:
             case AlibiKernelConfig():
                 if len(self.kernel_config.attention_config.alibi_slopes) not in (
@@ -650,7 +656,21 @@ def evaluate_command(
         ),
     ] = -1,
 ) -> None:
-    """Evaluate corpus rollouts on CPU for ALiBi or RoPE models with one canonical schema."""
+    """
+    Evaluate corpus rollouts on CPU for ALiBi or RoPE models with one canonical schema.
+
+    Args:
+        rollout_config: Optional `RolloutConfig` YAML path defining ALiBi or RoPE kernel settings.
+        run_dir: Optional canonical run directory containing `forward/` and `attribution/`.
+        forward_stats: Optional override path to `forward_stats.npz`.
+        attention_kernel: Optional saved `.npy` or `.npz` kernel file overriding `rollout_config`.
+        kernel_key: Array key used when loading kernels from an NPZ archive.
+        measured_profile: Optional override path to a measured influence profile `.npy` file.
+        output_dir: Optional override destination directory for rollout outputs.
+        approximation_only: Whether to emit approximation-ladder outputs only.
+        layer: Layer index selected when `measured_profile` is two-dimensional.
+
+    """
     config = (
         load_config(rollout_config, RolloutConfig)
         if rollout_config is not None
@@ -737,7 +757,14 @@ def standalone_command(
         typer.Option("--save-dir", help="Output directory overriding config.save_dir."),
     ] = None,
 ) -> None:
-    """Compute a standalone theoretical rollout matrix, per-layer distributions, and plots."""
+    """
+    Compute a standalone theoretical rollout matrix, per-layer distributions, and plots.
+
+    Args:
+        config_file: Path to a `RolloutConfig` YAML file.
+        save_dir: Optional output directory overriding `config.save_dir`.
+
+    """
     config = load_config(config_file, RolloutConfig)
     LoggerWrapper.initialize(config.logging_config, is_main_process=True)
     resolved_save_dir = save_dir if save_dir is not None else config.save_dir
@@ -815,7 +842,17 @@ def monotonicity_command(
         ),
     ] = None,
 ) -> None:
-    """Report stochastic-monotonicity violations for saved or configured layer kernels."""
+    """
+    Report stochastic-monotonicity violations for saved or configured layer kernels.
+
+    Args:
+        profiles: Optional NPZ or NPY file containing transport kernels.
+        rollout_config: Optional `RolloutConfig` YAML file defining layer kernels.
+        kernel_key: NPZ array key for unmixed transport kernels.
+        threshold: Tolerance threshold for monotonicity violations.
+        output: Optional CSV path receiving per-layer and aggregate rows.
+
+    """
     if (profiles is None) == (rollout_config is None):
         raise ValueError("Provide exactly one of --profiles or --rollout-config")
     if profiles is not None:

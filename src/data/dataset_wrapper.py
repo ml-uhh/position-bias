@@ -18,11 +18,26 @@ class FilterableTextDataset(Protocol):
     """Streaming text dataset supporting predicate filtering and iteration."""
 
     def filter(self, fn: Callable[[dict[str, str]], bool]) -> Self:
-        """Return a dataset retaining records matched by `fn`."""
+        """
+        Return a dataset retaining records matched by `fn`.
+
+        Args:
+            fn: Predicate evaluated on each text record.
+
+        Returns:
+            Filtered dataset preserving the implementing type.
+
+        """
         ...
 
     def __iter__(self) -> Iterator[dict[str, str]]:
-        """Yield text records as string-keyed mappings."""
+        """
+        Yield text records as string-keyed mappings.
+
+        Returns:
+            Iterator over text record dictionaries.
+
+        """
         ...
 
 
@@ -38,7 +53,20 @@ class TextTokenizer(Protocol):
         max_length: int,
         return_tensors: str,
     ) -> Mapping[str, torch.Tensor]:
-        """Tokenize `text` into a mapping of PyTorch tensors."""
+        """
+        Tokenize `text` into a mapping of PyTorch tensors.
+
+        Args:
+            text: Raw input text string.
+            padding: Whether to pad tokenized sequences.
+            truncation: Whether to truncate tokenized sequences to `max_length`.
+            max_length: Maximum tokenized sequence length.
+            return_tensors: Tensor library identifier passed to the tokenizer.
+
+        Returns:
+            Mapping from input field names to tokenized PyTorch tensors.
+
+        """
         ...
 
 
@@ -123,7 +151,17 @@ def load_wrapped_dataset(
     *,
     tokenizer: PreTrainedTokenizerBase | TextTokenizer,
 ) -> DatasetWrapper:
-    """Load the configured Hugging Face dataset and wrap it with length filtering."""
+    """
+    Load the configured Hugging Face dataset and wrap it with length filtering.
+
+    Args:
+        eval_config: Evaluation configuration specifying the dataset and sequence length.
+        tokenizer: Tokenizer used to produce PyTorch input tensors.
+
+    Returns:
+        Iterable wrapper yielding exact-length tokenized samples.
+
+    """
     dataset_config = eval_config.dataset_config
     dataset = datasets.load_dataset(
         dataset_config.repo_id,
@@ -141,7 +179,13 @@ def load_wrapped_dataset(
 
 
 def close_dataloader_iterator(iterator: object) -> None:
-    """Close an interrupted DataLoader iterator and its streaming source."""
+    """
+    Close an interrupted DataLoader iterator and its streaming source.
+
+    Args:
+        iterator: Active DataLoader iterator whose source stream and workers should be closed.
+
+    """
     if iterator is None:
         return
     fetcher = getattr(iterator, "_dataset_fetcher", None)

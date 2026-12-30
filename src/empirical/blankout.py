@@ -38,7 +38,16 @@ from src.util.provenance import (
 
 
 def blankout_is_complete(*, output_dir: Path) -> bool:
-    """Return whether `output_dir` holds a completed blank-out run."""
+    """
+    Return whether `output_dir` holds a completed blank-out run.
+
+    Args:
+        output_dir: Directory containing blank-out measurement outputs.
+
+    Returns:
+        True when the archive and completed provenance record exist.
+
+    """
     return (
         output_dir / "blankout_profiles.npz"
     ).exists() and stage_provenance_is_complete(
@@ -51,7 +60,17 @@ def blank_positions(
     base_embeds: Float[Tensor, "1 sequence_length hidden"],
     positions: Int[Tensor, " batch"],
 ) -> Float[Tensor, "batch sequence_length hidden"]:
-    """Build a perturbation batch that zeros one embedding row per sample."""
+    """
+    Build a perturbation batch that zeros one embedding row per sample.
+
+    Args:
+        base_embeds: Unperturbed single-prompt input embedding tensor.
+        positions: Token indices zeroed in each row of the resulting batch.
+
+    Returns:
+        Perturbed embedding batch with one blanked position per sample.
+
+    """
     batch_size = int(positions.shape[0])
     emb: Float[Tensor, "batch sequence_length hidden"] = einops.repeat(
         base_embeds,
@@ -70,7 +89,19 @@ def blankout_profile(
     attention_mask: Int[Tensor, "..."],
     position_batch_size: int,
 ) -> tuple[Float[Tensor, " sequence_length"], int, float]:
-    """Compute per-position blank-out influence for a single prompt."""
+    """
+    Compute per-position blank-out influence for a single prompt.
+
+    Args:
+        model: Causal language model evaluated on perturbed embeddings.
+        input_ids: Single-prompt token ID tensor.
+        attention_mask: Attention mask matching `input_ids`.
+        position_batch_size: Number of blanked token positions evaluated per forward batch.
+
+    Returns:
+        Tuple containing absolute target-logit changes per position, original argmax target token ID, and baseline target logit.
+
+    """
     embed = model.get_input_embeddings()
     assert isinstance(embed, nn.Embedding)
     device = embed.weight.device
@@ -133,7 +164,19 @@ def probability_gradient(
     attention_mask: Int[Tensor, "1 sequence_length"],
     target: int,
 ) -> Float[Tensor, " sequence_length"]:
-    """Compute per-position input-embedding L2 gradient norms for a fixed target token."""
+    """
+    Compute per-position input-embedding L2 gradient norms for a fixed target token.
+
+    Args:
+        model: Causal language model evaluated with gradient checkpointing and CPU offloading.
+        input_ids: Single-prompt token ID tensor.
+        attention_mask: Attention mask matching `input_ids`.
+        target: Target token ID whose probability is differentiated with respect to input embeddings.
+
+    Returns:
+        Float64 CPU vector holding per-position gradient L2 norms.
+
+    """
     embed = model.get_input_embeddings()
     assert isinstance(embed, nn.Embedding)
     device = embed.weight.device
@@ -173,7 +216,19 @@ def save_blankout_results(
     metadata: ProvenanceMetadata,
     rollout_path: Path | None,
 ) -> None:
-    """Persist aggregated blank-out and gradient profiles, metrics CSV, and `run_meta.json`."""
+    """
+    Persist aggregated blank-out and gradient profiles, metrics CSV, and `run_meta.json`.
+
+    Args:
+        output_dir: Destination directory for blank-out outputs.
+        blanks: Per-prompt raw blank-out score vectors.
+        gradients: Per-prompt raw probability-gradient score vectors.
+        ids: Per-prompt token ID vectors matching `blanks` and `gradients`.
+        targets: Per-prompt original argmax target token IDs.
+        metadata: Provenance metadata updated with the saved sample count.
+        rollout_path: Optional rollout NPZ bundle included in the Wasserstein metrics table.
+
+    """
     braw: Float[np.ndarray, "samples sequence_length"] = np.stack(blanks)
     graw: Float[np.ndarray, "samples sequence_length"] = np.stack(gradients)
     b_profile: Float[np.ndarray, " sequence_length"] = normalize_profile(
@@ -340,7 +395,24 @@ def run_blankout_measurement(
     no_resume: bool,
     stop_context: GracefulStopContext,
 ) -> bool:
-    """Run matched-prompt token blank-out and probability-gradient validation."""
+    """
+    Run matched-prompt token blank-out and probability-gradient validation.
+
+    Args:
+        model: Loaded causal language model.
+        eval_config: Evaluation configuration specifying sequence length and dataset settings.
+        blankout_config: Blank-out stage configuration specifying prompt count and chunk size.
+        prompt_stream: Cached stream supplying tokenized prompts.
+        output_dir: Destination directory for blank-out archives, metrics, and provenance metadata.
+        seed: Random seed recorded for determinism and resume validation.
+        checkpoint_every: Interval in prompts between checkpoint writes, where zero disables periodic checkpoints.
+        no_resume: Whether to recompute from scratch and ignore existing outputs.
+        stop_context: Signal tracker controlling graceful checkpointed exits.
+
+    Returns:
+        True when the measurement finishes completely, and False when stopped early for resume.
+
+    """
     if blankout_is_complete(output_dir=output_dir) and not no_resume:
         LoggerWrapper.info(
             "Skipping completed blank-out measurement", output_dir=str(output_dir)

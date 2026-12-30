@@ -21,7 +21,17 @@ def project_values_by_head(
     module: SourceContributionAttention,
     value_states: Float[torch.Tensor, "batch heads key head_dim"],
 ) -> Float[torch.Tensor, "batch heads key hidden"]:
-    """Project each head/value pair through its block of the output map."""
+    """
+    Project each head and value vector through its block of the output map.
+
+    Args:
+        module: Attention wrapper exposing a bias-free `o_proj` linear layer.
+        value_states: Expanded value tensor of shape `(batch, heads, key, head_dim)`.
+
+    Returns:
+        Projected value tensor of shape `(batch, heads, key, hidden)`.
+
+    """
     if module.o_proj.bias is not None:
         raise NotImplementedError(
             "Source-vector decomposition currently requires a bias-free output projection",
@@ -49,7 +59,13 @@ def project_values_by_head(
 def initialize_source_contribution_state(
     module: SourceContributionAttention,
 ) -> None:
-    """Initialize the transient tensors used by forward contribution hooks."""
+    """
+    Initialize the transient tensors used by forward contribution hooks.
+
+    Args:
+        module: Attention wrapper whose capture attributes are initialized.
+
+    """
     module.capture_source_projection_state = False
     module.last_source_attention_probs = None
     module.last_source_value_states = None
@@ -61,7 +77,15 @@ def capture_source_contribution_state(
     attention_probs: Float[torch.Tensor, "batch heads query key"],
     expanded_value_states: Float[torch.Tensor, "batch heads key head_dim"],
 ) -> None:
-    """Retain exact attention probabilities and repeated value vectors."""
+    """
+    Retain exact attention probabilities and repeated value vectors.
+
+    Args:
+        module: Attention wrapper receiving captured tensors when capture mode is enabled.
+        attention_probs: Attention probability tensor of shape `(batch, heads, query, key)`.
+        expanded_value_states: Head-expanded value tensor of shape `(batch, heads, key, head_dim)`.
+
+    """
     if not module.capture_source_projection_state:
         return
     module.last_source_attention_probs = attention_probs.to(
@@ -72,7 +96,13 @@ def capture_source_contribution_state(
 
 
 def clear_source_contribution_state(module: SourceContributionAttention) -> None:
-    """Release tensors retained for the current forward-hook invocation."""
+    """
+    Release tensors retained for the current forward-hook invocation.
+
+    Args:
+        module: Attention wrapper whose captured tensors are cleared.
+
+    """
     module.last_source_attention_probs = None
     module.last_source_value_states = None
 
@@ -92,7 +122,16 @@ def value_source_removal_scores(
     Return ALTI scores for exact per-source `A V W_O` vectors.
 
     Each decomposition pairs an optional vector added to source `j=i` with the corresponding local output vector.
-    The score equals the positive reduction in the output's L1 norm upon removing that source contribution, capturing vector direction and cancellation directly from forward activations.
+    The score equals the positive reduction in the output L1 norm upon removing that source contribution, capturing vector direction and cancellation directly from forward activations.
+
+    Args:
+        module: Attention wrapper holding captured attention probabilities and value states.
+        decompositions: Per-output tuples pairing an optional diagonal addition tensor with the local target tensor.
+        query_chunk_size: Number of query positions processed per chunk.
+
+    Returns:
+        List of source removal score tensors matching the order of `decompositions`.
+
     """
     attention_probs = module.last_source_attention_probs
     value_states = module.last_source_value_states

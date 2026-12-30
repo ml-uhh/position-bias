@@ -67,7 +67,13 @@ class ProvenanceMetadata(pydantic.BaseModel):
 
 
 def git_commit() -> str | None:
-    """Return the current git HEAD commit hash, or `None` if unavailable."""
+    """
+    Return the current git HEAD commit hash, or `None` if unavailable.
+
+    Returns:
+        Commit hash string when git succeeds, and `None` when unavailable.
+
+    """
     git = shutil.which("git")
     if git is None:
         return None
@@ -85,7 +91,13 @@ def git_commit() -> str | None:
 
 
 def package_versions() -> dict[str, str]:
-    """Return installed versions of core numerical and ML dependencies."""
+    """
+    Return installed versions of core numerical and ML dependencies.
+
+    Returns:
+        Dictionary mapping package names to version strings.
+
+    """
     packages = ("torch", "transformers", "numpy", "datasets")
     versions: dict[str, str] = {}
     for name in packages:
@@ -97,17 +109,43 @@ def package_versions() -> dict[str, str]:
 
 
 def write_provenance_metadata(path: Path, *, metadata: ProvenanceMetadata) -> None:
-    """Persist validated provenance metadata atomically as JSON."""
+    """
+    Persist validated provenance metadata atomically as JSON.
+
+    Args:
+        path: Destination `run_meta.json` file path.
+        metadata: Validated provenance metadata model to serialize.
+
+    """
     atomic_write_json(metadata.model_dump(mode="json"), path)
 
 
 def read_provenance_metadata(path: Path) -> ProvenanceMetadata:
-    """Load and validate a `run_meta.json` provenance record."""
+    """
+    Load and validate a `run_meta.json` provenance record.
+
+    Args:
+        path: Path to a serialized `run_meta.json` file.
+
+    Returns:
+        Validated `ProvenanceMetadata` instance.
+
+    """
     return ProvenanceMetadata.model_validate_json(path.read_text(encoding="utf-8"))
 
 
 def stage_provenance_is_complete(output_dir: Path, *, stage: ProvenanceStage) -> bool:
-    """Return whether `output_dir/run_meta.json` marks `stage` as completed."""
+    """
+    Return whether `output_dir/run_meta.json` marks `stage` as completed.
+
+    Args:
+        output_dir: Stage output directory expected to hold `run_meta.json`.
+        stage: Empirical stage identifier matched against the metadata record.
+
+    Returns:
+        True when `run_meta.json` exists for `stage` and records `completed=True`.
+
+    """
     meta_path = output_dir / "run_meta.json"
     if not meta_path.exists():
         return False

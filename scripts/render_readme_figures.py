@@ -34,7 +34,15 @@ def main(
         typer.Option("--config", help="Path to PaperRenderConfig YAML."),
     ] = DEFAULT_RENDER_CONFIG_PATH,
 ) -> None:
-    """Render the eight representative 256-token profile PNGs displayed in README.md."""
+    """
+    Render the eight representative 256-token profile PNGs displayed in README.md.
+
+    Args:
+        results_dir: Root directory containing experiment outputs.
+        output_dir: Destination directory for rendered README profile PNGs.
+        config_path: Path to the `PaperRenderConfig` YAML file.
+
+    """
     config = load_config(config_path, PaperRenderConfig)
     LoggerWrapper.initialize(config.logging_config, is_main_process=True)
     written = render_readme_figures(

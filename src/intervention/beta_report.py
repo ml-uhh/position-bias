@@ -35,14 +35,32 @@ MONOTONE_TOL = -1e-12
 
 
 def identity_baseline(n: int) -> Float[np.ndarray, "sequence_length sequence_length"]:
-    """Return the identity rollout baseline matrix."""
+    """
+    Return the identity rollout baseline matrix.
+
+    Args:
+        n: Sequence length defining the square matrix size.
+
+    Returns:
+        Identity matrix of shape `(n, n)`.
+
+    """
     return np.eye(n)
 
 
 def first_token_baseline(
     n: int,
 ) -> Float[np.ndarray, "sequence_length sequence_length"]:
-    """Return the first-token collapse rollout baseline matrix."""
+    """
+    Return the first-token collapse rollout baseline matrix.
+
+    Args:
+        n: Sequence length defining the square matrix size.
+
+    Returns:
+        Matrix of shape `(n, n)` with unit mass in column 0.
+
+    """
     matrix: Float[np.ndarray, "sequence_length sequence_length"] = np.zeros((n, n))
     matrix[:, 0] = 1.0
     return matrix
@@ -51,7 +69,16 @@ def first_token_baseline(
 def uniform_causal_baseline(
     n: int,
 ) -> Float[np.ndarray, "sequence_length sequence_length"]:
-    """Return the uniform causal rollout baseline matrix."""
+    """
+    Return the uniform causal rollout baseline matrix.
+
+    Args:
+        n: Sequence length defining the square matrix size.
+
+    Returns:
+        Lower-triangular row-stochastic matrix of shape `(n, n)` with uniform weights on causal prefixes.
+
+    """
     matrix: Float[np.ndarray, "sequence_length sequence_length"] = np.zeros((n, n))
     for row in range(n):
         matrix[row, : row + 1] = 1.0 / (row + 1)
@@ -63,7 +90,17 @@ def load_shapley_schedules(
     *,
     betas: tuple[float, ...],
 ) -> dict[float, list[float]]:
-    """Compute corpus-mean counterfactual schedules from unmodified forward statistics."""
+    """
+    Compute corpus-mean norm-Shapley schedules from unmodified forward statistics.
+
+    Args:
+        branch_stats: Path to `baseline_branch_stats.npz`.
+        betas: Sorted unique attention-branch scaling factors to evaluate.
+
+    Returns:
+        Dictionary mapping each beta factor to its per-layer mean norm-Shapley schedule.
+
+    """
     arrays = read_npz_arrays(branch_stats)
     if "statistics" not in arrays:
         raise KeyError(
@@ -96,7 +133,17 @@ def predict_beta_profile(
     *,
     schedule: Sequence[float],
 ) -> Float[np.ndarray, " sequence_length"]:
-    """Compute the normalized final-row rollout prediction for one mixing schedule."""
+    """
+    Compute the normalized final-row rollout prediction for one mixing schedule.
+
+    Args:
+        attention_kernels: Layerwise causal stochastic kernels of shape `(num_layers, sequence_length, sequence_length)`.
+        schedule: Per-layer residual mixing coefficients in `[0, 1]`.
+
+    Returns:
+        Normalized final-row influence profile over input positions.
+
+    """
     lambdas: Float[np.ndarray, " num_layers"] = np.asarray(schedule, dtype=np.float64)
     return rollout_last_row(attention_kernels, lambdas=lambdas)
 
@@ -108,7 +155,19 @@ def resolve_baseline_kernels(
     kernel_key: str,
     default_forward_stats: Path | None,
 ) -> Float[np.ndarray, "num_layers sequence_length sequence_length"]:
-    """Load validated unmixed layerwise kernels from a `RolloutConfig` or kernel archive."""
+    """
+    Load validated unmixed layerwise kernels from a `RolloutConfig` or kernel archive.
+
+    Args:
+        baseline_rollout_config: Optional `RolloutConfig` YAML path defining ALiBi or RoPE kernel construction.
+        kernel_npz: Optional NPZ archive providing saved transport or attention kernels.
+        kernel_key: Array key selected inside `kernel_npz`.
+        default_forward_stats: Optional fallback `forward_stats.npz` path read alongside `baseline_rollout_config`.
+
+    Returns:
+        Validated causal stochastic kernels of shape `(num_layers, sequence_length, sequence_length)`.
+
+    """
     if baseline_rollout_config is not None:
         config = load_config(baseline_rollout_config, RolloutConfig)
         archive: dict[str, Shaped[np.ndarray, ...]] | None = None
@@ -146,7 +205,17 @@ def resolve_baseline_kernels(
 
 
 def tail_width(length: int, *, tail_fraction: float) -> int:
-    """Return the ceiling endpoint window width for a given sequence length and fraction."""
+    """
+    Return the ceiling endpoint window width for a given sequence length and fraction.
+
+    Args:
+        length: Total sequence length in tokens.
+        tail_fraction: Fraction of sequence positions included in each endpoint window.
+
+    Returns:
+        Integer window width equal to `ceil(tail_fraction * length)`.
+
+    """
     return math.ceil(tail_fraction * length)
 
 
@@ -155,7 +224,17 @@ def prefix_mass(
     *,
     tail_fraction: float,
 ) -> float:
-    """Sum influence mass over the leading `tail_fraction` of positions."""
+    """
+    Sum influence mass over the leading `tail_fraction` of positions.
+
+    Args:
+        profile: Normalized token influence profile vector.
+        tail_fraction: Fraction of sequence positions included in the prefix window.
+
+    Returns:
+        Total mass inside the leading window.
+
+    """
     return float(
         np.sum(profile[: tail_width(profile.shape[0], tail_fraction=tail_fraction)])
     )
@@ -166,7 +245,17 @@ def recency_mass(
     *,
     tail_fraction: float,
 ) -> float:
-    """Sum influence mass over the trailing `tail_fraction` of positions."""
+    """
+    Sum influence mass over the trailing `tail_fraction` of positions.
+
+    Args:
+        profile: Normalized token influence profile vector.
+        tail_fraction: Fraction of sequence positions included in the recency window.
+
+    Returns:
+        Total mass inside the trailing window.
+
+    """
     return float(
         np.sum(profile[-tail_width(profile.shape[0], tail_fraction=tail_fraction) :])
     )
@@ -180,7 +269,20 @@ def paired_bootstrap_ci(
     n_resamples: int,
     seed: int,
 ) -> tuple[float, float]:
-    """Percentile bootstrap CI for stat_fn(g_beta) - stat_fn(g_one), pairing the same resampled prompts."""
+    """
+    Compute a percentile bootstrap CI for `stat_fn(g_beta) - stat_fn(g_one)` using paired prompt resampling.
+
+    Args:
+        raw_beta: Per-prompt raw gradient profiles captured at `beta`.
+        raw_one: Per-prompt raw gradient profiles captured at `beta=1.0`.
+        stat_fn: Scalar summary functional evaluated on normalized corpus-mean profiles.
+        n_resamples: Number of paired bootstrap resamples.
+        seed: Random seed controlling bootstrap index sampling.
+
+    Returns:
+        Tuple containing the 2.5th and 97.5th percentile confidence bounds.
+
+    """
     rng = np.random.default_rng(seed)
     n = raw_beta.shape[0]
     diffs: Float[np.ndarray, " resamples"] = np.empty(n_resamples)
@@ -200,7 +302,17 @@ def kl_divergence(
     logits_beta: Float[np.ndarray, "prompts vocab"],
     logits_one: Float[np.ndarray, "prompts vocab"],
 ) -> float:
-    """Mean per-prompt KL(P_beta || P_1) over the next-token distribution at the final position."""
+    """
+    Compute mean per-prompt `KL(P_beta || P_1)` over the next-token distribution at the final position.
+
+    Args:
+        logits_beta: Final-position vocabulary logits captured at `beta`.
+        logits_one: Final-position vocabulary logits captured at `beta=1.0`.
+
+    Returns:
+        Mean KL divergence in nats across prompts.
+
+    """
     log_p_beta: Float[np.ndarray, "prompts vocab"] = np.asarray(
         log_softmax(np.asarray(logits_beta, dtype=np.float64), axis=-1),
         dtype=np.float64,
@@ -228,7 +340,19 @@ def load_beta_outputs(
     dict[float, Float[np.ndarray, "prompts vocab"]],
     dict[float, Float[np.ndarray, " sequence_length"]],
 ]:
-    """Load saved per-beta gradient arrays and predict each beta rollout profile."""
+    """
+    Load saved per-beta gradient arrays and predict each beta rollout profile.
+
+    Args:
+        root: Intervention output directory containing `beta_<beta>/beta_outputs.npz`.
+        attention_kernels: Baseline unmixed layerwise kernels.
+        betas: Attention-branch scaling factors to load.
+        shapley_schedules: Per-beta layerwise norm-Shapley mixing schedules.
+
+    Returns:
+        Tuple of dictionaries `(raw, grad_profile, final_logits, predicted)` keyed by beta value.
+
+    """
     raw: dict[float, Float[np.ndarray, "prompts sequence_length"]] = {}
     grad_profile: dict[float, Float[np.ndarray, " sequence_length"]] = {}
     final_logits: dict[float, Float[np.ndarray, "prompts vocab"]] = {}
@@ -256,7 +380,19 @@ def compute_deltas(
 ) -> tuple[
     dict[float, float], dict[float, float], dict[float, float], dict[float, float]
 ]:
-    """Compute predicted and measured prefix/recency mass shifts relative to `beta=1.0`."""
+    """
+    Compute predicted and measured prefix and recency mass shifts relative to `beta=1.0`.
+
+    Args:
+        predicted: Predicted normalized rollout profiles keyed by beta value.
+        grad_profile: Measured normalized gradient profiles keyed by beta value.
+        betas: Attention-branch scaling factors to compare against `beta=1.0`.
+        tail_fraction: Fraction of sequence positions defining prefix and recency windows.
+
+    Returns:
+        Tuple of dictionaries `(delta_prefix_predicted, delta_recency_predicted, delta_prefix_measured, delta_recency_measured)`.
+
+    """
     delta_prefix_predicted = {
         beta: prefix_mass(predicted[beta], tail_fraction=tail_fraction)
         - prefix_mass(predicted[1.0], tail_fraction=tail_fraction)
@@ -293,7 +429,20 @@ def compute_cis(
     seed: int,
     tail_fraction: float,
 ) -> tuple[dict[float, tuple[float, float]], dict[float, tuple[float, float]]]:
-    """Compute paired bootstrap confidence intervals for prefix and recency mass shifts."""
+    """
+    Compute paired bootstrap confidence intervals for prefix and recency mass shifts.
+
+    Args:
+        raw: Per-prompt raw gradient profiles keyed by beta value.
+        betas: Attention-branch scaling factors evaluated relative to `beta=1.0`.
+        bootstrap_samples: Number of paired bootstrap resamples per beta condition.
+        seed: Random seed controlling bootstrap resampling.
+        tail_fraction: Fraction of sequence positions defining prefix and recency windows.
+
+    Returns:
+        Pair of dictionaries `(ci_prefix, ci_recency)` keyed by non-unit beta values.
+
+    """
     prefix_fn = partial(prefix_mass, tail_fraction=tail_fraction)
     recency_fn = partial(recency_mass, tail_fraction=tail_fraction)
     ci_prefix: dict[float, tuple[float, float]] = {}
@@ -323,7 +472,17 @@ def delta_profile(
     *,
     beta: float,
 ) -> Float[np.ndarray, " sequence_length"]:
-    """Return the position-wise profile difference between `beta` and `beta=1.0`."""
+    """
+    Return the position-wise profile difference between `beta` and `beta=1.0`.
+
+    Args:
+        profile: Mapping from beta value to normalized influence profile.
+        beta: Scaling factor compared against `beta=1.0`.
+
+    Returns:
+        Element-wise difference vector `profile[beta] - profile[1.0]`.
+
+    """
     return profile[beta] - profile[1.0]
 
 
@@ -332,9 +491,17 @@ def sign_agreement(
     delta_measured: Float[np.ndarray, " sequence_length"],
 ) -> float:
     """
-    Fraction of positions where the measured delta has the same sign as the predicted delta.
+    Return the fraction of positions where the measured delta shares the sign of the predicted delta.
 
-    Positions where the predicted delta is zero make no directional claim and are excluded from both the numerator and denominator.
+    Positions with nonzero predicted delta contribute to both numerator and denominator.
+
+    Args:
+        delta_predicted: Predicted position-wise profile shift vector.
+        delta_measured: Measured position-wise profile shift vector.
+
+    Returns:
+        Sign agreement fraction in `[0, 1]`, or `nan` when all predicted shifts are zero.
+
     """
     nonzero: Bool[np.ndarray, " sequence_length"] = delta_predicted != 0
     if not np.any(nonzero):
@@ -351,7 +518,17 @@ def spearman_corr(
     delta_predicted: Float[np.ndarray, " items"],
     delta_measured: Float[np.ndarray, " items"],
 ) -> float:
-    """Return Spearman rank correlation between predicted and measured deltas."""
+    """
+    Return Spearman rank correlation between predicted and measured deltas.
+
+    Args:
+        delta_predicted: Predicted delta vector.
+        delta_measured: Measured delta vector matching the length of `delta_predicted`.
+
+    Returns:
+        Spearman rank correlation coefficient.
+
+    """
     return float(spearmanr(delta_predicted, delta_measured)[0])
 
 
@@ -368,9 +545,21 @@ def paired_profile_bootstrap_ci(
     seed: int,
 ) -> tuple[float, float]:
     """
-    Percentile bootstrap CI for `stat_fn(delta_predicted, delta_measured_resampled)`.
+    Compute a percentile bootstrap CI for `stat_fn(delta_predicted, delta_measured_resampled)`.
 
     The predicted delta profile is fixed by the baseline rollout, so resampling draws paired prompt indices for `beta` and `beta=1.0` on the measured profiles, matching `paired_bootstrap_ci`.
+
+    Args:
+        raw_beta: Per-prompt raw gradient profiles captured at `beta`.
+        raw_one: Per-prompt raw gradient profiles captured at `beta=1.0`.
+        delta_predicted: Fixed predicted position-wise delta vector.
+        stat_fn: Two-argument scalar metric comparing predicted and measured delta vectors.
+        n_resamples: Number of paired bootstrap resamples.
+        seed: Random seed controlling bootstrap index sampling.
+
+    Returns:
+        Tuple containing the 2.5th and 97.5th percentile confidence bounds.
+
     """
     rng = np.random.default_rng(seed)
     n = raw_beta.shape[0]
@@ -396,7 +585,13 @@ class ProfileTrendStats(NamedTuple):
     spearman_ci: tuple[float, float]
 
     def as_dict(self) -> dict[str, float | tuple[float, float]]:
-        """Convert to a plain dictionary for JSON serialization."""
+        """
+        Convert to a plain dictionary for JSON serialization.
+
+        Returns:
+            Dictionary mapping each `ProfileTrendStats` field name to its value.
+
+        """
         return self._asdict()
 
 
@@ -409,7 +604,21 @@ def compute_profile_trend(
     bootstrap_samples: int,
     seed: int,
 ) -> dict[float, ProfileTrendStats]:
-    """Whole-profile (all positions) trend statistics, supplementary to the prefix/recency table."""
+    """
+    Compute whole-profile trend statistics across all positions for each non-unit beta.
+
+    Args:
+        raw: Per-prompt raw gradient profiles keyed by beta value.
+        predicted: Predicted normalized rollout profiles keyed by beta value.
+        grad_profile: Measured normalized gradient profiles keyed by beta value.
+        betas: Attention-branch scaling factors to evaluate relative to `beta=1.0`.
+        bootstrap_samples: Number of paired bootstrap resamples.
+        seed: Random seed controlling bootstrap index sampling.
+
+    Returns:
+        Dictionary mapping each non-unit beta value to its `ProfileTrendStats`.
+
+    """
     trend: dict[float, ProfileTrendStats] = {}
     for beta in betas:
         if beta == 1.0:
@@ -452,7 +661,13 @@ class BetaSweepTrendStats(NamedTuple):
     recency_trend_ci: tuple[float, float]
 
     def as_dict(self) -> dict[str, float | tuple[float, float]]:
-        """Convert to a plain dictionary for JSON serialization."""
+        """
+        Convert to a plain dictionary for JSON serialization.
+
+        Returns:
+            Dictionary mapping each `BetaSweepTrendStats` field name to its value.
+
+        """
         return self._asdict()
 
 
@@ -466,9 +681,21 @@ def paired_sweep_bootstrap_ci(
     seed: int,
 ) -> tuple[float, float]:
     """
-    Percentile bootstrap CI for `spearman(predicted_delta_by_beta, measured_delta_by_beta_resampled)`.
+    Compute a percentile bootstrap CI for `spearman(predicted_delta_by_beta, measured_delta_by_beta_resampled)`.
 
     All beta runs share one prompt manifest, so each resample draws one set of prompt indices and applies it consistently across every beta, matching `paired_bootstrap_ci` and `paired_profile_bootstrap_ci` across the full sweep.
+
+    Args:
+        raw: Per-prompt raw gradient profiles keyed by beta value.
+        betas_sorted: Ascending list of beta scaling factors forming the sweep axis.
+        predicted_delta: Predicted scalar mass shifts keyed by beta value.
+        mass_fn: Scalar endpoint mass function applied to each resampled normalized profile.
+        n_resamples: Number of paired bootstrap resamples.
+        seed: Random seed controlling bootstrap index sampling.
+
+    Returns:
+        Tuple containing the 2.5th and 97.5th percentile confidence bounds.
+
     """
     rng = np.random.default_rng(seed)
     n = raw[1.0].shape[0]
@@ -508,6 +735,21 @@ def compute_beta_sweep_trend(
     Compute trend statistics across the beta axis.
 
     Correlates the sequence of measured deltas with the sequence of predicted deltas across all betas simultaneously to test monotonic tracking across the sweep.
+
+    Args:
+        raw: Per-prompt raw gradient profiles keyed by beta value.
+        delta_prefix_predicted: Predicted prefix mass shifts keyed by beta value.
+        delta_recency_predicted: Predicted recency mass shifts keyed by beta value.
+        delta_prefix_measured: Measured prefix mass shifts keyed by beta value.
+        delta_recency_measured: Measured recency mass shifts keyed by beta value.
+        betas: Attention-branch scaling factors defining the sweep axis.
+        bootstrap_samples: Number of paired bootstrap resamples.
+        seed: Random seed controlling bootstrap index sampling.
+        tail_fraction: Fraction of sequence positions defining prefix and recency windows.
+
+    Returns:
+        `BetaSweepTrendStats` holding Spearman correlations and paired bootstrap intervals.
+
     """
     prefix_fn = partial(prefix_mass, tail_fraction=tail_fraction)
     recency_fn = partial(recency_mass, tail_fraction=tail_fraction)
@@ -551,7 +793,17 @@ def compute_baseline_w1(
     *,
     grad_profile_beta_one: Float[np.ndarray, " sequence_length"],
 ) -> dict[str, float]:
-    """Compute normalized W1 distances from baseline rollouts to the `beta=1.0` profile."""
+    """
+    Compute normalized W1 distances from baseline rollouts to the `beta=1.0` profile.
+
+    Args:
+        attention_kernels: Baseline unmixed layerwise kernels.
+        grad_profile_beta_one: Measured normalized gradient profile at `beta=1.0`.
+
+    Returns:
+        Dictionary mapping each baseline name to its normalized Wasserstein-1 distance.
+
+    """
     num_layers = int(attention_kernels.shape[0])
     seq_len = int(grad_profile_beta_one.shape[0])
     identity_profile: Float[np.ndarray, " sequence_length"] = identity_baseline(
@@ -589,7 +841,17 @@ def compute_stability(
     *,
     betas: tuple[float, ...],
 ) -> dict[float, dict[str, float]]:
-    """Compute mean KL divergence and top-1 agreement against `beta=1.0` logits."""
+    """
+    Compute mean KL divergence and top-1 agreement against `beta=1.0` logits.
+
+    Args:
+        final_logits: Final-position vocabulary logits keyed by beta value.
+        betas: Attention-branch scaling factors compared against `beta=1.0`.
+
+    Returns:
+        Dictionary mapping each non-unit beta value to KL divergence and top-1 agreement fraction.
+
+    """
     stability: dict[float, dict[str, float]] = {}
     for beta in betas:
         if beta == 1.0:
@@ -648,6 +910,15 @@ def main(
     Assemble the no-refit beta-intervention report for ALiBi or RoPE models on CPU.
 
     Provide either `--baseline-rollout-config` (ALiBi content-free kernel YAML) or `--kernel-npz` (projection-aware RoPE transport kernels).
+
+    Args:
+        root: Intervention directory containing `beta_<beta>/` subdirectories.
+        intervention_config: Path to the `InterventionConfig` YAML file.
+        baseline_rollout_config: Optional ALiBi `RolloutConfig` YAML path defining baseline kernels.
+        kernel_npz: Optional NPZ archive holding RoPE unmixed transport kernels.
+        kernel_key: Array key selected inside `kernel_npz`.
+        branch_stats: Optional path overriding `<root>/baseline_branch_stats.npz`.
+
     """
     if (baseline_rollout_config is None) == (kernel_npz is None):
         raise ValueError(

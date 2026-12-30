@@ -202,41 +202,89 @@ class LoggerWrapper:
 
     @classmethod
     def debug(cls, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401
-        """Log a debug event on the main process."""
+        """
+        Log a debug event on the main process.
+
+        Args:
+            *args: Positional arguments forwarded to the bound logger.
+            **kwargs: Structured keyword fields forwarded to the bound logger.
+
+        """
         if cls._is_main_process:
             cls._active_logger().debug(*args, **kwargs)
 
     @classmethod
     def info(cls, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401
-        """Log an info event on the main process."""
+        """
+        Log an info event on the main process.
+
+        Args:
+            *args: Positional arguments forwarded to the bound logger.
+            **kwargs: Structured keyword fields forwarded to the bound logger.
+
+        """
         if cls._is_main_process:
             cls._active_logger().info(*args, **kwargs)
 
     @classmethod
     def warning(cls, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401
-        """Log a warning event on the main process."""
+        """
+        Log a warning event on the main process.
+
+        Args:
+            *args: Positional arguments forwarded to the bound logger.
+            **kwargs: Structured keyword fields forwarded to the bound logger.
+
+        """
         if cls._is_main_process:
             cls._active_logger().warning(*args, **kwargs)
 
     @classmethod
     def error(cls, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401
-        """Log an error event on the main process."""
+        """
+        Log an error event on the main process.
+
+        Args:
+            *args: Positional arguments forwarded to the bound logger.
+            **kwargs: Structured keyword fields forwarded to the bound logger.
+
+        """
         if cls._is_main_process:
             cls._active_logger().error(*args, **kwargs)
 
     @classmethod
     def critical(cls, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401
-        """Log a critical event on the main process."""
+        """
+        Log a critical event on the main process.
+
+        Args:
+            *args: Positional arguments forwarded to the bound logger.
+            **kwargs: Structured keyword fields forwarded to the bound logger.
+
+        """
         if cls._is_main_process:
             cls._active_logger().critical(*args, **kwargs)
 
     @classmethod
     def exception(cls, *args: Any, **kwargs: Any) -> None:  # noqa: ANN401
-        """Log an exception event on the main process."""
+        """
+        Log an exception event on the main process.
+
+        Args:
+            *args: Positional arguments forwarded to the bound logger.
+            **kwargs: Structured keyword fields forwarded to the bound logger.
+
+        """
         if cls._is_main_process:
             cls._active_logger().exception(*args, **kwargs)
 
     @classmethod
     def all_processes(cls) -> Any:  # noqa: ANN401
-        """Return the active logger for events emitted from every process."""
+        """
+        Return the active logger for events emitted from every process.
+
+        Returns:
+            Configured bound logger or default structlog logger prior to initialization.
+
+        """
         return cls._active_logger()

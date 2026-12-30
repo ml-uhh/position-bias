@@ -47,7 +47,16 @@ BETA_ONE_LOGIT_ATOL = 1e-2
 
 
 def is_rope_model(model: PreTrainedModel) -> bool:
-    """Return whether `model` uses a RoPE causal LM architecture."""
+    """
+    Return whether `model` uses a RoPE causal LM architecture.
+
+    Args:
+        model: Loaded causal language model instance.
+
+    Returns:
+        True when `model` is a supported Qwen2, Qwen3, or SmolLM3 causal LM.
+
+    """
     return isinstance(model, (Qwen2ForCausalLM, Qwen3ForCausalLM, SmolLM3ForCausalLM))
 
 
@@ -57,7 +66,15 @@ def validate_rope_intervention_prerequisites(
     save_path: Path,
     forward_enabled_in_run: bool,
 ) -> None:
-    """Ensure RoPE interventions have transport kernels available before GPU work begins."""
+    """
+    Ensure RoPE interventions have transport kernels available before GPU work begins.
+
+    Args:
+        model: Loaded causal language model instance.
+        save_path: Run root directory containing `forward/forward_stats.npz`.
+        forward_enabled_in_run: Whether the forward stage is enabled in the same invocation.
+
+    """
     if not is_rope_model(model) or forward_enabled_in_run:
         return
     forward_stats = save_path / "forward" / "forward_stats.npz"
@@ -72,7 +89,17 @@ def intervention_is_complete(
     output_dir: Path,
     intervention_config: InterventionMeasurementConfig,
 ) -> bool:
-    """Return whether manifest, baseline branch statistics, provenance, and all beta outputs exist."""
+    """
+    Return whether manifest, baseline branch statistics, provenance, and all beta outputs exist.
+
+    Args:
+        output_dir: Directory containing intervention stage outputs.
+        intervention_config: Intervention configuration listing required beta conditions.
+
+    Returns:
+        True when all expected intervention files and completed provenance records exist.
+
+    """
     if not (output_dir / "prompt_manifest.npz").exists():
         return False
     if not (output_dir / "baseline_branch_stats.npz").exists():
@@ -94,7 +121,18 @@ def capture_branch_statistics(
     input_ids: Int[Tensor, "1 sequence_length"],
     attention_mask: Int[Tensor, "1 sequence_length"],
 ) -> Float[Tensor, "layers 3"]:
-    """Return per-layer `[||r||^2, ||a||^2, <r, a>]` for a single prompt."""
+    """
+    Return per-layer `[||r||^2, ||a||^2, <r, a>]` for a single prompt.
+
+    Args:
+        model: Causal language model evaluated under branch capture hooks.
+        input_ids: Single-prompt token ID tensor.
+        attention_mask: Attention mask matching `input_ids`.
+
+    Returns:
+        Float tensor of shape `(layers, 3)` holding branch norms and inner products.
+
+    """
     with BranchActivationCapture.from_model(model) as capture, torch.no_grad():
         model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False)
         inner_products: Float[Tensor, "1 layers 3"] = capture.branch_inner_products()
@@ -113,7 +151,20 @@ def process_beta_prompt(
     attention_mask: Int[Tensor, "1 sequence_length"],
     target_id: int,
 ) -> tuple[Float[Tensor, " sequence_length"], Float[Tensor, " vocab"]]:
-    """Compute the raw gradient-norm profile and final-position logits for one prompt under `beta`."""
+    """
+    Compute the raw gradient-norm profile and final-position logits for one prompt under `beta`.
+
+    Args:
+        model: Causal language model whose attention branches are scaled by `beta`.
+        beta: Multiplicative scale factor applied to pre-residual attention outputs.
+        input_ids: Single-prompt token ID tensor.
+        attention_mask: Attention mask matching `input_ids`.
+        target_id: Fixed target token ID whose probability is differentiated with respect to input embeddings.
+
+    Returns:
+        Pair containing the float64 CPU gradient-norm profile and final-position logits.
+
+    """
     embed = model.get_input_embeddings()
     assert isinstance(embed, nn.Embedding)
     device = embed.weight.device
@@ -189,7 +240,16 @@ class PromptManifest:
 
     @classmethod
     def from_npz(cls, path: Path) -> Self:
-        """Load and validate an intervention prompt manifest NPZ archive."""
+        """
+        Load and validate an intervention prompt manifest NPZ archive.
+
+        Args:
+            path: Path to `prompt_manifest.npz`.
+
+        Returns:
+            Populated `PromptManifest` instance.
+
+        """
         arrays = read_npz_arrays(path)
         return cls(
             input_ids=np.asarray(arrays["input_ids"]),
@@ -664,7 +724,25 @@ def run_intervention_measurement(
     forward_enabled_in_run: bool,
     stop_context: GracefulStopContext,
 ) -> bool:
-    """Run single-load baseline capture and per-beta gradient measurements."""
+    """
+    Run single-load baseline capture and per-beta gradient measurements.
+
+    Args:
+        model: Loaded causal language model.
+        eval_config: Evaluation configuration specifying sequence length, save path, and dataset settings.
+        intervention_config: Intervention configuration specifying prompt count and beta grid.
+        prompt_stream: Cached stream supplying tokenized prompts.
+        output_dir: Destination directory for intervention outputs and per-beta subdirectories.
+        seed: Random seed recorded for determinism and checkpoint validation.
+        checkpoint_every: Interval in prompts between checkpoint writes, where zero disables periodic checkpoints.
+        no_resume: Whether to recompute from scratch and ignore existing outputs.
+        forward_enabled_in_run: Whether the forward stage runs in the same invocation.
+        stop_context: Signal tracker controlling graceful checkpointed exits.
+
+    Returns:
+        True when all baseline and beta conditions finish, and False when stopped early for resume.
+
+    """
     if (
         intervention_is_complete(
             output_dir=output_dir, intervention_config=intervention_config

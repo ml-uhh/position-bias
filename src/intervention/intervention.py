@@ -26,7 +26,13 @@ class BetaScale:
         self._hook = AttentionScaleHook.from_model(model, beta=beta)
 
     def __enter__(self) -> Self:
-        """Register the beta-scaling forward hook on every target attention module."""
+        """
+        Register the beta-scaling forward hook on every target attention module.
+
+        Returns:
+            This context manager instance.
+
+        """
         self._hook.open()
         LoggerWrapper.debug("BetaScale entered", beta=self.beta)
         return self
@@ -37,5 +43,13 @@ class BetaScale:
         _exc_value: BaseException | None,
         _traceback: TracebackType | None,
     ) -> None:
-        """Remove every hook registered by `__enter__`."""
+        """
+        Remove every hook registered by `__enter__`.
+
+        Args:
+            _exc_type: Exception class raised inside the context, if any.
+            _exc_value: Exception instance raised inside the context, if any.
+            _traceback: Traceback associated with the raised exception, if any.
+
+        """
         self._hook.close()

@@ -45,7 +45,16 @@ from src.util.provenance import (
 
 
 def forward_is_complete(*, output_dir: Path) -> bool:
-    """Return whether `forward_stats.npz` and completed provenance metadata exist in `output_dir`."""
+    """
+    Return whether `forward_stats.npz` and completed provenance metadata exist in `output_dir`.
+
+    Args:
+        output_dir: Directory containing forward measurement outputs.
+
+    Returns:
+        True when the stats archive and completed provenance record exist.
+
+    """
     return (output_dir / "forward_stats.npz").exists() and stage_provenance_is_complete(
         output_dir,
         stage="forward",
@@ -58,7 +67,15 @@ def accumulate_mixed_kernel_sum(
     attention: Float[Tensor, "batch layers sequence_length sequence_length"],
     lambdas: Float[Tensor, "batch layers"],
 ) -> None:
-    """Accumulate mixed layerwise kernels on CPU to bound peak GPU memory."""
+    """
+    Accumulate mixed layerwise kernels on CPU to bound peak GPU memory.
+
+    Args:
+        target: Running CPU float64 sum of mixed kernels updated in place.
+        attention: Per-batch layerwise attention or transport kernel tensor.
+        lambdas: Per-sample, per-layer mixing coefficients matching `attention`.
+
+    """
     cpu_lambdas: Float[Tensor, "batch layers"] = lambdas.detach().cpu().double()
     diagonal: Int[Tensor, " sequence_length"] = torch.arange(attention.shape[-1])
     for layer_idx in range(attention.shape[1]):
@@ -113,7 +130,16 @@ class ForwardAccumulatorState:
         *,
         signature: Mapping[str, Any],
     ) -> dict[str, Any]:
-        """Serialize accumulator state and run signature for atomic checkpoint persistence."""
+        """
+        Serialize accumulator state and run signature for atomic checkpoint persistence.
+
+        Args:
+            signature: Run signature stored alongside accumulator tensors for resume validation.
+
+        Returns:
+            Dictionary ready for `atomic_torch_save`.
+
+        """
         payload: dict[str, Any] = {
             "signature": dict(signature),
             "branch_inner_products": self.branch_inner_products,
@@ -131,7 +157,16 @@ class ForwardAccumulatorState:
 
     @classmethod
     def from_checkpoint_payload(cls, payload: Mapping[str, Any]) -> Self:
-        """Validate and reconstruct accumulator state from a loaded checkpoint dictionary."""
+        """
+        Validate and reconstruct accumulator state from a loaded checkpoint dictionary.
+
+        Args:
+            payload: Loaded checkpoint mapping containing saved accumulator fields.
+
+        Returns:
+            Reconstructed `ForwardAccumulatorState` instance.
+
+        """
         return cls(
             branch_inner_products=list(payload["branch_inner_products"]),
             per_sample_lambdas=dict(payload["per_sample_lambdas"]),
@@ -414,7 +449,24 @@ def run_forward_measurement(
     no_resume: bool,
     stop_context: GracefulStopContext,
 ) -> bool:
-    """Measure forward branch geometry, ALiBi attention kernels, and optional RoPE transport kernels."""
+    """
+    Measure forward branch geometry, ALiBi attention kernels, and optional RoPE transport kernels.
+
+    Args:
+        model: Loaded causal language model.
+        eval_config: Evaluation configuration specifying sequence length, batch limit, and dataset settings.
+        forward_config: Forward-stage configuration specifying measurement mode and batch options.
+        prompt_stream: Cached stream supplying tokenized prompt batches.
+        output_dir: Destination directory for forward statistics, checkpoints, and provenance metadata.
+        seed: Random seed recorded for determinism and checkpoint validation.
+        checkpoint_every: Interval in batches between checkpoint writes, where zero disables periodic checkpoints.
+        no_resume: Whether to recompute from scratch and ignore existing outputs.
+        stop_context: Signal tracker controlling graceful checkpointed exits.
+
+    Returns:
+        True when the measurement finishes completely, and False when stopped early for resume.
+
+    """
     if forward_is_complete(output_dir=output_dir) and not no_resume:
         LoggerWrapper.info(
             "Skipping completed forward measurement", output_dir=str(output_dir)

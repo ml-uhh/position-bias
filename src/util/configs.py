@@ -57,7 +57,16 @@ class HFModelConfig(pydantic.BaseModel):
     @pydantic.field_validator("revision")
     @classmethod
     def validate_revision(cls, value: str | None) -> str | None:
-        """Reject whitespace-only revision identifiers."""
+        """
+        Reject whitespace-only revision identifiers.
+
+        Args:
+            value: Optional Hugging Face Hub revision string.
+
+        Returns:
+            Validated revision string or `None`.
+
+        """
         if value is not None and not value.strip():
             raise ValueError("revision must contain non-whitespace characters.")
         return value
@@ -131,7 +140,13 @@ class InterventionMeasurementConfig(pydantic.BaseModel):
 
     @pydantic.model_validator(mode="after")
     def validate_betas(self) -> "InterventionMeasurementConfig":
-        """Ensure betas are sorted ascending, unique, and include 1.0."""
+        """
+        Ensure betas are sorted ascending, unique, and include 1.0.
+
+        Returns:
+            Validated `InterventionMeasurementConfig` instance.
+
+        """
         _validate_beta_tuple(self.betas)
         return self
 
@@ -253,6 +268,12 @@ class InterventionConfig(pydantic.BaseModel):
 
     @pydantic.model_validator(mode="after")
     def validate_betas(self) -> "InterventionConfig":
-        """Ensure betas are sorted ascending, unique, and include 1.0."""
+        """
+        Ensure betas are sorted ascending, unique, and include 1.0.
+
+        Returns:
+            Validated `InterventionConfig` instance.
+
+        """
         _validate_beta_tuple(self.betas)
         return self

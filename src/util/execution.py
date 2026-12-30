@@ -41,7 +41,13 @@ SignalHandler = Callable[[int, FrameType | None], Any] | int | None
 
 
 def configure_determinism(seed: int) -> None:
-    """Enable deterministic PyTorch and Transformers execution for the given seed."""
+    """
+    Enable deterministic PyTorch and Transformers execution for the given seed.
+
+    Args:
+        seed: Random seed passed to `enable_full_determinism`.
+
+    """
     enable_full_determinism(seed, warn_only=True)
 
 
@@ -50,7 +56,17 @@ def extract_model_revision(
     *,
     fallback: str | None,
 ) -> str | None:
-    """Resolve the loaded model commit hash from `model.config` with `fallback` as default."""
+    """
+    Resolve the loaded model commit hash from `model.config` with `fallback` as default.
+
+    Args:
+        model: Loaded Hugging Face causal language model.
+        fallback: Fallback revision identifier used when `_commit_hash` is absent.
+
+    Returns:
+        Resolved commit hash string or `fallback`.
+
+    """
     revision = getattr(model.config, "_commit_hash", None)
     if isinstance(revision, str) and revision:
         return revision
@@ -64,7 +80,13 @@ def reset_peak_gpu_memory() -> None:
 
 
 def peak_gpu_memory_bytes() -> int:
-    """Return peak allocated CUDA memory in bytes, or `0` on CPU-only runs."""
+    """
+    Return peak allocated CUDA memory in bytes, or `0` on CPU-only runs.
+
+    Returns:
+        Peak CUDA memory allocation in bytes.
+
+    """
     return int(torch.cuda.max_memory_allocated()) if torch.cuda.is_available() else 0
 
 
@@ -78,7 +100,13 @@ class GradientMemoryScope:
     """Apply non-reentrant gradient checkpointing and CPU activation offloading for a single gradient pass."""
 
     def __init__(self, *, model: nn.Module) -> None:
-        """Store target model for scoped gradient checkpointing and CPU offloading."""
+        """
+        Store target model for scoped gradient checkpointing and CPU offloading.
+
+        Args:
+            model: Model whose decoder blocks receive non-reentrant checkpoint wrappers.
+
+        """
         self._model = model
         self._saved_block_forwards: list[tuple[nn.Module, bool, object]] = []
         self._enabled_hf_checkpointing = False
@@ -86,7 +114,13 @@ class GradientMemoryScope:
         self._active = False
 
     def open(self) -> Self:
-        """Activate non-reentrant checkpointing wrappers and CPU offloading hooks idempotently."""
+        """
+        Activate non-reentrant checkpointing wrappers and CPU offloading hooks idempotently.
+
+        Returns:
+            This `GradientMemoryScope` instance.
+
+        """
         if self._active:
             return self
         self._active = True
@@ -141,7 +175,13 @@ class GradientMemoryScope:
             self._active = False
 
     def __enter__(self) -> Self:
-        """Activate configured memory-saving controls for the duration of the context."""
+        """
+        Activate configured memory-saving controls for the duration of the context.
+
+        Returns:
+            This `GradientMemoryScope` instance.
+
+        """
         return self.open()
 
     def __exit__(
@@ -150,7 +190,15 @@ class GradientMemoryScope:
         _exc_value: BaseException | None,
         _traceback: TracebackType | None,
     ) -> None:
-        """Restore all model and autograd state modified by `__enter__`."""
+        """
+        Restore all model and autograd state modified by `__enter__`.
+
+        Args:
+            _exc_type: Exception class raised inside the context, if any.
+            _exc_value: Exception instance raised inside the context, if any.
+            _traceback: Traceback associated with the raised exception, if any.
+
+        """
         self.close()
 
 
@@ -175,7 +223,13 @@ class GracefulStopContext:
         self._stop_requested = True
 
     def __enter__(self) -> Self:
-        """Install graceful stop handlers for `SIGINT` and `SIGTERM`."""
+        """
+        Install graceful stop handlers for `SIGINT` and `SIGTERM`.
+
+        Returns:
+            This `GracefulStopContext` instance.
+
+        """
         self._stop_requested = False
         self._previous_sigint = signal.getsignal(signal.SIGINT)
         self._previous_sigterm = signal.getsignal(signal.SIGTERM)
@@ -190,7 +244,15 @@ class GracefulStopContext:
         _exc_value: BaseException | None,
         _traceback: TracebackType | None,
     ) -> None:
-        """Restore the previous `SIGINT` and `SIGTERM` handlers."""
+        """
+        Restore the previous `SIGINT` and `SIGTERM` handlers.
+
+        Args:
+            _exc_type: Exception class raised inside the context, if any.
+            _exc_value: Exception instance raised inside the context, if any.
+            _traceback: Traceback associated with the raised exception, if any.
+
+        """
         if self._active:
             signal.signal(signal.SIGINT, self._previous_sigint)
             signal.signal(signal.SIGTERM, self._previous_sigterm)
@@ -208,7 +270,16 @@ class CachedPromptStream:
         cache_path: Path,
         skip_batches: int,
     ) -> None:
-        """Configure a validated tokenized-batch cache backed by a streaming dataloader."""
+        """
+        Configure a validated tokenized-batch cache backed by a streaming dataloader.
+
+        Args:
+            eval_config: Evaluation configuration specifying dataset, batch size, and sequence length.
+            tokenizer: Tokenizer used to encode streamed dataset records.
+            cache_path: File path storing cached tokenized CPU batches.
+            skip_batches: Number of initial dataset batches skipped before caching begins.
+
+        """
         if skip_batches < 0:
             raise ValueError(f"skip_batches must be nonnegative, got {skip_batches}.")
         self._eval_config = eval_config
@@ -272,7 +343,16 @@ class CachedPromptStream:
     def get_batch(
         self, index: int
     ) -> dict[str, Int[Tensor, "batch sequence_length"]] | None:
-        """Return tokenized batch `index`, streaming and caching new batches on demand."""
+        """
+        Return tokenized batch `index`, streaming and caching new batches on demand.
+
+        Args:
+            index: Zero-based batch index to retrieve.
+
+        Returns:
+            Tokenized CPU batch dictionary when available, and `None` once the dataset ends.
+
+        """
         if index < 0:
             raise ValueError(f"Batch index must be nonnegative, got {index}.")
         while index >= len(self._cached_batches):
@@ -300,7 +380,17 @@ class CachedPromptStream:
         start_batch: int,
         total_batches: int,
     ) -> Iterator[tuple[int, dict[str, Int[Tensor, "batch sequence_length"]]]]:
-        """Yield `(batch_index, batch)` pairs across `[start_batch, total_batches)`."""
+        """
+        Yield `(batch_index, batch)` pairs across `[start_batch, total_batches)`.
+
+        Args:
+            start_batch: First batch index to yield.
+            total_batches: Exclusive upper bound on batch indices to yield.
+
+        Yields:
+            Tuples pairing the batch index with its tokenized CPU batch dictionary.
+
+        """
         for batch_index in range(start_batch, total_batches):
             batch = self.get_batch(batch_index)
             if batch is None:
@@ -313,7 +403,17 @@ class CachedPromptStream:
         start_prompt: int,
         total_prompts: int,
     ) -> Iterator[tuple[int, dict[str, Int[Tensor, "1 sequence_length"]]]]:
-        """Yield single-prompt `(prompt_index, batch)` pairs with batch dimension 1."""
+        """
+        Yield single-prompt `(prompt_index, batch)` pairs with batch dimension 1.
+
+        Args:
+            start_prompt: First prompt index to yield.
+            total_prompts: Exclusive upper bound on prompt indices to yield.
+
+        Yields:
+            Tuples pairing the prompt index with a batch-size-1 tokenized CPU dictionary.
+
+        """
         prompt_index = 0
         batch_index = 0
         while prompt_index < total_prompts:
@@ -355,7 +455,13 @@ class CachedPromptStream:
             gc.collect()
 
     def __enter__(self) -> Self:
-        """Return this prompt stream for scoped cleanup."""
+        """
+        Return this prompt stream for scoped cleanup.
+
+        Returns:
+            This `CachedPromptStream` instance.
+
+        """
         return self
 
     def __exit__(
@@ -364,5 +470,13 @@ class CachedPromptStream:
         _exc_value: BaseException | None,
         _traceback: TracebackType | None,
     ) -> None:
-        """Close the active dataloader iterator when exiting the context."""
+        """
+        Close the active dataloader iterator when exiting the context.
+
+        Args:
+            _exc_type: Exception class raised inside the context, if any.
+            _exc_value: Exception instance raised inside the context, if any.
+            _traceback: Traceback associated with the raised exception, if any.
+
+        """
         self.close()

@@ -30,7 +30,13 @@ class ScalarContentPriorConfig(BaseContentPriorConfig):
 
     @pydantic.model_validator(mode="after")
     def validate_dimensions(self) -> "ScalarContentPriorConfig":
-        """Validate non-empty outer and inner lists with matching row lengths."""
+        """
+        Validate non-empty outer and inner lists with matching row lengths.
+
+        Returns:
+            Validated `ScalarContentPriorConfig` instance.
+
+        """
         if len(self.diagonal_scores) == 0 or len(self.base_scores) == 0:
             raise ValueError("diagonal_scores and base_scores must be non-empty")
         if len(self.diagonal_scores) != len(self.base_scores):

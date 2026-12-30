@@ -19,7 +19,17 @@ def normalized_wasserstein_1(
     left: Float[np.ndarray, " sequence_length"],
     right: Float[np.ndarray, " sequence_length"],
 ) -> float:
-    """Return discrete one-dimensional Wasserstein distance divided by `n-1`."""
+    """
+    Return discrete one-dimensional Wasserstein distance divided by `n-1`.
+
+    Args:
+        left: First non-negative profile vector with positive total mass.
+        right: Second non-negative profile vector matching the length of `left`.
+
+    Returns:
+        Normalized Wasserstein-1 distance in `[0, 1]`.
+
+    """
     left_arr: Float[np.ndarray, " sequence_length"] = np.asarray(left, dtype=float)
     right_arr: Float[np.ndarray, " sequence_length"] = np.asarray(right, dtype=float)
     if left_arr.ndim != 1 or right_arr.ndim != 1 or left_arr.shape != right_arr.shape:
@@ -48,7 +58,17 @@ def profile_distance_metrics(
     measured: Float[np.ndarray, " sequence_length"],
     profile: Float[np.ndarray, " sequence_length"],
 ) -> dict[str, float]:
-    """Return unnormalized/normalized Wasserstein-1 and endpoint masses."""
+    """
+    Return unnormalized and normalized Wasserstein-1 distances and endpoint masses.
+
+    Args:
+        measured: Normalized empirical reference profile vector.
+        profile: Normalized candidate profile vector matching the length of `measured`.
+
+    Returns:
+        Dictionary containing token-scale distance, normalized distance, token-0 mass, and last-token mass.
+
+    """
     measured_arr: Float[np.ndarray, " sequence_length"] = np.asarray(
         measured, dtype=np.float64
     )
@@ -78,7 +98,17 @@ def compute_lambda_variants(
     residual: Float[torch.Tensor, "batch sequence_length hidden"],
     attention_output: Float[torch.Tensor, "batch sequence_length hidden"],
 ) -> tuple[Float[torch.Tensor, " batch"], Float[torch.Tensor, " batch"]]:
-    """Return sequence-level Frobenius relative-norm and norm-Shapley mixing weights."""
+    """
+    Return sequence-level Frobenius relative-norm and norm-Shapley mixing weights.
+
+    Args:
+        residual: Residual stream input tensor entering the attention block.
+        attention_output: Pre-residual attention branch output tensor.
+
+    Returns:
+        Pair of per-sequence tensors `(relative_norm, norm_shapley)`.
+
+    """
     residual_f: Float[torch.Tensor, "batch sequence_length hidden"] = residual.float()
     attention_f: Float[torch.Tensor, "batch sequence_length hidden"] = (
         attention_output.to(residual_f.device).float()

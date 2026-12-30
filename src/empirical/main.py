@@ -67,7 +67,19 @@ def run_empirical(
     checkpoint_every: int,
     no_resume: bool,
 ) -> bool:
-    """Execute all pending measurement tasks declared in `config` with a single model load."""
+    """
+    Execute all pending measurement tasks declared in `config` with a single model load.
+
+    Args:
+        config: Declarative evaluation configuration specifying enabled empirical tasks.
+        seed: Random seed passed to deterministic execution setup.
+        checkpoint_every: Interval in batches or prompts between checkpoint writes, where zero disables periodic checkpoints.
+        no_resume: Whether to recompute all enabled tasks from scratch.
+
+    Returns:
+        True when all enabled tasks complete, and False when interrupted cleanly after checkpointing.
+
+    """
     if checkpoint_every < 0:
         raise ValueError(
             f"checkpoint_every must be nonnegative, got {checkpoint_every}."
@@ -181,7 +193,16 @@ def main(
         typer.Option("--no-resume", help="Recompute all enabled tasks from scratch."),
     ] = False,
 ) -> None:
-    """Run all empirical GPU measurements configured in an `EvalConfig` YAML file."""
+    """
+    Run all empirical GPU measurements configured in an `EvalConfig` YAML file.
+
+    Args:
+        config_path: Path to the `EvalConfig` YAML file.
+        seed: Random seed for deterministic execution.
+        checkpoint_every: Interval in batches or prompts between checkpoint writes, where zero disables periodic checkpoints.
+        no_resume: Whether to recompute all enabled tasks from scratch.
+
+    """
     config = load_config(config_path, EvalConfig)
     LoggerWrapper.initialize(config.logging_config, is_main_process=True)
     run_empirical(

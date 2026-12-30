@@ -45,7 +45,16 @@ from src.util.provenance import (
 
 
 def attribution_is_complete(*, output_dir: Path) -> bool:
-    """Return whether `output_prob_input_grad_l2_mean.npy` and completed provenance metadata exist in `output_dir`."""
+    """
+    Return whether `output_prob_input_grad_l2_mean.npy` and completed provenance metadata exist in `output_dir`.
+
+    Args:
+        output_dir: Directory containing attribution measurement outputs.
+
+    Returns:
+        True when the output array and completed provenance record exist.
+
+    """
     return (
         output_dir / "output_prob_input_grad_l2_mean.npy"
     ).exists() and stage_provenance_is_complete(output_dir, stage="attribution")
@@ -57,7 +66,18 @@ def output_probability_attribution(
     input_ids: Int[Tensor, "batch sequence_length"],
     attention_mask: Int[Tensor, "batch sequence_length"],
 ) -> tuple[Float[Tensor, "batch sequence_length"], Float[Tensor, " batch"]]:
-    """Return per-token input-embedding gradient norms and predicted-token probabilities."""
+    """
+    Return per-token input-embedding gradient norms and predicted-token probabilities.
+
+    Args:
+        model: Causal language model evaluated in inference mode.
+        input_ids: Token ID batch tensor.
+        attention_mask: Binary attention mask matching `input_ids`.
+
+    Returns:
+        Pair containing per-token gradient L2 norms and maximum next-token probabilities.
+
+    """
     embed = model.get_input_embeddings()
     assert isinstance(embed, nn.Embedding)
     embed_device = embed.weight.device
@@ -103,7 +123,16 @@ class AttributionAccumulatorState:
         *,
         signature: Mapping[str, Any],
     ) -> dict[str, Any]:
-        """Serialize accumulator state and run signature for atomic checkpoint persistence."""
+        """
+        Serialize accumulator state and run signature for atomic checkpoint persistence.
+
+        Args:
+            signature: Run signature stored alongside accumulator tensors for resume validation.
+
+        Returns:
+            Dictionary ready for `atomic_torch_save`.
+
+        """
         return {
             "signature": dict(signature),
             "attribution_sum": self.attribution_sum,
@@ -115,7 +144,16 @@ class AttributionAccumulatorState:
 
     @classmethod
     def from_checkpoint_payload(cls, payload: Mapping[str, Any]) -> Self:
-        """Validate and reconstruct accumulator state from a loaded checkpoint dictionary."""
+        """
+        Validate and reconstruct accumulator state from a loaded checkpoint dictionary.
+
+        Args:
+            payload: Loaded checkpoint mapping containing saved accumulator fields.
+
+        Returns:
+            Reconstructed `AttributionAccumulatorState` instance.
+
+        """
         raw_sum = payload["attribution_sum"]
         raw_count = payload["attribution_count"]
         assert isinstance(raw_sum, Tensor)
@@ -174,7 +212,24 @@ def run_attribution_measurement(
     no_resume: bool,
     stop_context: GracefulStopContext,
 ) -> bool:
-    """Measure and save the corpus-mean final-output attribution profile."""
+    """
+    Measure and save the corpus-mean final-output attribution profile.
+
+    Args:
+        model: Loaded causal language model.
+        eval_config: Evaluation configuration specifying sequence length, batch limit, and dataset settings.
+        attribution_config: Attribution-stage configuration overrides.
+        prompt_stream: Cached stream supplying tokenized prompt batches.
+        output_dir: Destination directory for attribution arrays, checkpoints, and provenance metadata.
+        seed: Random seed recorded for determinism and checkpoint validation.
+        checkpoint_every: Interval in batches between checkpoint writes, where zero disables periodic checkpoints.
+        no_resume: Whether to recompute from scratch and ignore existing outputs.
+        stop_context: Signal tracker controlling graceful checkpointed exits.
+
+    Returns:
+        True when the measurement finishes completely, and False when stopped early for resume.
+
+    """
     if attribution_is_complete(output_dir=output_dir) and not no_resume:
         LoggerWrapper.info(
             "Skipping completed attribution measurement", output_dir=str(output_dir)

@@ -8,7 +8,17 @@ def shapley_lambdas_from_statistics(
     statistics: Float[np.ndarray, "... 3"],
     beta: float,
 ) -> Float[np.ndarray, "..."]:
-    """Compute norm-Shapley coefficients at `beta` from `[||r||^2, ||a||^2, <r, a>]`."""
+    """
+    Compute norm-Shapley coefficients at `beta` from `[||r||^2, ||a||^2, <r, a>]`.
+
+    Args:
+        statistics: Array whose trailing axis stores residual norm squared, attention norm squared, and branch inner product.
+        beta: Positive scale factor applied to the attention branch.
+
+    Returns:
+        Array of norm-Shapley mixing coefficients clipped to `[0, 1]`.
+
+    """
     if beta <= 0:
         raise ValueError(f"beta must be positive, got {beta}.")
     stats: Float[np.ndarray, "... 3"] = np.asarray(statistics, dtype=np.float64)
@@ -34,7 +44,17 @@ def mean_shapley_schedule(
     statistics: Float[np.ndarray, "prompts layers 3"],
     beta: float,
 ) -> list[float]:
-    """Average per-prompt norm-Shapley coefficients within each layer."""
+    """
+    Average per-prompt norm-Shapley coefficients within each layer.
+
+    Args:
+        statistics: Array of shape `(prompts, layers, 3)` holding branch norms and inner products.
+        beta: Positive scale factor applied to the attention branch.
+
+    Returns:
+        List containing the mean norm-Shapley coefficient for each layer.
+
+    """
     stats: Float[np.ndarray, "prompts layers 3"] = np.asarray(
         statistics, dtype=np.float64
     )

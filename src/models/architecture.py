@@ -64,6 +64,13 @@ def architecture_layers(model: nn.Module) -> tuple[list[nn.Module], list[nn.Modu
     Return `(decoder_blocks, attention_branch_modules)` for supported architectures.
 
     Each returned attention module outputs the pre-residual attention branch tensor immediately before the residual addition (for Bloom, `self_attention.dense` runs before `BloomAttention` adds the residual internally).
+
+    Args:
+        model: Causal language model instance to inspect.
+
+    Returns:
+        Pair of ordered lists containing decoder blocks and pre-residual attention branch modules.
+
     """
     match model:
         case MptForCausalLM():
@@ -117,7 +124,16 @@ def architecture_layers(model: nn.Module) -> tuple[list[nn.Module], list[nn.Modu
 def source_attention_wrappers(
     model: nn.Module,
 ) -> tuple[list[nn.Module], list[RopeAttentionWrapper]]:
-    """Return `(decoder_blocks, attention_wrappers)` for wrapped RoPE models."""
+    """
+    Return `(decoder_blocks, attention_wrappers)` for wrapped RoPE models.
+
+    Args:
+        model: RoPE causal language model whose attention layers are wrapped.
+
+    Returns:
+        Pair of ordered lists containing decoder blocks and attention wrapper modules.
+
+    """
     blocks: list[nn.Module] = []
     wrappers: list[RopeAttentionWrapper] = []
     match model:
@@ -160,7 +176,16 @@ def source_attention_wrappers(
 def alibi_attention_modules(
     model: nn.Module,
 ) -> tuple[list[nn.Module], list[nn.Module], list[AlibiAttentionModule]]:
-    """Return `(decoder_blocks, branch_modules, attention_modules)` for ALiBi architectures."""
+    """
+    Return `(decoder_blocks, branch_modules, attention_modules)` for ALiBi architectures.
+
+    Args:
+        model: ALiBi causal language model instance to inspect.
+
+    Returns:
+        Tuple of ordered lists containing decoder blocks, pre-residual branch modules, and attention modules.
+
+    """
     blocks: list[nn.Module] = []
     branch_modules: list[nn.Module] = []
     attention_modules: list[AlibiAttentionModule] = []
@@ -204,12 +229,30 @@ def alibi_attention_modules(
 
 
 def decoder_blocks(model: nn.Module) -> list[nn.Module]:
-    """Return each layer's decoder-block module in forward order."""
+    """
+    Return each layer's decoder-block module in forward order.
+
+    Args:
+        model: Causal language model instance to inspect.
+
+    Returns:
+        Ordered list of decoder block modules.
+
+    """
     return architecture_layers(model)[0]
 
 
 def attention_branch_modules(model: nn.Module) -> list[nn.Module]:
-    """Return each layer's pre-residual attention-branch submodule in forward order."""
+    """
+    Return each layer's pre-residual attention-branch submodule in forward order.
+
+    Args:
+        model: Causal language model instance to inspect.
+
+    Returns:
+        Ordered list of pre-residual attention branch modules.
+
+    """
     return architecture_layers(model)[1]
 
 
@@ -220,7 +263,19 @@ def load_causal_lm(
     wrap_attention: bool,
     validate_architecture: bool,
 ) -> tuple[PreTrainedModel, PreTrainedTokenizer]:
-    """Load an eval-mode causal LM and tokenizer from an `EvalConfig`."""
+    """
+    Load an eval-mode causal LM and tokenizer from an `EvalConfig`.
+
+    Args:
+        eval_config: Evaluation configuration specifying model identifier, revision, and device placement.
+        eager_attention: Whether to load the model with the eager attention implementation.
+        wrap_attention: Whether to replace supported RoPE attention modules with capture wrappers.
+        validate_architecture: Whether to verify that the loaded architecture matches a supported dispatch branch.
+
+    Returns:
+        Pair containing the loaded evaluation-mode model and left-padded tokenizer.
+
+    """
     model_config = eval_config.hf_model_config
     LoggerWrapper.info(
         "Loading model and tokenizer",

@@ -68,7 +68,17 @@ class SmolLM3AttentionWrapper(SmolLM3Attention):
         *,
         query_chunk_size: int,
     ) -> list[Float[torch.Tensor, "batch query key"]]:
-        """Return forward-only ALTI scores for exact source vectors."""
+        """
+        Return forward-only ALTI scores for exact source vectors.
+
+        Args:
+            decompositions: Per-output tuples pairing an optional diagonal addition tensor with the local target tensor.
+            query_chunk_size: Number of query positions processed per chunk.
+
+        Returns:
+            List of source removal score tensors matching the order of `decompositions`.
+
+        """
         return value_source_removal_scores(
             self,
             decompositions,

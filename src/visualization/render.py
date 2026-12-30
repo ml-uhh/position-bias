@@ -190,7 +190,13 @@ class PaperRenderConfig(pydantic.BaseModel):
 
     @pydantic.model_validator(mode="after")
     def validate_model_references(self) -> "PaperRenderConfig":
-        """Validate model membership and positional-encoding families across configured rosters."""
+        """
+        Validate model membership and positional-encoding families across configured rosters.
+
+        Returns:
+            Validated `PaperRenderConfig` instance.
+
+        """
         if not self.models:
             raise ValueError("models must be non-empty.")
         rosters: tuple[
@@ -270,18 +276,45 @@ class PaperRenderConfig(pydantic.BaseModel):
         return self._models_for_family("rope")
 
     def dataset_display_label(self, dataset: str) -> str:
-        """Return the display title for a dataset identifier."""
+        """
+        Return the display title for a dataset identifier.
+
+        Args:
+            dataset: Canonical dataset identifier string.
+
+        Returns:
+            Human-readable dataset label.
+
+        """
         return self.dataset_labels.get(dataset, dataset)
 
 
 def read_csv(path: Path) -> list[dict[str, str]]:
-    """Read a CSV file as a list of row dicts."""
+    """
+    Read a CSV file as a list of row dicts.
+
+    Args:
+        path: Source CSV file path.
+
+    Returns:
+        List of row dictionaries parsed by `csv.DictReader`.
+
+    """
     with path.open(encoding="utf-8", newline="") as stream:
         return list(csv.DictReader(stream))
 
 
 def rollout_metrics(directory: Path) -> dict[str, float]:
-    """Extract normalized W1 metrics for all four rollout schedules from metrics.csv."""
+    """
+    Extract normalized W1 metrics for all four rollout schedules from `metrics.csv`.
+
+    Args:
+        directory: Rollout output directory containing `metrics.csv`.
+
+    Returns:
+        Dictionary mapping each rollout schedule name to its mean-field normalized Wasserstein-1 distance.
+
+    """
     rows = read_csv(directory / "metrics.csv")
     by_name = {
         row["variant"]: row for row in rows if row["aggregation"] == "mean_field"
@@ -293,7 +326,16 @@ def rollout_metrics(directory: Path) -> dict[str, float]:
 
 
 def rollout_profiles(directory: Path) -> dict[str, Float[np.ndarray, " axis"]]:
-    """Load normalized rollout profiles and norm-Shapley lambda schedule from NPZ."""
+    """
+    Load normalized rollout profiles and norm-Shapley lambda schedule from NPZ.
+
+    Args:
+        directory: Rollout output directory containing `rollout_results.npz`.
+
+    Returns:
+        Dictionary containing normalized profiles, mean lambda schedule, and 95% confidence bounds.
+
+    """
     with np.load(directory / "rollout_results.npz", allow_pickle=False) as data:
         return {
             "measured": normalize_profile(data["measured"]),
@@ -314,7 +356,15 @@ def write_table(
     stem: str,
     rows: Sequence[Mapping[str, TableScalar]],
 ) -> None:
-    """Write CSV rows for one paper table."""
+    """
+    Write CSV rows for one paper table.
+
+    Args:
+        output_dir: Root paper output directory containing the `tables/` subdirectory.
+        stem: Base filename stem for `tables/<stem>.csv`.
+        rows: Sequence of row mappings to persist when non-empty.
+
+    """
     if not rows:
         return
     atomic_write_csv(output_dir / "tables" / f"{stem}.csv", rows)
@@ -335,7 +385,14 @@ def _append_mean_row(
 
 
 def render_model_table(config: PaperRenderConfig, *, output_dir: Path) -> None:
-    """Render the model inventory table."""
+    """
+    Render the model inventory table.
+
+    Args:
+        config: Validated paper render configuration listing models and metadata.
+        output_dir: Root paper output directory receiving `tables/models.csv`.
+
+    """
     rows = [
         {
             "model": model,
@@ -354,7 +411,15 @@ def render_main_rollout_table(
     results_dir: Path,
     output_dir: Path,
 ) -> None:
-    """Render the primary 256-token Wasserstein distance table."""
+    """
+    Render the primary 256-token Wasserstein distance table.
+
+    Args:
+        config: Validated paper render configuration listing models and primary dataset.
+        results_dir: Root directory containing canonical experiment outputs.
+        output_dir: Root paper output directory receiving `tables/main_wasserstein_256.csv`.
+
+    """
     if not config.main_datasets:
         return
     primary_dataset = config.main_datasets[0]
@@ -382,7 +447,15 @@ def render_rollout_grid_table(
     results_dir: Path,
     output_dir: Path,
 ) -> None:
-    """Render the multi-dataset 256-token Wasserstein pivot table."""
+    """
+    Render the multi-dataset 256-token Wasserstein pivot table.
+
+    Args:
+        config: Validated paper render configuration listing models and main datasets.
+        results_dir: Root directory containing canonical experiment outputs.
+        output_dir: Root paper output directory receiving `tables/wasserstein_256.csv`.
+
+    """
     collected: dict[tuple[str, str], dict[str, float]] = {}
     for model in config.models:
         for dataset in config.main_datasets:
@@ -416,7 +489,15 @@ def render_context_rollout_table(
     results_dir: Path,
     output_dir: Path,
 ) -> None:
-    """Render the 2048-token long-context Wasserstein distance table."""
+    """
+    Render the 2048-token long-context Wasserstein distance table.
+
+    Args:
+        config: Validated paper render configuration listing models and context datasets.
+        results_dir: Root directory containing canonical experiment outputs.
+        output_dir: Root paper output directory receiving `tables/wasserstein_2048.csv`.
+
+    """
     include_dataset = len(config.context_datasets) > 1
     rows: list[TableRow] = []
     for model in config.models:
@@ -442,7 +523,15 @@ def render_blankout_table(
     results_dir: Path,
     output_dir: Path,
 ) -> None:
-    """Render the blank-out validation table with a Mean summary row."""
+    """
+    Render the blank-out validation table with a Mean summary row.
+
+    Args:
+        config: Validated paper render configuration listing models.
+        results_dir: Root directory containing canonical experiment outputs.
+        output_dir: Root paper output directory receiving `tables/blankout.csv`.
+
+    """
     rows: list[TableRow] = []
     for model in config.models:
         path = results_dir / "fineweb-edu" / "256" / model / "blankout" / "metrics.csv"
@@ -474,7 +563,15 @@ def render_approximation_table(
     results_dir: Path,
     output_dir: Path,
 ) -> None:
-    """Render the corpus-rollout approximation-error pivot table scaled by 1e3."""
+    """
+    Render the corpus-rollout approximation-error pivot table scaled by 1e3.
+
+    Args:
+        config: Validated paper render configuration listing models and main datasets.
+        results_dir: Root directory containing canonical experiment outputs.
+        output_dir: Root paper output directory receiving `tables/approximation_errors.csv`.
+
+    """
     collected: dict[tuple[str, str], dict[str, float]] = {}
     for model in config.models:
         for dataset in config.main_datasets:
@@ -520,7 +617,15 @@ def render_mixing_table(
     results_dir: Path,
     output_dir: Path,
 ) -> None:
-    """Render the mixing-schedule ablation table with a Mean summary row."""
+    """
+    Render the mixing-schedule ablation table with a Mean summary row.
+
+    Args:
+        config: Validated paper render configuration listing models.
+        results_dir: Root directory containing canonical experiment outputs.
+        output_dir: Root paper output directory receiving `tables/mixing_ablation.csv`.
+
+    """
     rows: list[TableRow] = []
     for model in config.models:
         main_dir = results_dir / "fineweb-edu" / "256" / model / "rollout"
@@ -551,7 +656,15 @@ def render_monotonicity_table(
     results_dir: Path,
     output_dir: Path,
 ) -> None:
-    """Render the stochastic-monotonicity table."""
+    """
+    Render the stochastic-monotonicity table.
+
+    Args:
+        config: Validated paper render configuration listing models and main datasets.
+        results_dir: Root directory containing canonical experiment outputs.
+        output_dir: Root paper output directory receiving `tables/monotonicity.csv`.
+
+    """
     rows: list[TableRow] = []
     for model in config.models:
         for dataset in config.main_datasets:
@@ -588,7 +701,15 @@ def render_intervention_tables(
     results_dir: Path,
     output_dir: Path,
 ) -> None:
-    """Render percentage-point intervention deltas and pivoted stability tables."""
+    """
+    Render percentage-point intervention deltas and pivoted stability tables.
+
+    Args:
+        config: Validated paper render configuration listing intervention models and beta values.
+        results_dir: Root directory containing canonical experiment outputs.
+        output_dir: Root paper output directory receiving `intervention_deltas.csv` and `intervention_stability.csv`.
+
+    """
     if not config.intervention_betas:
         return
     delta_rows: list[TableRow] = []
@@ -639,7 +760,14 @@ def render_intervention_tables(
 
 
 def render_license_table(config: PaperRenderConfig, *, output_dir: Path) -> None:
-    """Render the model and dataset license manifest table."""
+    """
+    Render the model and dataset license manifest table.
+
+    Args:
+        config: Validated paper render configuration listing license entries.
+        output_dir: Root paper output directory receiving `tables/licenses.csv`.
+
+    """
     rows = [
         {
             "resource": entry.resource,
@@ -1093,7 +1221,15 @@ def render_profiles_and_lambdas(
     results_dir: Path,
     output_dir: Path,
 ) -> None:
-    """Render 256-token influence profile grids and mixing-coefficient schedules."""
+    """
+    Render 256-token influence profile grids and mixing-coefficient schedules.
+
+    Args:
+        config: Validated paper render configuration listing models, datasets, and figure rosters.
+        results_dir: Root directory containing canonical experiment outputs.
+        output_dir: Root paper output directory receiving profile and lambda figures.
+
+    """
     figure_root = output_dir / "figures"
     profile_root = figure_root / "profiles"
     profile_root.mkdir(parents=True, exist_ok=True)
@@ -1164,7 +1300,15 @@ def render_context_profiles(
     results_dir: Path,
     output_dir: Path,
 ) -> None:
-    """Render 2048-token gradient influence grids for configured context datasets."""
+    """
+    Render 2048-token gradient influence grids for configured context datasets.
+
+    Args:
+        config: Validated paper render configuration listing context datasets and Figure 6 rosters.
+        results_dir: Root directory containing canonical experiment outputs.
+        output_dir: Root paper output directory receiving Figure 6 PDFs.
+
+    """
     figure_root = output_dir / "figures"
     figure_root.mkdir(parents=True, exist_ok=True)
     for dataset in config.context_datasets:
@@ -1215,7 +1359,15 @@ def main(
         typer.Option("--config", help="Path to PaperRenderConfig YAML."),
     ] = DEFAULT_RENDER_CONFIG_PATH,
 ) -> None:
-    """Render all available paper tables and figures from canonical result directories."""
+    """
+    Render all available paper tables and figures from canonical result directories.
+
+    Args:
+        results_dir: Root directory containing canonical experiment outputs.
+        output_dir: Destination directory for rendered tables and figures.
+        config_path: Path to the `PaperRenderConfig` YAML file.
+
+    """
     config = load_config(config_path, PaperRenderConfig)
     LoggerWrapper.initialize(config.logging_config, is_main_process=True)
     output_dir.mkdir(parents=True, exist_ok=True)

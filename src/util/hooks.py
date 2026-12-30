@@ -27,7 +27,16 @@ HookOutput = Shaped[Tensor, "..."] | tuple[Shaped[Tensor, "..."], ...]
 def extract_attention_tensor(
     output: HookOutput,
 ) -> Float[Tensor, "batch sequence_length hidden"]:
-    """Return the pre-residual attention branch tensor from a hook output."""
+    """
+    Return the pre-residual attention branch tensor from a hook output.
+
+    Args:
+        output: Raw module hook output tensor or tuple containing the hidden tensor at index 0.
+
+    Returns:
+        Pre-residual attention output tensor.
+
+    """
     if isinstance(output, tuple):
         return output[0]
     return output
@@ -36,7 +45,16 @@ def extract_attention_tensor(
 def row_normalize_with_identity(
     scores: Float[Tensor, "batch query key"],
 ) -> Float[Tensor, "batch query key"]:
-    """Normalize nonnegative score rows and assign identity rows where a row sums near zero."""
+    """
+    Normalize nonnegative score rows and assign identity rows where a row sums near zero.
+
+    Args:
+        scores: Nonnegative score matrix tensor of shape `(batch, query, key)`.
+
+    Returns:
+        Row-stochastic kernel tensor matching the shape of `scores`.
+
+    """
     denominator: Float[Tensor, "batch query 1"] = einops.reduce(
         scores,
         "batch query key -> batch query 1",
@@ -103,7 +121,14 @@ class BranchActivationCapture:
         decoder_layers: Sequence[nn.Module],
         attention_modules: Sequence[nn.Module],
     ) -> None:
-        """Store matched decoder layers and attention-branch submodules for hook registration."""
+        """
+        Store matched decoder layers and attention-branch submodules for hook registration.
+
+        Args:
+            decoder_layers: Ordered sequence of transformer decoder block modules.
+            attention_modules: Ordered sequence of pre-residual attention modules aligned with `decoder_layers`.
+
+        """
         if not decoder_layers:
             raise ValueError("decoder_layers must be non-empty.")
         if len(decoder_layers) != len(attention_modules):
@@ -122,7 +147,16 @@ class BranchActivationCapture:
 
     @classmethod
     def from_model(cls, model: nn.Module) -> Self:
-        """Create a branch capture context resolved from a supported causal LM."""
+        """
+        Create a branch capture context resolved from a supported causal LM.
+
+        Args:
+            model: Supported causal language model instance.
+
+        Returns:
+            Configured `BranchActivationCapture` instance.
+
+        """
         decoder_layers, attention_modules = architecture_layers(model)
         return cls(decoder_layers=decoder_layers, attention_modules=attention_modules)
 
@@ -164,7 +198,13 @@ class BranchActivationCapture:
         return capture_attention
 
     def open(self) -> Self:
-        """Register pre-hooks on decoder layers and forward hooks on attention submodules."""
+        """
+        Register pre-hooks on decoder layers and forward hooks on attention submodules.
+
+        Returns:
+            This `BranchActivationCapture` instance.
+
+        """
         if self._handles:
             raise RuntimeError("BranchActivationCapture hooks are already registered.")
         self.clear()
@@ -196,7 +236,13 @@ class BranchActivationCapture:
             Float[Tensor, "batch sequence_length hidden"],
         ]
     ]:
-        """Return validated `(residual, attention_output)` pairs in layer order."""
+        """
+        Return validated `(residual, attention_output)` pairs in layer order.
+
+        Returns:
+            List of `(residual, attention_output)` tensor pairs for each hooked layer.
+
+        """
         pairs: list[
             tuple[
                 Float[Tensor, "batch sequence_length hidden"],
@@ -218,11 +264,23 @@ class BranchActivationCapture:
         return pairs
 
     def branch_inner_products(self) -> Float[Tensor, "batch layers 3"]:
-        """Return per-sample, per-layer `[||r||^2, ||a||^2, <r, a>]` in CPU float64."""
+        """
+        Return per-sample, per-layer `[||r||^2, ||a||^2, <r, a>]` in CPU float64.
+
+        Returns:
+            CPU float64 tensor of shape `(batch, layers, 3)`.
+
+        """
         return _compute_branch_inner_products(self.layer_pairs())
 
     def __enter__(self) -> Self:
-        """Register hooks for the duration of the context."""
+        """
+        Register hooks for the duration of the context.
+
+        Returns:
+            This `BranchActivationCapture` instance.
+
+        """
         return self.open()
 
     def __exit__(
@@ -231,7 +289,15 @@ class BranchActivationCapture:
         _exc_value: BaseException | None,
         _traceback: TracebackType | None,
     ) -> None:
-        """Remove hooks and clear captured tensors when exiting the context."""
+        """
+        Remove hooks and clear captured tensors when exiting the context.
+
+        Args:
+            _exc_type: Exception class raised inside the context, if any.
+            _exc_value: Exception instance raised inside the context, if any.
+            _traceback: Traceback associated with the raised exception, if any.
+
+        """
         self.close()
 
 
@@ -245,7 +311,15 @@ class AlibiAttentionCapture:
         branch_modules: Sequence[nn.Module],
         attention_modules: Sequence[AlibiAttentionModule],
     ) -> None:
-        """Store matched decoder layers, branch modules, and ALiBi attention modules."""
+        """
+        Store matched decoder layers, branch modules, and ALiBi attention modules.
+
+        Args:
+            decoder_layers: Ordered sequence of transformer decoder block modules.
+            branch_modules: Ordered sequence of pre-residual branch modules aligned with `decoder_layers`.
+            attention_modules: Ordered sequence of ALiBi attention modules aligned with `decoder_layers`.
+
+        """
         if not decoder_layers:
             raise ValueError("decoder_layers must be non-empty.")
         if len(decoder_layers) != len(branch_modules) or len(decoder_layers) != len(
@@ -270,7 +344,16 @@ class AlibiAttentionCapture:
 
     @classmethod
     def from_model(cls, model: nn.Module) -> Self:
-        """Create a streaming ALiBi attention capture context resolved from a supported model."""
+        """
+        Create a streaming ALiBi attention capture context resolved from a supported model.
+
+        Args:
+            model: Supported ALiBi causal language model instance.
+
+        Returns:
+            Configured `AlibiAttentionCapture` instance.
+
+        """
         decoder_layers, branch_modules, attention_modules = alibi_attention_modules(
             model
         )
@@ -345,7 +428,13 @@ class AlibiAttentionCapture:
         return capture_attention_kernel
 
     def open(self) -> Self:
-        """Register layer, branch, and streaming attention-probability hooks."""
+        """
+        Register layer, branch, and streaming attention-probability hooks.
+
+        Returns:
+            This `AlibiAttentionCapture` instance.
+
+        """
         if self._handles:
             raise RuntimeError("AlibiAttentionCapture hooks are already registered.")
         self.clear()
@@ -403,7 +492,13 @@ class AlibiAttentionCapture:
             Float[Tensor, "batch sequence_length hidden"],
         ]
     ]:
-        """Return validated `(residual, attention_output)` pairs in layer order."""
+        """
+        Return validated `(residual, attention_output)` pairs in layer order.
+
+        Returns:
+            List of `(residual, attention_output)` tensor pairs for each hooked layer.
+
+        """
         pairs: list[
             tuple[
                 Float[Tensor, "batch sequence_length hidden"],
@@ -425,13 +520,25 @@ class AlibiAttentionCapture:
         return pairs
 
     def branch_inner_products(self) -> Float[Tensor, "batch layers 3"]:
-        """Return per-sample, per-layer `[||r||^2, ||a||^2, <r, a>]` in CPU float64."""
+        """
+        Return per-sample, per-layer `[||r||^2, ||a||^2, <r, a>]` in CPU float64.
+
+        Returns:
+            CPU float64 tensor of shape `(batch, layers, 3)`.
+
+        """
         return _compute_branch_inner_products(self.layer_pairs())
 
     def attention_kernels(
         self,
     ) -> Float[Tensor, "batch layers sequence_length sequence_length"]:
-        """Return stacked row-normalized head-averaged attention kernels in CPU float64."""
+        """
+        Return stacked row-normalized head-averaged attention kernels in CPU float64.
+
+        Returns:
+            CPU float64 tensor of shape `(batch, layers, sequence_length, sequence_length)`.
+
+        """
         kernels: list[Float[Tensor, "batch sequence_length sequence_length"]] = [
             value for value in self._attention_kernels if value is not None
         ]
@@ -442,7 +549,13 @@ class AlibiAttentionCapture:
         return torch.stack(kernels, dim=1)
 
     def __enter__(self) -> Self:
-        """Register hooks for the duration of the context."""
+        """
+        Register hooks for the duration of the context.
+
+        Returns:
+            This `BranchActivationCapture` instance.
+
+        """
         return self.open()
 
     def __exit__(
@@ -451,7 +564,15 @@ class AlibiAttentionCapture:
         _exc_value: BaseException | None,
         _traceback: TracebackType | None,
     ) -> None:
-        """Remove hooks and clear captured tensors when exiting the context."""
+        """
+        Remove hooks and clear captured tensors when exiting the context.
+
+        Args:
+            _exc_type: Exception class raised inside the context, if any.
+            _exc_value: Exception instance raised inside the context, if any.
+            _traceback: Traceback associated with the raised exception, if any.
+
+        """
         self.close()
 
 
@@ -465,7 +586,15 @@ class TransportActivationCapture:
         attention_wrappers: Sequence[RopeAttentionWrapper],
         query_chunk_size: int,
     ) -> None:
-        """Store matched decoder layers, RoPE wrappers, and chunk size for transport capture."""
+        """
+        Store matched decoder layers, RoPE wrappers, and chunk size for transport capture.
+
+        Args:
+            decoder_layers: Ordered sequence of transformer decoder block modules.
+            attention_wrappers: Ordered sequence of wrapped RoPE attention modules aligned with `decoder_layers`.
+            query_chunk_size: Number of query rows processed per chunk during transport computation.
+
+        """
         if query_chunk_size < 1:
             raise ValueError(
                 f"query_chunk_size must be positive, got {query_chunk_size}."
@@ -492,7 +621,17 @@ class TransportActivationCapture:
 
     @classmethod
     def from_model(cls, model: nn.Module, *, query_chunk_size: int) -> Self:
-        """Create a transport capture context resolved from a wrapped RoPE model."""
+        """
+        Create a transport capture context resolved from a wrapped RoPE model.
+
+        Args:
+            model: Wrapped RoPE causal language model instance.
+            query_chunk_size: Number of query rows processed per chunk during transport computation.
+
+        Returns:
+            Configured `TransportActivationCapture` instance.
+
+        """
         decoder_layers, attention_wrappers = source_attention_wrappers(model)
         return cls(
             decoder_layers=decoder_layers,
@@ -564,7 +703,13 @@ class TransportActivationCapture:
         return capture_transport
 
     def open(self) -> Self:
-        """Enable wrapper source-projection capture and register layer hooks."""
+        """
+        Enable wrapper source-projection capture and register layer hooks.
+
+        Returns:
+            This `TransportActivationCapture` instance.
+
+        """
         if self._handles:
             raise RuntimeError(
                 "TransportActivationCapture hooks are already registered."
@@ -602,7 +747,13 @@ class TransportActivationCapture:
             Float[Tensor, "batch sequence_length hidden"],
         ]
     ]:
-        """Return validated `(residual, attention_output)` pairs in layer order."""
+        """
+        Return validated `(residual, attention_output)` pairs in layer order.
+
+        Returns:
+            List of `(residual, attention_output)` tensor pairs for each hooked layer.
+
+        """
         pairs: list[
             tuple[
                 Float[Tensor, "batch sequence_length hidden"],
@@ -620,13 +771,25 @@ class TransportActivationCapture:
         return pairs
 
     def branch_inner_products(self) -> Float[Tensor, "batch layers 3"]:
-        """Return per-sample, per-layer `[||r||^2, ||a||^2, <r, a>]` in CPU float64."""
+        """
+        Return per-sample, per-layer `[||r||^2, ||a||^2, <r, a>]` in CPU float64.
+
+        Returns:
+            CPU float64 tensor of shape `(batch, layers, 3)`.
+
+        """
         return _compute_branch_inner_products(self.layer_pairs())
 
     def transport_kernels(
         self,
     ) -> Float[Tensor, "batch layers sequence_length sequence_length"]:
-        """Return stacked row-normalized transport kernels across all layers."""
+        """
+        Return stacked row-normalized transport kernels across all layers.
+
+        Returns:
+            Float32 tensor of shape `(batch, layers, sequence_length, sequence_length)`.
+
+        """
         score_values: list[Float[Tensor, "batch sequence_length sequence_length"]] = [
             value for value in self._transport_scores if value is not None
         ]
@@ -640,7 +803,13 @@ class TransportActivationCapture:
         ).float()
 
     def __enter__(self) -> Self:
-        """Enable projection capture and register hooks for the duration of the context."""
+        """
+        Enable projection capture and register hooks for the duration of the context.
+
+        Returns:
+            This `TransportActivationCapture` instance.
+
+        """
         return self.open()
 
     def __exit__(
@@ -649,7 +818,15 @@ class TransportActivationCapture:
         _exc_value: BaseException | None,
         _traceback: TracebackType | None,
     ) -> None:
-        """Disable projection capture, remove hooks, and clear transient tensors."""
+        """
+        Disable projection capture, remove hooks, and clear transient tensors.
+
+        Args:
+            _exc_type: Exception class raised inside the context, if any.
+            _exc_value: Exception instance raised inside the context, if any.
+            _traceback: Traceback associated with the raised exception, if any.
+
+        """
         self.close()
 
 
@@ -662,7 +839,14 @@ class AttentionScaleHook:
         attention_modules: Sequence[nn.Module],
         beta: float,
     ) -> None:
-        """Store attention submodules and scale factor for hook registration."""
+        """
+        Store attention submodules and scale factor for hook registration.
+
+        Args:
+            attention_modules: Non-empty sequence of pre-residual attention modules to scale.
+            beta: Multiplicative scale factor applied to attention branch outputs.
+
+        """
         if not attention_modules:
             raise ValueError("attention_modules must be non-empty.")
         self._attention_modules = list(attention_modules)
@@ -671,7 +855,17 @@ class AttentionScaleHook:
 
     @classmethod
     def from_model(cls, model: nn.Module, *, beta: float) -> Self:
-        """Create a scaling hook context resolved from a supported causal LM."""
+        """
+        Create a scaling hook context resolved from a supported causal LM.
+
+        Args:
+            model: Supported causal language model instance.
+            beta: Multiplicative scale factor applied to attention branch outputs.
+
+        Returns:
+            Configured `AttentionScaleHook` instance.
+
+        """
         return cls(attention_modules=attention_branch_modules(model), beta=beta)
 
     def _scale_output(
@@ -685,7 +879,13 @@ class AttentionScaleHook:
         return self.beta * output
 
     def open(self) -> Self:
-        """Register scaling forward hooks on every target attention module."""
+        """
+        Register scaling forward hooks on every target attention module.
+
+        Returns:
+            This `AttentionScaleHook` instance.
+
+        """
         if self._handles:
             raise RuntimeError("AttentionScaleHook hooks are already registered.")
         for attention_module in self._attention_modules:
@@ -701,7 +901,13 @@ class AttentionScaleHook:
         self._handles.clear()
 
     def __enter__(self) -> Self:
-        """Register scaling hooks for the duration of the context."""
+        """
+        Register scaling hooks for the duration of the context.
+
+        Returns:
+            This `AttentionScaleHook` instance.
+
+        """
         return self.open()
 
     def __exit__(
@@ -710,5 +916,13 @@ class AttentionScaleHook:
         _exc_value: BaseException | None,
         _traceback: TracebackType | None,
     ) -> None:
-        """Remove scaling hooks when exiting the context."""
+        """
+        Remove scaling hooks when exiting the context.
+
+        Args:
+            _exc_type: Exception class raised inside the context, if any.
+            _exc_value: Exception instance raised inside the context, if any.
+            _traceback: Traceback associated with the raised exception, if any.
+
+        """
         self.close()
