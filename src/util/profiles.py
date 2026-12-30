@@ -1,16 +1,14 @@
 """Helpers for loading and normalizing 1D token influence profiles."""
 
 from pathlib import Path
-from typing import Any
 
-from jaxtyping import Float
+from jaxtyping import Float, Shaped
 import numpy as np
-from numpy.typing import NDArray
 
 
-def normalize_profile(values: NDArray[Any]) -> Float[NDArray, " seq_len"]:
+def normalize_profile(values: Shaped[np.ndarray, "..."]) -> Float[np.ndarray, " sequence_length"]:
     """Validate and normalize a non-negative 1D influence profile."""
-    profile = np.asarray(values, dtype=np.float64).reshape(-1)
+    profile: Float[np.ndarray, " sequence_length"] = np.asarray(values, dtype=np.float64).reshape(-1)
     if not np.all(np.isfinite(profile)) or np.any(profile < 0):
         raise ValueError("Profile must be finite and non-negative.")
     total = float(profile.sum())
@@ -19,11 +17,11 @@ def normalize_profile(values: NDArray[Any]) -> Float[NDArray, " seq_len"]:
     return np.asarray(profile / total, dtype=np.float64)
 
 
-def load_measured_profile(path: Path, layer: int) -> Float[NDArray, " seq_len"]:
+def load_measured_profile(path: Path, layer: int) -> Float[np.ndarray, " sequence_length"]:
     """Load a measured profile from `.npy` with `allow_pickle=False` and normalize it."""
     if path.suffix != ".npy":
         raise ValueError(f"Expected .npy measured profile, got {path}.")
-    values = np.asarray(np.load(path, allow_pickle=False), dtype=np.float64)
+    values: Shaped[np.ndarray, ...] = np.asarray(np.load(path, allow_pickle=False), dtype=np.float64)
     if values.ndim == 2:
         values = values[layer]
     if values.ndim != 1:

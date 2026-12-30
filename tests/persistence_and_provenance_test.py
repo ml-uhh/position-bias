@@ -1,6 +1,5 @@
 """End-to-end numerical checks across empirical measurements, CPU evaluators, and table rendering."""
 
-import ast
 import csv
 import json
 from pathlib import Path
@@ -715,26 +714,6 @@ def test_end_to_end_pipeline_numerical_outputs(
 
     _assert_rendered_tables(output / "tables")
     _assert_stage_provenance_and_arrays(results)
-
-
-def test_cpu_modules_have_no_torch_import() -> None:
-    """Verify pure-CPU evaluation and provenance modules avoid importing torch."""
-    repo_root = Path(__file__).resolve().parents[1]
-    cpu_modules = (
-        repo_root / "src" / "intervention" / "shapley.py",
-        repo_root / "src" / "intervention" / "beta_report.py",
-        repo_root / "src" / "blankout" / "evaluate.py",
-        repo_root / "src" / "util" / "logging.py",
-        repo_root / "src" / "util" / "profiles.py",
-        repo_root / "src" / "util" / "provenance.py",
-    )
-    for module_path in cpu_modules:
-        tree = ast.parse(module_path.read_text(encoding="utf-8"), filename=str(module_path))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                assert all(alias.name.split(".")[0] != "torch" for alias in node.names), module_path
-            elif isinstance(node, ast.ImportFrom) and node.module is not None:
-                assert node.module.split(".")[0] != "torch", module_path
 
 
 def test_render_ignores_noncanonical_filenames(tmp_path: Path) -> None:

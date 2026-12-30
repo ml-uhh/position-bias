@@ -4,7 +4,6 @@ from typing import Annotated, Literal
 
 from jaxtyping import Float
 import numpy as np
-from numpy.typing import NDArray
 import pydantic
 
 
@@ -65,7 +64,7 @@ def make_lambda_schedule(
     config: LambdaScheduleConfig,
     *,
     num_layers: int,
-) -> Float[NDArray, " num_layers"]:
+) -> Float[np.ndarray, " num_layers"]:
     """
     Build a layerwise mixing schedule clipped to ``[0, 1]``.
 
@@ -79,9 +78,13 @@ def make_lambda_schedule(
     """
     match config:
         case ConstantLambdaScheduleConfig():
-            lambdas = np.full(num_layers, config.lambda_const, dtype=np.float64)
+            lambdas: Float[np.ndarray, " num_layers"] = np.full(
+                num_layers,
+                config.lambda_const,
+                dtype=np.float64,
+            )
         case PowerDecayLambdaScheduleConfig():
-            layer_indices = np.arange(num_layers, dtype=np.float64)
+            layer_indices: Float[np.ndarray, " num_layers"] = np.arange(num_layers, dtype=np.float64)
             lambdas = config.lambda_0 / (layer_indices + 1.0) ** config.beta
         case CustomLambdaScheduleConfig():
             if len(config.lambdas_custom) != num_layers:

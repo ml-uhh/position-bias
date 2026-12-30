@@ -2,6 +2,7 @@
 
 from typing import Protocol
 
+from jaxtyping import Float, Int
 import torch
 from torch import nn
 
@@ -11,14 +12,14 @@ class SourceContributionAttention(Protocol):
 
     o_proj: nn.Linear
     capture_source_projection_state: bool
-    last_source_attention_probs: torch.Tensor | None
-    last_source_value_states: torch.Tensor | None
+    last_source_attention_probs: Float[torch.Tensor, "batch heads query key"] | None
+    last_source_value_states: Float[torch.Tensor, "batch heads key head_dim"] | None
 
 
 def project_values_by_head(
     module: SourceContributionAttention,
-    value_states: torch.Tensor,
-) -> torch.Tensor:
+    value_states: Float[torch.Tensor, "batch heads key head_dim"],
+) -> Float[torch.Tensor, "batch heads key hidden"]:
     """Project each head/value pair through its block of the output map."""
     if module.o_proj.bias is not None:
         raise NotImplementedError(
@@ -29,10 +30,12 @@ def project_values_by_head(
     output_dimension, input_dimension = module.o_proj.weight.shape
     if input_dimension != head_count * head_dimension:
         raise ValueError("Output projection shape does not match the captured heads")
-    head_projection_weights = module.o_proj.weight.reshape(
-        output_dimension,
-        head_count,
-        head_dimension,
+    head_projection_weights: Float[torch.Tensor, "hidden heads head_dim"] = (
+        module.o_proj.weight.reshape(
+            output_dimension,
+            head_count,
+            head_dimension,
+        )
     )
     return torch.einsum(
         "bhkd,ohd->bhko",
@@ -52,8 +55,8 @@ def initialize_source_contribution_state(
 
 def capture_source_contribution_state(
     module: SourceContributionAttention,
-    attention_probs: torch.Tensor,
-    expanded_value_states: torch.Tensor,
+    attention_probs: Float[torch.Tensor, "batch heads query key"],
+    expanded_value_states: Float[torch.Tensor, "batch heads key head_dim"],
 ) -> None:
     """Retain exact attention probabilities and repeated value vectors."""
     if not module.capture_source_projection_state:
@@ -73,9 +76,14 @@ def clear_source_contribution_state(module: SourceContributionAttention) -> None
 
 def value_source_removal_scores(
     module: SourceContributionAttention,
-    decompositions: list[tuple[torch.Tensor | None, torch.Tensor]],
+    decompositions: list[
+        tuple[
+            Float[torch.Tensor, "batch query hidden"] | None,
+            Float[torch.Tensor, "batch query hidden"],
+        ]
+    ],
     query_chunk_size: int = 16,
-) -> list[torch.Tensor]:
+) -> list[Float[torch.Tensor, "batch query key"]]:
     """
     Return ALTI scores for exact per-source ``A V W_O`` vectors.
 
@@ -91,8 +99,11 @@ def value_source_removal_scores(
     batch_size, _, query_count, key_count = attention_probs.shape
     # By linearity, project each head/value pair once instead of applying the
     # full output matrix separately to every query-source pair.
-    projected_values = project_values_by_head(module, value_states)
-    results = [
+    projected_values: Float[torch.Tensor, "batch heads key hidden"] = project_values_by_head(
+        module,
+        value_states,
+    )
+    results: list[Float[torch.Tensor, "batch query key"]] = [
         torch.empty(
             batch_size,
             query_count,
@@ -104,17 +115,22 @@ def value_source_removal_scores(
     ]
     for query_start in range(0, query_count, query_chunk_size):
         query_stop = min(query_start + query_chunk_size, query_count)
-        probabilities = attention_probs[:, :, query_start:query_stop, :]
-        projected_sources = torch.einsum(
+        probabilities: Float[torch.Tensor, "batch heads chunk key"] = attention_probs[
+            :,
+            :,
+            query_start:query_stop,
+            :,
+        ]
+        projected_sources: Float[torch.Tensor, "batch chunk key hidden"] = torch.einsum(
             "bhik,bhko->biko",
             probabilities,
             projected_values,
         )
-        local_queries = torch.arange(
+        local_queries: Int[torch.Tensor, " chunk"] = torch.arange(
             query_stop - query_start,
             device=value_states.device,
         )
-        global_queries = torch.arange(
+        global_queries: Int[torch.Tensor, " chunk"] = torch.arange(
             query_start,
             query_stop,
             device=value_states.device,
@@ -125,21 +141,24 @@ def value_source_removal_scores(
             strict=True,
         ):
             if diagonal_addition is None:
-                contribution = projected_sources
+                contribution: Float[torch.Tensor, "batch chunk key hidden"] = projected_sources
             else:
                 contribution = projected_sources.clone()
                 contribution[:, local_queries, global_queries] += diagonal_addition[
                     :,
                     global_queries,
                 ].to(dtype=contribution.dtype)
-            target_chunk = target[:, query_start:query_stop].float()
-            target_norm = torch.linalg.vector_norm(
+            target_chunk: Float[torch.Tensor, "batch chunk hidden"] = target[
+                :,
+                query_start:query_stop,
+            ].float()
+            target_norm: Float[torch.Tensor, "batch chunk 1"] = torch.linalg.vector_norm(
                 target_chunk,
                 ord=1,
                 dim=-1,
                 keepdim=True,
             )
-            removed_norm = torch.linalg.vector_norm(
+            removed_norm: Float[torch.Tensor, "batch chunk key"] = torch.linalg.vector_norm(
                 target_chunk.unsqueeze(2) - contribution.float(),
                 ord=1,
                 dim=-1,

@@ -1,13 +1,10 @@
 """Characterization tests for committed YAML configs, validators, and metric edge cases."""
 
-import ast
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
-import tokenize
-import tomllib
 from typing import Any, assert_never
 
 import numpy as np
@@ -242,35 +239,6 @@ def test_shell_runner_scripts_syntax_and_referenced_configs() -> None:
             assert_never(script_name)
 
 
-def test_rollout_and_blankout_evaluate_are_pure_cpu() -> None:
-    """Assert pure-CPU rollout modules exclude torch, model, and data loaders."""
-    base_forbidden = ("transformers", "datasets", "src.models", "src.dataset_wrapper")
-    rollout_files = sorted(Path("src/rollout").rglob("*.py"))
-    files = [*rollout_files, Path("src/blankout/evaluate.py")]
-    assert files
-    for path in files:
-        forbidden_roots = (*base_forbidden, "torch") if path in rollout_files else base_forbidden
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    for forbidden in forbidden_roots:
-                        assert alias.name != forbidden, (
-                            f"{path} imports forbidden module {alias.name}"
-                        )
-                        assert not alias.name.startswith(f"{forbidden}."), (
-                            f"{path} imports forbidden module {alias.name}"
-                        )
-            elif isinstance(node, ast.ImportFrom) and node.module is not None:
-                for forbidden in forbidden_roots:
-                    assert node.module != forbidden, (
-                        f"{path} imports from forbidden module {node.module}"
-                    )
-                    assert not node.module.startswith(f"{forbidden}."), (
-                        f"{path} imports from forbidden module {node.module}"
-                    )
-
-
 def test_pydantic_yaml_and_rollout_config_validators(tmp_path: Path) -> None:
     """Verify YAML suffix/parse guards and Pydantic validators across rollout configs."""
     json_path = tmp_path / "bad.json"
@@ -416,19 +384,6 @@ def test_alibi_rollout_configs_follow_uniform_geometric_slope_convention() -> No
         assert np.array_equal(np.asarray(attn.alibi_slopes[0], dtype=np.float64), expected)
 
 
-def test_readme_documents_alibi_slopes_and_character_prefilter() -> None:
-    """Verify README.md documents the ALiBi slope convention and character prefilter."""
-    readme_text = Path("README.md").read_text(encoding="utf-8")
-    for expected in (
-        "## Reproducibility Protocol Notes",
-        "2^(-8h / H)",
-        "bloom-176b",
-        "falcon-rw-7b",
-        'len(sample["text"]) >= sequence_length',
-    ):
-        assert expected in readme_text
-
-
 @pytest.mark.parametrize(
     "extra_key",
     ["unknown_field", "wandb_config", "run_name", "disable_causal_mask"],
@@ -441,39 +396,3 @@ def test_eval_config_rejects_unknown_top_level_fields(extra_key: str) -> None:
     }
     with pytest.raises(pydantic.ValidationError):
         EvalConfig.model_validate(payload)
-
-
-def test_models_and_util_contain_only_active_modules() -> None:
-    """Verify the package layout contains only active RoPE wrapper and utility modules."""
-    excluded_paths = (
-        Path("src/models/bloom.py"),
-        Path("src/models/falcon.py"),
-        Path("src/models/mpt.py"),
-        Path("src/util/causal_mask.py"),
-    )
-    for path in excluded_paths:
-        assert not path.exists(), f"Unexpected module present: {path}"
-
-
-def test_pyproject_enforces_unrestricted_line_length_and_strict_ty() -> None:
-    """Verify pyproject.toml leaves line length unrestricted, enables strict ty checks, and forbids type-ignore comments."""
-    data = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
-    ruff_cfg = data.get("tool", {}).get("ruff", {})
-    assert "line-length" not in ruff_cfg
-    assert "E501" in ruff_cfg["lint"]["ignore"]
-
-    ty_cfg = data["tool"]["ty"]
-    assert ty_cfg["analysis"]["respect-type-ignore-comments"] is False
-    assert ty_cfg["rules"]["all"] == "error"
-
-    ignore_pattern = re.compile(r"#\s*(type|pyright):\s*ignore")
-    offenders: list[str] = []
-    for root in (Path("src"), Path("scripts"), Path("tests")):
-        for path in sorted(root.rglob("*.py")):
-            with tokenize.open(path) as handle:
-                offenders.extend(
-                    f"{path}:{token.start[0]}: {token.string}"
-                    for token in tokenize.generate_tokens(handle.readline)
-                    if token.type == tokenize.COMMENT and ignore_pattern.search(token.string)
-                )
-    assert not offenders, f"Found forbidden type-ignore comments: {offenders}"

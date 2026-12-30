@@ -10,11 +10,10 @@ from collections.abc import Callable, Sequence
 from functools import partial
 import math
 from pathlib import Path
-from typing import Annotated, Any, NamedTuple
+from typing import Annotated, NamedTuple
 
-from jaxtyping import Float
+from jaxtyping import Bool, Float, Int, Shaped
 import numpy as np
-from numpy.typing import NDArray
 from scipy.special import log_softmax
 from scipy.stats import spearmanr
 import typer
@@ -34,21 +33,21 @@ DEFAULT_TAIL_FRACTION = 0.1
 MONOTONE_TOL = -1e-12
 
 
-def identity_baseline(n: int) -> np.ndarray:
+def identity_baseline(n: int) -> Float[np.ndarray, "sequence_length sequence_length"]:
     """Return the identity rollout baseline matrix."""
     return np.eye(n)
 
 
-def first_token_baseline(n: int) -> np.ndarray:
+def first_token_baseline(n: int) -> Float[np.ndarray, "sequence_length sequence_length"]:
     """Return the first-token collapse rollout baseline matrix."""
-    matrix = np.zeros((n, n))
+    matrix: Float[np.ndarray, "sequence_length sequence_length"] = np.zeros((n, n))
     matrix[:, 0] = 1.0
     return matrix
 
 
-def uniform_causal_baseline(n: int) -> np.ndarray:
+def uniform_causal_baseline(n: int) -> Float[np.ndarray, "sequence_length sequence_length"]:
     """Return the uniform causal rollout baseline matrix."""
-    matrix = np.zeros((n, n))
+    matrix: Float[np.ndarray, "sequence_length sequence_length"] = np.zeros((n, n))
     for row in range(n):
         matrix[row, : row + 1] = 1.0 / (row + 1)
     return matrix
@@ -69,22 +68,23 @@ def load_shapley_schedules(
         definition = meta.details.get("definition", "frobenius_norm_shapley")
         if definition != "frobenius_norm_shapley":
             raise ValueError(f"Unsupported branch-statistics definition in {meta_path}.")
-    statistics = np.asarray(arrays["statistics"], dtype=np.float64)
+    statistics: Float[np.ndarray, "prompts layers 3"] = np.asarray(arrays["statistics"], dtype=np.float64)
     schedules = {beta: mean_shapley_schedule(statistics, beta) for beta in betas}
-    if not np.all(
-        np.diff(np.asarray([schedules[beta] for beta in sorted(betas)]), axis=0) >= MONOTONE_TOL
-    ):
+    schedule_grid: Float[np.ndarray, "betas layers"] = np.asarray(
+        [schedules[beta] for beta in sorted(betas)],
+    )
+    if not np.all(np.diff(schedule_grid, axis=0) >= MONOTONE_TOL):
         raise ValueError("Norm-Shapley schedules are not monotone in beta.")
     return schedules
 
 
 def predict_beta_profile(
-    attention_kernels: Float[NDArray, "num_layers sequence_length sequence_length"],
+    attention_kernels: Float[np.ndarray, "num_layers sequence_length sequence_length"],
     *,
     schedule: Sequence[float],
-) -> Float[NDArray, " sequence_length"]:
+) -> Float[np.ndarray, " sequence_length"]:
     """Compute the normalized final-row rollout prediction for one mixing schedule."""
-    lambdas = np.asarray(schedule, dtype=np.float64)
+    lambdas: Float[np.ndarray, " num_layers"] = np.asarray(schedule, dtype=np.float64)
     return rollout_last_row(attention_kernels, lambdas=lambdas)
 
 
@@ -94,18 +94,21 @@ def resolve_baseline_kernels(
     kernel_npz: Path | None,
     kernel_key: str,
     default_forward_stats: Path | None,
-) -> Float[NDArray, "num_layers sequence_length sequence_length"]:
+) -> Float[np.ndarray, "num_layers sequence_length sequence_length"]:
     """Load validated unmixed layerwise kernels from a ``RolloutConfig`` or kernel archive."""
     if baseline_rollout_config is not None:
         config = load_config(baseline_rollout_config, RolloutConfig)
-        archive: dict[str, NDArray[np.float64]] | None = None
+        archive: dict[str, Shaped[np.ndarray, ...]] | None = None
         if kernel_npz is not None:
             with np.load(kernel_npz, allow_pickle=False) as loaded:
                 archive = {key: np.asarray(loaded[key]) for key in loaded.files}
         elif default_forward_stats is not None and default_forward_stats.exists():
             with np.load(default_forward_stats, allow_pickle=False) as loaded:
                 archive = {key: np.asarray(loaded[key]) for key in loaded.files}
-        kernels = compute_attention_kernels(config, archive=archive)
+        kernels: Float[np.ndarray, "num_layers sequence_length sequence_length"] = compute_attention_kernels(
+            config,
+            archive=archive,
+        )
     elif kernel_npz is not None:
         with np.load(kernel_npz, allow_pickle=False) as loaded:
             if kernel_key not in loaded:
@@ -125,7 +128,9 @@ def resolve_baseline_kernels(
     return kernels
 
 
-def normalize(profile: np.ndarray) -> np.ndarray:
+def normalize(
+    profile: Float[np.ndarray, " sequence_length"],
+) -> Float[np.ndarray, " sequence_length"]:
     """Divide a profile vector by its total mass."""
     return profile / profile.sum()
 
@@ -135,20 +140,26 @@ def tail_width(length: int, tail_fraction: float = DEFAULT_TAIL_FRACTION) -> int
     return math.ceil(tail_fraction * length)
 
 
-def prefix_mass(profile: np.ndarray, tail_fraction: float = DEFAULT_TAIL_FRACTION) -> float:
+def prefix_mass(
+    profile: Float[np.ndarray, " sequence_length"],
+    tail_fraction: float = DEFAULT_TAIL_FRACTION,
+) -> float:
     """Sum influence mass over the leading ``tail_fraction`` of positions."""
     return float(np.sum(profile[: tail_width(profile.shape[0], tail_fraction)]))
 
 
-def recency_mass(profile: np.ndarray, tail_fraction: float = DEFAULT_TAIL_FRACTION) -> float:
+def recency_mass(
+    profile: Float[np.ndarray, " sequence_length"],
+    tail_fraction: float = DEFAULT_TAIL_FRACTION,
+) -> float:
     """Sum influence mass over the trailing ``tail_fraction`` of positions."""
     return float(np.sum(profile[-tail_width(profile.shape[0], tail_fraction) :]))
 
 
 def paired_bootstrap_ci(
-    raw_beta: np.ndarray,
-    raw_one: np.ndarray,
-    stat_fn: Callable[[np.ndarray], float],
+    raw_beta: Float[np.ndarray, "prompts sequence_length"],
+    raw_one: Float[np.ndarray, "prompts sequence_length"],
+    stat_fn: Callable[[Float[np.ndarray, " sequence_length"]], float],
     *,
     n_resamples: int,
     seed: int,
@@ -156,44 +167,50 @@ def paired_bootstrap_ci(
     """Percentile bootstrap CI for stat_fn(g_beta) - stat_fn(g_one), pairing the same resampled prompts."""
     rng = np.random.default_rng(seed)
     n = raw_beta.shape[0]
-    diffs = np.empty(n_resamples)
+    diffs: Float[np.ndarray, " resamples"] = np.empty(n_resamples)
     for b in range(n_resamples):
-        idx = rng.integers(0, n, size=n)
-        g_beta = normalize(raw_beta[idx].mean(axis=0))
-        g_one = normalize(raw_one[idx].mean(axis=0))
+        idx: Int[np.ndarray, " prompts"] = rng.integers(0, n, size=n)
+        g_beta: Float[np.ndarray, " sequence_length"] = normalize(raw_beta[idx].mean(axis=0))
+        g_one: Float[np.ndarray, " sequence_length"] = normalize(raw_one[idx].mean(axis=0))
         diffs[b] = stat_fn(g_beta) - stat_fn(g_one)
     return float(np.percentile(diffs, 2.5)), float(np.percentile(diffs, 97.5))
 
 
 def kl_divergence(
-    logits_beta: Float[NDArray, "prompts vocab"],
-    logits_one: Float[NDArray, "prompts vocab"],
+    logits_beta: Float[np.ndarray, "prompts vocab"],
+    logits_one: Float[np.ndarray, "prompts vocab"],
 ) -> float:
     """Mean per-prompt KL(P_beta || P_1) over the next-token distribution at the final position."""
-    log_p_beta = np.asarray(log_softmax(np.asarray(logits_beta, dtype=np.float64), axis=-1), dtype=np.float64)
-    log_p_one = np.asarray(log_softmax(np.asarray(logits_one, dtype=np.float64), axis=-1), dtype=np.float64)
-    p_beta = np.exp(log_p_beta)
-    kl = np.sum(p_beta * (log_p_beta - log_p_one), axis=-1)
+    log_p_beta: Float[np.ndarray, "prompts vocab"] = np.asarray(
+        log_softmax(np.asarray(logits_beta, dtype=np.float64), axis=-1),
+        dtype=np.float64,
+    )
+    log_p_one: Float[np.ndarray, "prompts vocab"] = np.asarray(
+        log_softmax(np.asarray(logits_one, dtype=np.float64), axis=-1),
+        dtype=np.float64,
+    )
+    p_beta: Float[np.ndarray, "prompts vocab"] = np.exp(log_p_beta)
+    kl: Float[np.ndarray, " prompts"] = np.sum(p_beta * (log_p_beta - log_p_one), axis=-1)
     return float(np.mean(kl))
 
 
 def load_beta_outputs(
     root: Path,
     *,
-    attention_kernels: Float[NDArray, "num_layers sequence_length sequence_length"],
+    attention_kernels: Float[np.ndarray, "num_layers sequence_length sequence_length"],
     betas: tuple[float, ...],
     shapley_schedules: dict[float, list[float]],
 ) -> tuple[
-    dict[float, NDArray[np.float64]],
-    dict[float, NDArray[np.float64]],
-    dict[float, NDArray[np.float32]],
-    dict[float, NDArray[np.float64]],
+    dict[float, Float[np.ndarray, "prompts sequence_length"]],
+    dict[float, Float[np.ndarray, " sequence_length"]],
+    dict[float, Float[np.ndarray, "prompts vocab"]],
+    dict[float, Float[np.ndarray, " sequence_length"]],
 ]:
     """Load saved per-beta gradient arrays and predict each beta rollout profile."""
-    raw: dict[float, NDArray[np.float64]] = {}
-    grad_profile: dict[float, NDArray[np.float64]] = {}
-    final_logits: dict[float, NDArray[np.float32]] = {}
-    predicted: dict[float, NDArray[np.float64]] = {}
+    raw: dict[float, Float[np.ndarray, "prompts sequence_length"]] = {}
+    grad_profile: dict[float, Float[np.ndarray, " sequence_length"]] = {}
+    final_logits: dict[float, Float[np.ndarray, "prompts vocab"]] = {}
+    predicted: dict[float, Float[np.ndarray, " sequence_length"]] = {}
     for beta in betas:
         beta_arrays = read_npz_arrays(root / f"beta_{beta}" / "beta_outputs.npz")
         raw[beta] = np.asarray(beta_arrays["raw_gradient_profiles"], dtype=np.float64)
@@ -207,8 +224,8 @@ def load_beta_outputs(
 
 
 def compute_deltas(
-    predicted: dict[float, np.ndarray],
-    grad_profile: dict[float, np.ndarray],
+    predicted: dict[float, Float[np.ndarray, " sequence_length"]],
+    grad_profile: dict[float, Float[np.ndarray, " sequence_length"]],
     betas: tuple[float, ...],
     *,
     tail_fraction: float = DEFAULT_TAIL_FRACTION,
@@ -243,7 +260,7 @@ def compute_deltas(
 
 
 def compute_cis(
-    raw: dict[float, np.ndarray],
+    raw: dict[float, Float[np.ndarray, "prompts sequence_length"]],
     betas: tuple[float, ...],
     *,
     bootstrap_samples: int,
@@ -271,35 +288,49 @@ def compute_cis(
     return ci_prefix, ci_recency
 
 
-def delta_profile(profile: dict[float, np.ndarray], beta: float) -> np.ndarray:
+def delta_profile(
+    profile: dict[float, Float[np.ndarray, " sequence_length"]],
+    beta: float,
+) -> Float[np.ndarray, " sequence_length"]:
     """Return the position-wise profile difference between ``beta`` and ``beta=1.0``."""
     return profile[beta] - profile[1.0]
 
 
-def sign_agreement(delta_predicted: np.ndarray, delta_measured: np.ndarray) -> float:
+def sign_agreement(
+    delta_predicted: Float[np.ndarray, " sequence_length"],
+    delta_measured: Float[np.ndarray, " sequence_length"],
+) -> float:
     """
     Fraction of positions where the measured delta has the same sign as the predicted delta.
 
     Positions where the predicted delta is exactly zero make no directional claim and are excluded
     from both the numerator and denominator.
     """
-    nonzero = delta_predicted != 0
+    nonzero: Bool[np.ndarray, " sequence_length"] = delta_predicted != 0
     if not np.any(nonzero):
         return float("nan")
-    agree = np.sign(delta_predicted[nonzero]) == np.sign(delta_measured[nonzero])
+    agree: Bool[np.ndarray, " nonzero_positions"] = np.sign(delta_predicted[nonzero]) == np.sign(
+        delta_measured[nonzero],
+    )
     return float(np.mean(agree))
 
 
-def spearman_corr(delta_predicted: np.ndarray, delta_measured: np.ndarray) -> float:
+def spearman_corr(
+    delta_predicted: Float[np.ndarray, " items"],
+    delta_measured: Float[np.ndarray, " items"],
+) -> float:
     """Return Spearman rank correlation between predicted and measured deltas."""
     return float(spearmanr(delta_predicted, delta_measured)[0])
 
 
 def paired_profile_bootstrap_ci(
-    raw_beta: np.ndarray,
-    raw_one: np.ndarray,
-    delta_predicted: np.ndarray,
-    stat_fn: Callable[[np.ndarray, np.ndarray], float],
+    raw_beta: Float[np.ndarray, "prompts sequence_length"],
+    raw_one: Float[np.ndarray, "prompts sequence_length"],
+    delta_predicted: Float[np.ndarray, " sequence_length"],
+    stat_fn: Callable[
+        [Float[np.ndarray, " sequence_length"], Float[np.ndarray, " sequence_length"]],
+        float,
+    ],
     *,
     n_resamples: int,
     seed: int,
@@ -313,11 +344,11 @@ def paired_profile_bootstrap_ci(
     """
     rng = np.random.default_rng(seed)
     n = raw_beta.shape[0]
-    values = np.empty(n_resamples)
+    values: Float[np.ndarray, " resamples"] = np.empty(n_resamples)
     for b in range(n_resamples):
-        idx = rng.integers(0, n, size=n)
-        g_beta = normalize(raw_beta[idx].mean(axis=0))
-        g_one = normalize(raw_one[idx].mean(axis=0))
+        idx: Int[np.ndarray, " prompts"] = rng.integers(0, n, size=n)
+        g_beta: Float[np.ndarray, " sequence_length"] = normalize(raw_beta[idx].mean(axis=0))
+        g_one: Float[np.ndarray, " sequence_length"] = normalize(raw_one[idx].mean(axis=0))
         values[b] = stat_fn(delta_predicted, g_beta - g_one)
     return float(np.percentile(values, 2.5)), float(np.percentile(values, 97.5))
 
@@ -336,9 +367,9 @@ class ProfileTrendStats(NamedTuple):
 
 
 def compute_profile_trend(
-    raw: dict[float, np.ndarray],
-    predicted: dict[float, np.ndarray],
-    grad_profile: dict[float, np.ndarray],
+    raw: dict[float, Float[np.ndarray, "prompts sequence_length"]],
+    predicted: dict[float, Float[np.ndarray, " sequence_length"]],
+    grad_profile: dict[float, Float[np.ndarray, " sequence_length"]],
     betas: tuple[float, ...],
     *,
     bootstrap_samples: int,
@@ -349,8 +380,8 @@ def compute_profile_trend(
     for beta in betas:
         if beta == 1.0:
             continue
-        delta_predicted = delta_profile(predicted, beta)
-        delta_measured = delta_profile(grad_profile, beta)
+        delta_predicted: Float[np.ndarray, " sequence_length"] = delta_profile(predicted, beta)
+        delta_measured: Float[np.ndarray, " sequence_length"] = delta_profile(grad_profile, beta)
         trend[beta] = ProfileTrendStats(
             sign_agreement=sign_agreement(delta_predicted, delta_measured),
             sign_agreement_ci=paired_profile_bootstrap_ci(
@@ -388,10 +419,10 @@ class BetaSweepTrendStats(NamedTuple):
 
 
 def paired_sweep_bootstrap_ci(
-    raw: dict[float, np.ndarray],
+    raw: dict[float, Float[np.ndarray, "prompts sequence_length"]],
     betas_sorted: list[float],
     predicted_delta: dict[float, float],
-    mass_fn: Callable[[np.ndarray], float],
+    mass_fn: Callable[[Float[np.ndarray, " sequence_length"]], float],
     *,
     n_resamples: int,
     seed: int,
@@ -406,13 +437,13 @@ def paired_sweep_bootstrap_ci(
     """
     rng = np.random.default_rng(seed)
     n = raw[1.0].shape[0]
-    pred = np.array([predicted_delta[beta] for beta in betas_sorted])
-    values = np.empty(n_resamples)
+    pred: Float[np.ndarray, " betas"] = np.array([predicted_delta[beta] for beta in betas_sorted])
+    values: Float[np.ndarray, " resamples"] = np.empty(n_resamples)
     for i in range(n_resamples):
-        idx = rng.integers(0, n, size=n)
-        g_one = normalize(raw[1.0][idx].mean(axis=0))
+        idx: Int[np.ndarray, " prompts"] = rng.integers(0, n, size=n)
+        g_one: Float[np.ndarray, " sequence_length"] = normalize(raw[1.0][idx].mean(axis=0))
         mass_one = mass_fn(g_one)
-        measured = np.array(
+        measured: Float[np.ndarray, " betas"] = np.array(
             [mass_fn(normalize(raw[beta][idx].mean(axis=0))) - mass_one for beta in betas_sorted]
         )
         values[i] = spearman_corr(pred, measured)
@@ -420,7 +451,7 @@ def paired_sweep_bootstrap_ci(
 
 
 def compute_beta_sweep_trend(
-    raw: dict[float, np.ndarray],
+    raw: dict[float, Float[np.ndarray, "prompts sequence_length"]],
     delta_prefix_predicted: dict[float, float],
     delta_recency_predicted: dict[float, float],
     delta_prefix_measured: dict[float, float],
@@ -439,10 +470,10 @@ def compute_beta_sweep_trend(
     prefix_fn = partial(prefix_mass, tail_fraction=tail_fraction)
     recency_fn = partial(recency_mass, tail_fraction=tail_fraction)
     betas_sorted = sorted(betas)
-    pred_prefix = np.array([delta_prefix_predicted[beta] for beta in betas_sorted])
-    meas_prefix = np.array([delta_prefix_measured[beta] for beta in betas_sorted])
-    pred_recency = np.array([delta_recency_predicted[beta] for beta in betas_sorted])
-    meas_recency = np.array([delta_recency_measured[beta] for beta in betas_sorted])
+    pred_prefix: Float[np.ndarray, " betas"] = np.array([delta_prefix_predicted[beta] for beta in betas_sorted])
+    meas_prefix: Float[np.ndarray, " betas"] = np.array([delta_prefix_measured[beta] for beta in betas_sorted])
+    pred_recency: Float[np.ndarray, " betas"] = np.array([delta_recency_predicted[beta] for beta in betas_sorted])
+    meas_recency: Float[np.ndarray, " betas"] = np.array([delta_recency_measured[beta] for beta in betas_sorted])
     return BetaSweepTrendStats(
         prefix_trend=spearman_corr(pred_prefix, meas_prefix),
         prefix_trend_ci=paired_sweep_bootstrap_ci(
@@ -466,17 +497,17 @@ def compute_beta_sweep_trend(
 
 
 def compute_baseline_w1(
-    attention_kernels: Float[NDArray, "num_layers sequence_length sequence_length"],
+    attention_kernels: Float[np.ndarray, "num_layers sequence_length sequence_length"],
     *,
-    grad_profile_beta_one: np.ndarray,
+    grad_profile_beta_one: Float[np.ndarray, " sequence_length"],
 ) -> dict[str, float]:
     """Compute normalized W1 distances from baseline rollouts to the ``beta=1.0`` profile."""
     num_layers = int(attention_kernels.shape[0])
     seq_len = int(grad_profile_beta_one.shape[0])
-    identity_profile = identity_baseline(seq_len)[-1]
-    first_token_profile = first_token_baseline(seq_len)[-1]
-    uniform_profile = uniform_causal_baseline(seq_len)[-1]
-    attention_only_profile = predict_beta_profile(
+    identity_profile: Float[np.ndarray, " sequence_length"] = identity_baseline(seq_len)[-1]
+    first_token_profile: Float[np.ndarray, " sequence_length"] = first_token_baseline(seq_len)[-1]
+    uniform_profile: Float[np.ndarray, " sequence_length"] = uniform_causal_baseline(seq_len)[-1]
+    attention_only_profile: Float[np.ndarray, " sequence_length"] = predict_beta_profile(
         attention_kernels,
         schedule=[1.0] * num_layers,
     )
@@ -492,7 +523,8 @@ def compute_baseline_w1(
 
 
 def compute_stability(
-    final_logits: dict[float, NDArray[Any]], betas: tuple[float, ...]
+    final_logits: dict[float, Float[np.ndarray, "prompts vocab"]],
+    betas: tuple[float, ...],
 ) -> dict[float, dict[str, float]]:
     """Compute mean KL divergence and top-1 agreement against `beta=1.0` logits."""
     stability: dict[float, dict[str, float]] = {}
@@ -500,8 +532,8 @@ def compute_stability(
         if beta == 1.0:
             continue
         kl = kl_divergence(final_logits[beta], final_logits[1.0])
-        top1_beta = np.argmax(final_logits[beta], axis=-1)
-        top1_one = np.argmax(final_logits[1.0], axis=-1)
+        top1_beta: Int[np.ndarray, " prompts"] = np.argmax(final_logits[beta], axis=-1)
+        top1_one: Int[np.ndarray, " prompts"] = np.argmax(final_logits[1.0], axis=-1)
         top1_unchanged_fraction = float(np.mean(top1_beta == top1_one))
         stability[beta] = {"mean_kl": kl, "top1_unchanged_fraction": top1_unchanged_fraction}
     return stability

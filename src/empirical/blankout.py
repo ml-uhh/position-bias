@@ -6,9 +6,8 @@ import time
 from typing import Any
 
 import einops
-from jaxtyping import Float, Int
+from jaxtyping import Float, Int, Shaped
 import numpy as np
-from numpy.typing import NDArray
 import torch
 from torch import Tensor, nn
 from tqdm import tqdm
@@ -47,12 +46,16 @@ def blankout_is_complete(*, output_dir: Path) -> bool:
 
 
 def blank_positions(
-    base_embeds: Float[Tensor, "1 seq hidden"],
+    base_embeds: Float[Tensor, "1 sequence_length hidden"],
     positions: Int[Tensor, " batch"],
-) -> Float[Tensor, "batch seq hidden"]:
+) -> Float[Tensor, "batch sequence_length hidden"]:
     """Build a perturbation batch that zeros one embedding row per sample."""
     batch_size = int(positions.shape[0])
-    emb = einops.repeat(base_embeds, "1 seq hidden -> batch seq hidden", batch=batch_size).clone()
+    emb: Float[Tensor, "batch sequence_length hidden"] = einops.repeat(
+        base_embeds,
+        "1 seq hidden -> batch seq hidden",
+        batch=batch_size,
+    ).clone()
     emb[torch.arange(batch_size, device=positions.device), positions, :] = 0.0
     return emb
 
@@ -64,18 +67,21 @@ def blankout_profile(
     attention_mask: Int[Tensor, "..."],
     *,
     position_batch_size: int,
-) -> tuple[Float[Tensor, " seq"], int, float]:
+) -> tuple[Float[Tensor, " sequence_length"], int, float]:
     """Compute per-position blank-out influence for a single prompt."""
     embed = model.get_input_embeddings()
     assert isinstance(embed, nn.Embedding)
     device = embed.weight.device
-    flat_ids = einops.rearrange(input_ids.to(device), "... -> (...)")
-    flat_mask = einops.rearrange(attention_mask.to(device), "... -> (...)")
+    flat_ids: Int[Tensor, " sequence_length"] = einops.rearrange(input_ids.to(device), "... -> (...)")
+    flat_mask: Int[Tensor, " sequence_length"] = einops.rearrange(attention_mask.to(device), "... -> (...)")
     seq_len = int(flat_ids.shape[0])
 
-    base_embeds = einops.rearrange(embed(flat_ids), "seq hidden -> 1 seq hidden")
-    mask_row = einops.rearrange(flat_mask, "seq -> 1 seq")
-    base_logits = (
+    base_embeds: Float[Tensor, "1 sequence_length hidden"] = einops.rearrange(
+        embed(flat_ids),
+        "seq hidden -> 1 seq hidden",
+    )
+    mask_row: Int[Tensor, "1 sequence_length"] = einops.rearrange(flat_mask, "seq -> 1 seq")
+    base_logits: Float[Tensor, " vocab"] = (
         model(inputs_embeds=base_embeds, attention_mask=mask_row, use_cache=False)
         .logits[0, -1]
         .float()
@@ -83,16 +89,20 @@ def blankout_profile(
     target_id = int(base_logits.argmax().item())
     z0 = float(base_logits[target_id].item())
 
-    scores = torch.zeros(seq_len, dtype=torch.float64)
+    scores: Float[Tensor, " sequence_length"] = torch.zeros(seq_len, dtype=torch.float64)
     for start in range(0, seq_len, position_batch_size):
-        positions = torch.arange(
+        positions: Int[Tensor, " batch"] = torch.arange(
             start,
             min(start + position_batch_size, seq_len),
             device=device,
         )
-        perturbed = blank_positions(base_embeds, positions)
-        mask = einops.repeat(flat_mask, "seq -> batch seq", batch=int(positions.shape[0]))
-        logits = (
+        perturbed: Float[Tensor, "batch sequence_length hidden"] = blank_positions(base_embeds, positions)
+        mask: Int[Tensor, "batch sequence_length"] = einops.repeat(
+            flat_mask,
+            "seq -> batch seq",
+            batch=int(positions.shape[0]),
+        )
+        logits: Float[Tensor, " batch"] = (
             model(inputs_embeds=perturbed, attention_mask=mask, use_cache=False)
             .logits[:, -1, target_id]
             .float()
@@ -104,19 +114,19 @@ def blankout_profile(
 
 def probability_gradient(
     model: PreTrainedModel,
-    input_ids: Int[Tensor, "1 seq"],
-    attention_mask: Int[Tensor, "1 seq"],
+    input_ids: Int[Tensor, "1 sequence_length"],
+    attention_mask: Int[Tensor, "1 sequence_length"],
     *,
     target: int,
-) -> Float[Tensor, " seq"]:
+) -> Float[Tensor, " sequence_length"]:
     """Compute per-position input-embedding L2 gradient norms for a fixed target token."""
     embed = model.get_input_embeddings()
     assert isinstance(embed, nn.Embedding)
     device = embed.weight.device
-    embeddings = embed(input_ids.to(device)).detach()
+    embeddings: Float[Tensor, "1 sequence_length hidden"] = embed(input_ids.to(device)).detach()
     embeddings.requires_grad = True
     with GradientMemoryScope(model):
-        logits = (
+        logits: Float[Tensor, "1 vocab"] = (
             model(
                 inputs_embeds=embeddings,
                 attention_mask=attention_mask.to(device),
@@ -125,29 +135,36 @@ def probability_gradient(
             .logits[:, -1]
             .float()
         )
-        probabilities = logits.softmax(-1)
+        probabilities: Float[Tensor, "1 vocab"] = logits.softmax(-1)
         if int(probabilities.argmax(-1).item()) != target:
             raise RuntimeError("Unperturbed target changed between blank-out and gradient forwards.")
-        gradient = torch.autograd.grad(probabilities[:, target].sum(), embeddings)[0]
+        gradient: Float[Tensor, "1 sequence_length hidden"] = torch.autograd.grad(
+            probabilities[:, target].sum(),
+            embeddings,
+        )[0]
     return gradient.float().norm(dim=-1)[0].detach().double().cpu()
 
 
 def save_blankout_results(
     *,
     output_dir: Path,
-    blanks: list[NDArray[np.float64]],
-    gradients: list[NDArray[np.float64]],
-    ids: list[NDArray[np.int64]],
+    blanks: list[Float[np.ndarray, " sequence_length"]],
+    gradients: list[Float[np.ndarray, " sequence_length"]],
+    ids: list[Int[np.ndarray, " sequence_length"]],
     targets: list[int],
     metadata: ProvenanceMetadata,
     rollout_path: Path | None,
 ) -> None:
     """Persist aggregated blank-out and gradient profiles, metrics CSV, and `run_meta.json`."""
-    braw = np.stack(blanks)
-    graw = np.stack(gradients)
-    b_profile = normalize_profile(einops.reduce(braw, "batch seq -> seq", "mean"))
-    g_profile = normalize_profile(einops.reduce(graw, "batch seq -> seq", "mean"))
-    profiles: dict[str, NDArray[np.float64]] = {
+    braw: Float[np.ndarray, "samples sequence_length"] = np.stack(blanks)
+    graw: Float[np.ndarray, "samples sequence_length"] = np.stack(gradients)
+    b_profile: Float[np.ndarray, " sequence_length"] = normalize_profile(
+        einops.reduce(braw, "batch seq -> seq", "mean"),
+    )
+    g_profile: Float[np.ndarray, " sequence_length"] = normalize_profile(
+        einops.reduce(graw, "batch seq -> seq", "mean"),
+    )
+    profiles: dict[str, Float[np.ndarray, " sequence_length"]] = {
         "blankout": b_profile,
         "matched_probability_gradient": g_profile,
     }
@@ -162,7 +179,7 @@ def save_blankout_results(
         }
         for name, profile in profiles.items()
     ]
-    arrays: dict[str, NDArray[Any]] = {
+    arrays: dict[str, Shaped[np.ndarray, ...]] = {
         "blankout_raw": braw,
         "probability_gradient_raw": graw,
         "input_ids": np.stack(ids),
@@ -207,9 +224,9 @@ def _validate_blankout_state(
     seed: int,
     no_resume: bool,
 ) -> tuple[
-    list[NDArray[np.float64]],
-    list[NDArray[np.float64]],
-    list[NDArray[np.int64]],
+    list[Float[np.ndarray, " sequence_length"]],
+    list[Float[np.ndarray, " sequence_length"]],
+    list[Int[np.ndarray, " sequence_length"]],
     list[int],
     ProvenanceMetadata,
     list[str],
@@ -325,17 +342,23 @@ def run_blankout_measurement(
     completed = False
     try:
         for _prompt_index, sample in progress:
-            token_ids = sample["input_ids"]
-            mask = sample["attention_mask"]
+            token_ids: Int[Tensor, "1 sequence_length"] = sample["input_ids"]
+            mask: Int[Tensor, "1 sequence_length"] = sample["attention_mask"]
             if not bool(mask.all()):
                 raise ValueError("Blank-out validation requires full-length unpadded prompts.")
+            b_scores: Float[Tensor, " sequence_length"]
             b_scores, target, _ = blankout_profile(
                 model,
                 token_ids,
                 mask,
                 position_batch_size=blankout_config.position_batch_size,
             )
-            g_scores = probability_gradient(model, token_ids, mask, target=target)
+            g_scores: Float[Tensor, " sequence_length"] = probability_gradient(
+                model,
+                token_ids,
+                mask,
+                target=target,
+            )
             blanks.append(b_scores.numpy())
             gradients.append(g_scores.numpy())
             ids.append(token_ids[0].cpu().numpy())

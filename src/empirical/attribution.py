@@ -1,24 +1,31 @@
 """Input-embedding next-token probability attribution measurement."""
 
-from pathlib import Path
+from __future__ import annotations
+
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import einops
-from jaxtyping import Float, Int
 import torch
 from torch import Tensor, nn
 from tqdm import tqdm
-from transformers import PreTrainedModel
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from jaxtyping import Float, Int
+    import numpy as np
+    from transformers import PreTrainedModel
+
+    from src.util.configs import AttributionMeasurementConfig, EvalConfig
+    from src.util.execution import CachedPromptStream
 
 from src.util.checkpoint import (
     atomic_torch_save,
     atomic_write_npy,
     load_validated_checkpoint,
 )
-from src.util.configs import AttributionMeasurementConfig, EvalConfig
 from src.util.execution import (
-    CachedPromptStream,
     GracefulStopContext,
     GradientMemoryScope,
     extract_model_revision,
@@ -44,15 +51,15 @@ def attribution_is_complete(*, output_dir: Path) -> bool:
 
 def output_probability_attribution(
     model: PreTrainedModel,
-    input_ids: Int[Tensor, "batch seq"],
-    attention_mask: Int[Tensor, "batch seq"],
-) -> tuple[Float[Tensor, "batch seq"], Float[Tensor, " batch"]]:
+    input_ids: Int[Tensor, "batch sequence_length"],
+    attention_mask: Int[Tensor, "batch sequence_length"],
+) -> tuple[Float[Tensor, "batch sequence_length"], Float[Tensor, " batch"]]:
     """Return per-token input-embedding gradient norms and predicted-token probabilities."""
     embed = model.get_input_embeddings()
     assert isinstance(embed, nn.Embedding)
     embed_device = embed.weight.device
-    device_mask = attention_mask.to(embed_device)
-    inputs_embeds = embed(input_ids.to(embed_device)).detach()
+    device_mask: Int[Tensor, "batch sequence_length"] = attention_mask.to(embed_device)
+    inputs_embeds: Float[Tensor, "batch sequence_length hidden"] = embed(input_ids.to(embed_device)).detach()
     inputs_embeds.requires_grad = True
 
     with GradientMemoryScope(model):
@@ -61,10 +68,16 @@ def output_probability_attribution(
             attention_mask=device_mask,
             use_cache=False,
         )
-        next_token_probabilities = torch.softmax(outputs.logits[:, -1, :].float(), dim=-1)
-        predicted_probabilities = next_token_probabilities.max(dim=-1).values
-        gradients = torch.autograd.grad(predicted_probabilities.sum(), inputs_embeds)[0]
-    attribution = gradients.float().norm(dim=-1)
+        next_token_probabilities: Float[Tensor, "batch vocab"] = torch.softmax(
+            outputs.logits[:, -1, :].float(),
+            dim=-1,
+        )
+        predicted_probabilities: Float[Tensor, " batch"] = next_token_probabilities.max(dim=-1).values
+        gradients: Float[Tensor, "batch sequence_length hidden"] = torch.autograd.grad(
+            predicted_probabilities.sum(),
+            inputs_embeds,
+        )[0]
+    attribution: Float[Tensor, "batch sequence_length"] = gradients.float().norm(dim=-1)
     return attribution.detach(), predicted_probabilities.detach()
 
 
@@ -77,6 +90,28 @@ def _save_attribution_checkpoint(
 ) -> None:
     atomic_torch_save({"signature": signature, **state}, checkpoint_path)
     prompt_stream.flush_cache()
+
+
+def _compute_attribution_mean(
+    state: dict[str, Any],
+    *,
+    batch_limit: int,
+) -> tuple[Float[np.ndarray, " sequence_length"], int, int, float]:
+    batches_done = int(state["batches_processed"])
+    sample_count = int(state["sample_count"])
+    raw_sum = state["attribution_sum"]
+    raw_count = state["attribution_count"]
+    assert isinstance(raw_sum, Tensor)
+    assert isinstance(raw_count, Tensor)
+    attribution_sum: Float[Tensor, " sequence_length"] = raw_sum
+    attribution_count: Int[Tensor, " sequence_length"] = raw_count
+    if batches_done != batch_limit:
+        raise RuntimeError(f"Dataset ended after {batches_done} of {batch_limit} batches.")
+    if sample_count == 0 or bool(torch.any(attribution_count == 0).item()):
+        raise RuntimeError("No valid samples were measured for one or more positions.")
+    attribution_mean: Float[np.ndarray, " sequence_length"] = (attribution_sum / attribution_count).numpy()
+    mean_predicted_probability = float(state["confidence_sum"]) / sample_count
+    return attribution_mean, batches_done, sample_count, mean_predicted_probability
 
 
 def run_attribution_measurement(
@@ -142,12 +177,18 @@ def run_attribution_measurement(
         desc="Output attribution",
     )
     for batch_index, batch in progress:
-        attribution, confidence = output_probability_attribution(
-            model,
-            batch["input_ids"],
-            batch["attention_mask"],
+        attribution_result: tuple[Float[Tensor, "batch sequence_length"], Float[Tensor, " batch"]] = (
+            output_probability_attribution(
+                model,
+                batch["input_ids"],
+                batch["attention_mask"],
+            )
         )
-        mask = batch["attention_mask"].to(device=attribution.device, dtype=attribution.dtype)
+        attribution, confidence = attribution_result
+        mask: Float[Tensor, "batch sequence_length"] = batch["attention_mask"].to(
+            device=attribution.device,
+            dtype=attribution.dtype,
+        )
         state["attribution_sum"] += (
             einops.reduce(attribution * mask, "batch seq -> seq", "sum").cpu().to(torch.float64)
         )
@@ -180,20 +221,10 @@ def run_attribution_measurement(
             )
             return False
 
-    batches_done = int(state["batches_processed"])
-    sample_count = int(state["sample_count"])
-    attribution_sum = state["attribution_sum"]
-    attribution_count = state["attribution_count"]
-    assert isinstance(attribution_sum, Tensor)
-    assert isinstance(attribution_count, Tensor)
-    if batches_done != batch_limit:
-        raise RuntimeError(f"Dataset ended after {batches_done} of {batch_limit} batches.")
-    if sample_count == 0 or bool(torch.any(attribution_count == 0).item()):
-        raise RuntimeError("No valid samples were measured for one or more positions.")
-
-    attribution_mean = (attribution_sum / attribution_count).numpy()
+    attribution_mean, batches_done, sample_count, mean_predicted_probability = (
+        _compute_attribution_mean(state, batch_limit=batch_limit)
+    )
     atomic_write_npy(output_dir / "output_prob_input_grad_l2_mean.npy", attribution_mean)
-    mean_predicted_probability = float(state["confidence_sum"]) / sample_count
     metadata = ProvenanceMetadata(
         stage="attribution",
         completed=True,

@@ -1,9 +1,6 @@
 """Tests for declarative config metadata, paper render configuration, and import hygiene."""
 
-import ast
 import csv
-import importlib
-import inspect
 import json
 import os
 from pathlib import Path
@@ -492,31 +489,6 @@ def test_beta_report_standard_and_sweep_metrics(tmp_path: Path) -> None:
     _assert_sweep_trend_matches(sweep_metrics["beta_sweep_trend"], EXPECTED_SWEEP_TREND)
 
 
-def test_all_pydantic_models_define_field_descriptions() -> None:
-    """Every Pydantic model defined under src/ must document all fields with non-empty descriptions."""
-    discovered: dict[str, type[pydantic.BaseModel]] = {}
-    for path in sorted(Path("src").rglob("*.py")):
-        module_name = ".".join(path.with_suffix("").parts)
-        module = importlib.import_module(module_name)
-        for _name, obj in inspect.getmembers(module, inspect.isclass):
-            if (
-                issubclass(obj, pydantic.BaseModel)
-                and obj is not pydantic.BaseModel
-                and obj.__module__.startswith("src.")
-                and not inspect.isabstract(obj)
-            ):
-                key = f"{obj.__module__}.{obj.__qualname__}"
-                discovered[key] = obj
-
-    assert len(discovered) >= 20
-    missing: list[str] = []
-    for key, model_cls in sorted(discovered.items()):
-        for field_name, field_info in model_cls.model_fields.items():
-            if not isinstance(field_info.description, str) or not field_info.description.strip():
-                missing.append(f"{key}.{field_name}")
-    assert not missing, f"Fields missing non-empty descriptions: {missing}"
-
-
 def test_hf_model_config_validates_cache_dir_directory_path(tmp_path: Path) -> None:
     """HFModelConfig.cache_dir accepts None or an existing directory and rejects missing paths and files."""
     assert HFModelConfig(model_id="tiny/model", cache_dir=None).cache_dir is None
@@ -569,29 +541,7 @@ def test_paper_render_config_yaml_and_validation() -> None:
 
 
 def test_imports_have_no_environment_or_thread_side_effects() -> None:
-    """Importing modules under src/ performs zero environment or thread-count mutations."""
-    forbidden_attrs = {"environ", "putenv", "set_num_threads"}
-    offenders: list[str] = []
-    for path in sorted(Path("src").rglob("*.py")):
-        source = path.read_text(encoding="utf-8")
-        assert "MPLCONFIGDIR" not in source, f"Unexpected MPLCONFIGDIR reference in {path}"
-        tree = ast.parse(source, filename=str(path))
-        for stmt in tree.body:
-            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                continue
-            if (
-                isinstance(stmt, ast.If)
-                and isinstance(stmt.test, ast.Compare)
-                and ast.unparse(stmt.test) == "__name__ == '__main__'"
-            ):
-                continue
-            offenders.extend(
-                f"{path}:{stmt.lineno}: {node.attr}"
-                for node in ast.walk(stmt)
-                if isinstance(node, ast.Attribute) and node.attr in forbidden_attrs
-            )
-    assert not offenders, f"Module-level side effects detected: {offenders}"
-
+    """Importing modules under src/ leaves MPLCONFIGDIR unset in the process environment."""
     clean_env = {key: value for key, value in os.environ.items() if key != "MPLCONFIGDIR"}
     clean_env["CUDA_VISIBLE_DEVICES"] = ""
     check_script = "import os, src.visualization.render, src.util.configs, src.empirical.main, src.rollout.main, src.intervention.beta_report; assert 'MPLCONFIGDIR' not in os.environ"

@@ -3,7 +3,6 @@
 import einops
 from jaxtyping import Bool, Float
 import numpy as np
-from numpy.typing import NDArray
 import pydantic
 
 from src.rollout.positional_encoding import compute_alibi_scores
@@ -61,7 +60,7 @@ def normalize_head_weights(
     *,
     num_heads: int,
     layer_index: int,
-) -> Float[NDArray, " num_heads"]:
+) -> Float[np.ndarray, " num_heads"]:
     """
     Return normalized head aggregation weights for one layer.
 
@@ -77,7 +76,7 @@ def normalize_head_weights(
     if head_weights is None:
         return np.full(num_heads, 1.0 / num_heads, dtype=np.float64)
     selected_layer = min(layer_index, len(head_weights) - 1)
-    weights = np.asarray(head_weights[selected_layer], dtype=np.float64)
+    weights: Float[np.ndarray, " num_heads"] = np.asarray(head_weights[selected_layer], dtype=np.float64)
     total = float(weights.sum())
     if total <= 0.0:
         raise ValueError("Head weights must sum to a positive value")
@@ -85,10 +84,10 @@ def normalize_head_weights(
 
 
 def compute_row_softmax(
-    scores: Float[NDArray, "sequence_length sequence_length"],
+    scores: Float[np.ndarray, "sequence_length sequence_length"],
     *,
-    mask: Bool[NDArray, "sequence_length sequence_length"],
-) -> Float[NDArray, "sequence_length sequence_length"]:
+    mask: Bool[np.ndarray, "sequence_length sequence_length"],
+) -> Float[np.ndarray, "sequence_length sequence_length"]:
     """
     Compute a numerically stable masked row-wise softmax.
 
@@ -102,15 +101,22 @@ def compute_row_softmax(
         Row-stochastic probability matrix on permitted entries.
 
     """
-    masked_scores = np.where(mask, scores, -np.inf)
-    row_max = einops.reduce(masked_scores, "query key -> query 1", "max")
-    shifted = masked_scores - row_max
-    exps = np.zeros_like(shifted, dtype=np.float64)
-    finite = np.isfinite(shifted)
+    masked_scores: Float[np.ndarray, "sequence_length sequence_length"] = np.where(mask, scores, -np.inf)
+    row_max: Float[np.ndarray, "sequence_length 1"] = einops.reduce(
+        masked_scores,
+        "query key -> query 1",
+        "max",
+    )
+    shifted: Float[np.ndarray, "sequence_length sequence_length"] = masked_scores - row_max
+    exps: Float[np.ndarray, "sequence_length sequence_length"] = np.zeros_like(shifted, dtype=np.float64)
+    finite: Bool[np.ndarray, "sequence_length sequence_length"] = np.isfinite(shifted)
     exps[finite] = np.exp(shifted[finite])
-    denom = einops.reduce(exps, "query key -> query 1", "sum")
-    softmax_scores = np.zeros_like(exps, dtype=np.float64)
-    valid_rows = denom[:, 0] > 0.0
+    denom: Float[np.ndarray, "sequence_length 1"] = einops.reduce(exps, "query key -> query 1", "sum")
+    softmax_scores: Float[np.ndarray, "sequence_length sequence_length"] = np.zeros_like(
+        exps,
+        dtype=np.float64,
+    )
+    valid_rows: Bool[np.ndarray, " sequence_length"] = denom[:, 0] > 0.0
     softmax_scores[valid_rows] = exps[valid_rows] / denom[valid_rows]
     return softmax_scores
 
@@ -118,10 +124,10 @@ def compute_row_softmax(
 def make_head_attention(
     config: AttentionConfig,
     *,
-    mask: Bool[NDArray, "sequence_length sequence_length"],
-    content_scores: Float[NDArray, "sequence_length sequence_length"],
+    mask: Bool[np.ndarray, "sequence_length sequence_length"],
+    content_scores: Float[np.ndarray, "sequence_length sequence_length"],
     alibi_slope: float,
-) -> Float[NDArray, "sequence_length sequence_length"]:
+) -> Float[np.ndarray, "sequence_length sequence_length"]:
     """
     Compute single-head attention probabilities from content scores and ALiBi bias.
 
@@ -135,17 +141,20 @@ def make_head_attention(
         Attention probability matrix for the head.
 
     """
-    scores = content_scores + compute_alibi_scores(alpha=alibi_slope, mask=mask)
+    scores: Float[np.ndarray, "sequence_length sequence_length"] = content_scores + compute_alibi_scores(
+        alpha=alibi_slope,
+        mask=mask,
+    )
     return compute_row_softmax(scores / config.softmax_temperature, mask=mask)
 
 
 def make_multihead_attention(
     config: AttentionConfig,
     *,
-    mask: Bool[NDArray, "sequence_length sequence_length"],
-    content_scores: Float[NDArray, "num_heads sequence_length sequence_length"],
+    mask: Bool[np.ndarray, "sequence_length sequence_length"],
+    content_scores: Float[np.ndarray, "num_heads sequence_length sequence_length"],
     layer_index: int,
-) -> Float[NDArray, "sequence_length sequence_length"]:
+) -> Float[np.ndarray, "sequence_length sequence_length"]:
     """
     Compute head-weighted multi-head ALiBi attention for one layer.
 
@@ -160,13 +169,13 @@ def make_multihead_attention(
 
     """
     selected_layer = min(layer_index, len(config.alibi_slopes) - 1)
-    head_weights = normalize_head_weights(
+    head_weights: Float[np.ndarray, " num_heads"] = normalize_head_weights(
         config.head_weights,
         num_heads=config.num_heads,
         layer_index=selected_layer,
     )
     layer_slopes = config.alibi_slopes[selected_layer]
-    per_head = np.stack(
+    per_head: Float[np.ndarray, "num_heads sequence_length sequence_length"] = np.stack(
         [
             make_head_attention(
                 config,
@@ -186,10 +195,10 @@ def make_multihead_attention(
 
 def aggregate_measured_attention(
     *,
-    head_attention: Float[NDArray, "num_heads sequence_length sequence_length"],
-    mask: Bool[NDArray, "sequence_length sequence_length"],
-    head_weights: Float[NDArray, " num_heads"],
-) -> Float[NDArray, "sequence_length sequence_length"]:
+    head_attention: Float[np.ndarray, "num_heads sequence_length sequence_length"],
+    mask: Bool[np.ndarray, "sequence_length sequence_length"],
+    head_weights: Float[np.ndarray, " num_heads"],
+) -> Float[np.ndarray, "sequence_length sequence_length"]:
     """
     Validate and aggregate measured per-head probability kernels.
 
@@ -208,7 +217,11 @@ def aggregate_measured_attention(
         raise ValueError("Measured attention contains negative probabilities")
     if np.any(np.abs(head_attention[:, ~mask]) > MASK_LEAK_TOL):
         raise ValueError("Measured attention has mass outside the configured mask")
-    row_sums = einops.reduce(head_attention, "heads query key -> heads query", "sum")
+    row_sums: Float[np.ndarray, "num_heads sequence_length"] = einops.reduce(
+        head_attention,
+        "heads query key -> heads query",
+        "sum",
+    )
     if not np.allclose(row_sums, 1.0, atol=1e-5, rtol=1e-5):
         max_error = float(np.max(np.abs(row_sums - 1.0)))
         raise ValueError(f"Measured attention rows are not normalized; max error={max_error:.3e}")

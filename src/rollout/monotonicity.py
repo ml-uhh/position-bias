@@ -6,13 +6,12 @@ from pathlib import Path
 import einops
 from jaxtyping import Float
 import numpy as np
-from numpy.typing import NDArray
 
 from src.util.checkpoint import atomic_write_csv
 
 
 def measure_kernel(
-    kernel: Float[NDArray, "sequence_length sequence_length"],
+    kernel: Float[np.ndarray, "sequence_length sequence_length"],
     *,
     threshold: float,
 ) -> dict[str, float | int]:
@@ -27,7 +26,10 @@ def measure_kernel(
         Dictionary of raw triple counts, violation counts, gap sums, and maximum gap.
 
     """
-    cumulative = np.cumsum(np.asarray(kernel, dtype=np.float64), axis=-1)
+    cumulative: Float[np.ndarray, "sequence_length sequence_length"] = np.cumsum(
+        np.asarray(kernel, dtype=np.float64),
+        axis=-1,
+    )
     triple_count = 0
     literal_count = 0
     literal_sum = 0.0
@@ -35,10 +37,16 @@ def measure_kernel(
     threshold_sum = 0.0
     max_gap = 0.0
     for row_index in range(cumulative.shape[0] - 1):
-        reference = einops.rearrange(cumulative[row_index], "pos -> 1 pos")
-        gaps = einops.rearrange(cumulative[row_index + 1 :] - reference, "rows pos -> (rows pos)")
-        positive = gaps[gaps > 0.0]
-        above_threshold = gaps[gaps > threshold]
+        reference: Float[np.ndarray, "1 sequence_length"] = einops.rearrange(
+            cumulative[row_index],
+            "pos -> 1 pos",
+        )
+        gaps: Float[np.ndarray, " flat_gaps"] = einops.rearrange(
+            cumulative[row_index + 1 :] - reference,
+            "rows pos -> (rows pos)",
+        )
+        positive: Float[np.ndarray, " positive_gaps"] = gaps[gaps > 0.0]
+        above_threshold: Float[np.ndarray, " threshold_gaps"] = gaps[gaps > threshold]
         triple_count += int(gaps.size)
         literal_count += int(positive.size)
         literal_sum += float(positive.sum())
@@ -91,7 +99,7 @@ def finalize_row(
 
 
 def analyze_kernels(
-    kernels: Float[NDArray, "num_layers sequence_length sequence_length"],
+    kernels: Float[np.ndarray, "num_layers sequence_length sequence_length"],
     *,
     threshold: float,
 ) -> list[dict[str, float | int | str]]:
@@ -106,7 +114,10 @@ def analyze_kernels(
         List containing one row per layer followed by an ``"all"`` aggregate row.
 
     """
-    kernel_array = np.asarray(kernels, dtype=np.float64)
+    kernel_array: Float[np.ndarray, "num_layers sequence_length sequence_length"] = np.asarray(
+        kernels,
+        dtype=np.float64,
+    )
     if kernel_array.ndim != 3 or kernel_array.shape[-1] != kernel_array.shape[-2]:
         raise ValueError("Expected kernels with shape [layers, positions, positions]")
     raw_rows = [measure_kernel(kernel, threshold=threshold) for kernel in kernel_array]

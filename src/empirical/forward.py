@@ -5,9 +5,8 @@ import time
 from typing import Any, get_args
 
 import einops
-from jaxtyping import Float, Int
+from jaxtyping import Float, Int, Shaped
 import numpy as np
-from numpy.typing import NDArray
 import torch
 from torch import Tensor
 from tqdm import tqdm
@@ -52,18 +51,20 @@ def forward_is_complete(*, output_dir: Path) -> bool:
 
 
 def accumulate_mixed_kernel_sum(
-    target: Float[Tensor, "layers seq seq"],
+    target: Float[Tensor, "layers sequence_length sequence_length"],
     *,
-    attention: Float[Tensor, "batch layers seq seq"],
+    attention: Float[Tensor, "batch layers sequence_length sequence_length"],
     lambdas: Float[Tensor, "batch layers"],
 ) -> None:
     """Accumulate mixed layerwise kernels on CPU to bound peak GPU memory."""
-    cpu_lambdas = lambdas.detach().cpu().double()
-    diagonal = torch.arange(attention.shape[-1])
+    cpu_lambdas: Float[Tensor, "batch layers"] = lambdas.detach().cpu().double()
+    diagonal: Int[Tensor, " sequence_length"] = torch.arange(attention.shape[-1])
     for layer_idx in range(attention.shape[1]):
-        layer_attention = attention[:, layer_idx].detach().cpu().double()
-        layer_lambda = cpu_lambdas[:, layer_idx]
-        weighted = einops.rearrange(layer_lambda, "batch -> batch 1 1") * layer_attention
+        layer_attention: Float[Tensor, "batch sequence_length sequence_length"] = attention[:, layer_idx].detach().cpu().double()
+        layer_lambda: Float[Tensor, " batch"] = cpu_lambdas[:, layer_idx]
+        weighted: Float[Tensor, "batch sequence_length sequence_length"] = (
+            einops.rearrange(layer_lambda, "batch -> batch 1 1") * layer_attention
+        )
         target[layer_idx] += einops.reduce(weighted, "batch query key -> query key", "sum")
         target[layer_idx, diagonal, diagonal] += (1.0 - layer_lambda).sum()
 
@@ -124,7 +125,7 @@ def _record_branch_batch(
     target_device: torch.device | None,
 ) -> dict[str, Float[Tensor, "batch layers"]]:
     lambda_names: tuple[str, ...] = get_args(LambdaVariant)
-    lambda_layers: list[list[Tensor]] = [[], []]
+    lambda_layers: list[list[Float[Tensor, " batch"]]] = [[], []]
     for raw_residual, raw_attention in capture.layer_pairs():
         residual = raw_residual if target_device is None else raw_residual.to(target_device)
         attention_output = (
@@ -148,7 +149,7 @@ def _record_alibi_batch(
     state: dict[str, Any],
 ) -> int:
     stacked_lambdas = _record_branch_batch(capture, state, target_device=None)
-    attention_kernels = capture.attention_kernels()
+    attention_kernels: Float[Tensor, "batch layers sequence_length sequence_length"] = capture.attention_kernels()
     state["transport_kernel_sum"] += einops.reduce(
         attention_kernels,
         "batch layers query key -> layers query key",
@@ -163,7 +164,7 @@ def _record_transport_batch(
     *,
     kernel_only: bool,
 ) -> int:
-    transport_kernels = capture.transport_kernels()
+    transport_kernels: Float[Tensor, "batch layers sequence_length sequence_length"] = capture.transport_kernels()
     rollout_device = transport_kernels.device
     batch_size = int(transport_kernels.shape[0])
     state["transport_kernel_sum"] += einops.reduce(
@@ -182,15 +183,20 @@ def _record_transport_batch(
             lambdas=batch_lambda,
         )
 
-    reference_lambda = stacked_lambdas["norm_shapley"]
-    variant_lambdas = {
+    reference_lambda: Float[Tensor, "batch layers"] = stacked_lambdas["norm_shapley"]
+    variant_lambdas: dict[str, Float[Tensor, "batch layers"]] = {
         "attention_only": torch.ones_like(reference_lambda),
         "fixed_half": torch.full_like(reference_lambda, 0.5),
         **stacked_lambdas,
     }
-    cpu_kernels = transport_kernels.detach().cpu().double().numpy()
+    cpu_kernels: Float[np.ndarray, "batch layers sequence_length sequence_length"] = (
+        transport_kernels.detach().cpu().double().numpy()
+    )
     for name, batch_lambda in variant_lambdas.items():
-        profiles = rollout_last_rows(cpu_kernels, lambdas=batch_lambda.numpy())
+        profiles: Float[np.ndarray, "batch sequence_length"] = rollout_last_rows(
+            cpu_kernels,
+            lambdas=batch_lambda.numpy(),
+        )
         state["profile_sums"][name] += torch.from_numpy(
             einops.reduce(profiles, "batch seq -> seq", "sum"),
         )
@@ -203,10 +209,10 @@ def _build_forward_payload(
     eval_config: EvalConfig,
     forward_config: ForwardMeasurementConfig,
     num_layers: int,
-) -> dict[str, NDArray[Any]]:
+) -> dict[str, Shaped[np.ndarray, "..."]]:
     sample_count = int(state["sample_count"])
     batches_processed = int(state["batches_processed"])
-    payload: dict[str, NDArray[Any]] = {
+    payload: dict[str, Shaped[np.ndarray, ...]] = {
         "model_id": np.asarray(eval_config.hf_model_config.model_id),
         "sequence_length": np.asarray(eval_config.sequence_length),
         "num_layers": np.asarray(num_layers),
@@ -261,14 +267,14 @@ def _save_forward_checkpoint(
 def _forward_batch_step(
     model: PreTrainedModel,
     capture: BranchActivationCapture | AlibiAttentionCapture | TransportActivationCapture,
-    batch: dict[str, Tensor],
+    batch: dict[str, Int[Tensor, "batch sequence_length"]],
     state: dict[str, Any],
     *,
     mode: str,
 ) -> int:
     capture.clear()
-    input_ids: Int[Tensor, "batch seq"] = batch["input_ids"].to(model.device)
-    attention_mask: Int[Tensor, "batch seq"] = batch["attention_mask"].to(model.device)
+    input_ids: Int[Tensor, "batch sequence_length"] = batch["input_ids"].to(model.device)
+    attention_mask: Int[Tensor, "batch sequence_length"] = batch["attention_mask"].to(model.device)
     with torch.inference_mode():
         model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False)
     if isinstance(capture, TransportActivationCapture):

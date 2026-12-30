@@ -3,9 +3,8 @@
 from collections.abc import Sequence
 
 import einops
-from jaxtyping import Float
+from jaxtyping import Bool, Float
 import numpy as np
-from numpy.typing import NDArray
 
 NEGATIVE_ENTRY_TOL = -1e-6
 CAUSAL_LEAK_TOL = 1e-4
@@ -14,10 +13,10 @@ NORM_FLOOR = 1e-300
 
 
 def add_residual(
-    attention_scores: Float[NDArray, "sequence_length sequence_length"],
+    attention_scores: Float[np.ndarray, "sequence_length sequence_length"],
     *,
     attention_weight: float,
-) -> Float[NDArray, "sequence_length sequence_length"]:
+) -> Float[np.ndarray, "sequence_length sequence_length"]:
     """
     Form the residual-mixed transition operator ``(1 - lambda) I + lambda A``.
 
@@ -31,14 +30,17 @@ def add_residual(
     """
     if not 0.0 <= attention_weight <= 1.0:
         raise ValueError(f"attention_weight must lie in [0, 1], got {attention_weight}")
-    kernel = np.asarray(attention_scores, dtype=np.float64)
+    kernel: Float[np.ndarray, "sequence_length sequence_length"] = np.asarray(
+        attention_scores,
+        dtype=np.float64,
+    )
     sequence_length = kernel.shape[0]
     return (1.0 - attention_weight) * np.eye(sequence_length, dtype=np.float64) + attention_weight * kernel
 
 
 def rollout_matrix(
-    layer_operators: Sequence[Float[NDArray, "sequence_length sequence_length"]],
-) -> Float[NDArray, "sequence_length sequence_length"]:
+    layer_operators: Sequence[Float[np.ndarray, "sequence_length sequence_length"]],
+) -> Float[np.ndarray, "sequence_length sequence_length"]:
     """
     Compute the full rollout product ``R_{T-1} @ ... @ R_0``.
 
@@ -52,15 +54,18 @@ def rollout_matrix(
     if len(layer_operators) == 0:
         raise ValueError("layer_operators must be non-empty")
     sequence_length = layer_operators[0].shape[0]
-    product = np.eye(sequence_length, dtype=np.float64)
+    product: Float[np.ndarray, "sequence_length sequence_length"] = np.eye(
+        sequence_length,
+        dtype=np.float64,
+    )
     for operator in layer_operators:
         product = np.asarray(operator, dtype=np.float64) @ product
     return product
 
 
 def rollout_per_layer_last_rows(
-    layer_operators: Sequence[Float[NDArray, "sequence_length sequence_length"]],
-) -> Float[NDArray, "num_layers sequence_length"]:
+    layer_operators: Sequence[Float[np.ndarray, "sequence_length sequence_length"]],
+) -> Float[np.ndarray, "num_layers sequence_length"]:
     """
     Accumulate the final row of every partial rollout prefix ``R_t @ ... @ R_0``.
 
@@ -74,8 +79,11 @@ def rollout_per_layer_last_rows(
     if len(layer_operators) == 0:
         raise ValueError("layer_operators must be non-empty")
     sequence_length = layer_operators[0].shape[0]
-    partial = np.eye(sequence_length, dtype=np.float64)
-    rows: list[Float[NDArray, " sequence_length"]] = []
+    partial: Float[np.ndarray, "sequence_length sequence_length"] = np.eye(
+        sequence_length,
+        dtype=np.float64,
+    )
+    rows: list[Float[np.ndarray, " sequence_length"]] = []
     for operator in layer_operators:
         partial = np.asarray(operator, dtype=np.float64) @ partial
         rows.append(partial[-1].copy())
@@ -83,10 +91,10 @@ def rollout_per_layer_last_rows(
 
 
 def rollout_last_row(
-    attention: Float[NDArray, "num_layers sequence_length sequence_length"],
+    attention: Float[np.ndarray, "num_layers sequence_length sequence_length"],
     *,
-    lambdas: Float[NDArray, " num_layers"],
-) -> Float[NDArray, " sequence_length"]:
+    lambdas: Float[np.ndarray, " num_layers"],
+) -> Float[np.ndarray, " sequence_length"]:
     """
     Propagate final-token unit mass backward through layer kernels in float64.
 
@@ -98,26 +106,29 @@ def rollout_last_row(
         Normalized float64 final-row influence profile over input token positions.
 
     """
-    kernels = np.asarray(attention, dtype=np.float64)
-    schedule = np.asarray(lambdas, dtype=np.float64)
+    kernels: Float[np.ndarray, "num_layers sequence_length sequence_length"] = np.asarray(
+        attention,
+        dtype=np.float64,
+    )
+    schedule: Float[np.ndarray, " num_layers"] = np.asarray(lambdas, dtype=np.float64)
     num_layers, sequence_length, _ = kernels.shape
     if schedule.shape != (num_layers,):
         raise ValueError(f"Expected lambdas shape ({num_layers},), got {schedule.shape}")
-    profile = np.zeros(sequence_length, dtype=np.float64)
+    profile: Float[np.ndarray, " sequence_length"] = np.zeros(sequence_length, dtype=np.float64)
     profile[-1] = 1.0
     for layer_idx in range(num_layers - 1, -1, -1):
-        attended = profile @ kernels[layer_idx]
+        attended: Float[np.ndarray, " sequence_length"] = profile @ kernels[layer_idx]
         strength = float(schedule[layer_idx])
         profile = (1.0 - strength) * profile + strength * attended
     return profile / max(float(profile.sum()), NORM_FLOOR)
 
 
 def rollout_last_rows(
-    attention: Float[NDArray, "num_layers sequence_length sequence_length"]
-    | Float[NDArray, "batch_size num_layers sequence_length sequence_length"],
+    attention: Float[np.ndarray, "num_layers sequence_length sequence_length"]
+    | Float[np.ndarray, "batch_size num_layers sequence_length sequence_length"],
     *,
-    lambdas: Float[NDArray, "batch_size num_layers"],
-) -> Float[NDArray, "batch_size sequence_length"]:
+    lambdas: Float[np.ndarray, "batch_size num_layers"],
+) -> Float[np.ndarray, "batch_size sequence_length"]:
     """
     Propagate batched final-token unit masses backward through shared or per-sample kernels.
 
@@ -129,18 +140,24 @@ def rollout_last_rows(
         Normalized float64 profiles of shape ``(batch, sequence_length)``.
 
     """
-    kernels = np.asarray(attention, dtype=np.float64)
-    schedules = np.asarray(lambdas, dtype=np.float64)
+    kernels: Float[np.ndarray, ...] = np.asarray(attention, dtype=np.float64)
+    schedules: Float[np.ndarray, "batch_size num_layers"] = np.asarray(lambdas, dtype=np.float64)
     batch_size, num_layers = schedules.shape
     sequence_length = kernels.shape[-1]
-    profiles = np.zeros((batch_size, sequence_length), dtype=np.float64)
+    profiles: Float[np.ndarray, "batch_size sequence_length"] = np.zeros(
+        (batch_size, sequence_length),
+        dtype=np.float64,
+    )
     profiles[:, -1] = 1.0
     if kernels.ndim == 3:
         if kernels.shape[0] != num_layers:
             raise ValueError(f"Kernel has {kernels.shape[0]} layers, schedules have {num_layers}")
         for layer_idx in range(num_layers - 1, -1, -1):
-            attended = profiles @ kernels[layer_idx]
-            strength = einops.rearrange(schedules[:, layer_idx], "batch -> batch 1")
+            attended: Float[np.ndarray, "batch_size sequence_length"] = profiles @ kernels[layer_idx]
+            strength: Float[np.ndarray, "batch_size 1"] = einops.rearrange(
+                schedules[:, layer_idx],
+                "batch -> batch 1",
+            )
             profiles = (1.0 - strength) * profiles + strength * attended
     elif kernels.ndim == 4:
         if kernels.shape[:2] != (batch_size, num_layers):
@@ -157,13 +174,16 @@ def rollout_last_rows(
             profiles = (1.0 - strength) * profiles + strength * attended
     else:
         raise ValueError(f"Expected 3D or 4D attention array, got shape {kernels.shape}")
-    totals = np.maximum(einops.reduce(profiles, "batch pos -> batch 1", "sum"), NORM_FLOOR)
+    totals: Float[np.ndarray, "batch_size 1"] = np.maximum(
+        einops.reduce(profiles, "batch pos -> batch 1", "sum"),
+        NORM_FLOOR,
+    )
     return profiles / totals
 
 
 def mean_and_ci95(
-    values: Float[NDArray, "sample_count num_layers"],
-) -> tuple[Float[NDArray, " num_layers"], Float[NDArray, " num_layers"]]:
+    values: Float[np.ndarray, "sample_count num_layers"],
+) -> tuple[Float[np.ndarray, " num_layers"], Float[np.ndarray, " num_layers"]]:
     """
     Compute sample mean and normal-approximation 95% confidence half-width per layer.
 
@@ -174,17 +194,21 @@ def mean_and_ci95(
         Pair ``(mean, ci95)`` of float64 arrays indexed by layer.
 
     """
-    array = np.asarray(values, dtype=np.float64)
+    array: Float[np.ndarray, "sample_count num_layers"] = np.asarray(values, dtype=np.float64)
     sample_count = array.shape[0]
-    mean = einops.reduce(array, "samples layers -> layers", "mean")
-    second_moment = einops.reduce(np.square(array), "samples layers -> layers", "mean")
-    variance = np.maximum(second_moment - np.square(mean), 0.0)
-    ci95 = 1.96 * np.sqrt(variance / sample_count)
+    mean: Float[np.ndarray, " num_layers"] = einops.reduce(array, "samples layers -> layers", "mean")
+    second_moment: Float[np.ndarray, " num_layers"] = einops.reduce(
+        np.square(array),
+        "samples layers -> layers",
+        "mean",
+    )
+    variance: Float[np.ndarray, " num_layers"] = np.maximum(second_moment - np.square(mean), 0.0)
+    ci95: Float[np.ndarray, " num_layers"] = 1.96 * np.sqrt(variance / sample_count)
     return np.asarray(mean, dtype=np.float64), np.asarray(ci95, dtype=np.float64)
 
 
 def validate_causal_stochastic_matrix(
-    matrix: Float[NDArray, "sequence_length sequence_length"],
+    matrix: Float[np.ndarray, "sequence_length sequence_length"],
     *,
     name: str,
 ) -> None:
@@ -196,9 +220,16 @@ def validate_causal_stochastic_matrix(
         name: Label included in validation error messages.
 
     """
-    future = np.triu(np.ones(matrix.shape, dtype=bool), k=1)
+    future: Bool[np.ndarray, "sequence_length sequence_length"] = np.triu(
+        np.ones(matrix.shape, dtype=bool),
+        k=1,
+    )
     causal_leak = float(np.abs(matrix[future]).max()) if future.any() else 0.0
-    row_sums = einops.reduce(matrix, "query key -> query", "sum")
+    row_sums: Float[np.ndarray, " sequence_length"] = einops.reduce(
+        matrix,
+        "query key -> query",
+        "sum",
+    )
     row_error = float(np.abs(row_sums - 1.0).max())
     if (
         float(matrix.min()) < NEGATIVE_ENTRY_TOL

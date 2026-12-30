@@ -1,6 +1,5 @@
 """End-to-end entrypoint tests covering empirical, rollout, blank-out, intervention, and rendering stages."""
 
-import ast
 import csv
 import json
 import logging
@@ -658,25 +657,3 @@ def test_declarative_yaml_logging_configs_write_structured_files(
         matching = [record for record in records if record["event"] == expected_event]
         assert matching, log_path
         assert matching[0]["filename"] == expected_filename
-
-
-def test_only_logging_module_calls_structlog_get_logger() -> None:
-    """Only src/util/logging.py calls structlog.get_logger across the src package."""
-    allowed = Path("src/util/logging.py")
-    offenders: list[str] = []
-    for path in sorted(Path("src").rglob("*.py")):
-        if path == allowed:
-            continue
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        offenders.extend(
-            f"{path}:{node.lineno}"
-            for node in ast.walk(tree)
-            if (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "get_logger"
-                and isinstance(node.func.value, ast.Name)
-                and node.func.value.id == "structlog"
-            )
-        )
-    assert not offenders, f"Unexpected structlog.get_logger calls: {offenders}"

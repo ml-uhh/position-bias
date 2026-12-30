@@ -2,12 +2,11 @@
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 
 import einops
-from jaxtyping import Float
+from jaxtyping import Bool, Float, Shaped
 import numpy as np
-from numpy.typing import NDArray
 import pydantic
 
 from src.rollout.attention import (
@@ -109,12 +108,12 @@ KernelConfig = Annotated[
 
 
 def _normalize_kernel_array(
-    loaded: NDArray[Any],
+    loaded: Shaped[np.ndarray, "..."],
     *,
     sequence_length: int,
     source_name: str,
-) -> Float[NDArray, "num_layers sequence_length sequence_length"]:
-    array = np.asarray(loaded, dtype=np.float64)
+) -> Float[np.ndarray, "num_layers sequence_length sequence_length"]:
+    array: Float[np.ndarray, ...] = np.asarray(loaded, dtype=np.float64)
     if array.ndim == 4:
         array = np.asarray(
             einops.reduce(array, "layers heads query key -> layers query key", "mean"),
@@ -137,7 +136,7 @@ def load_kernel_file(
     *,
     kernel_key: str,
     sequence_length: int,
-) -> Float[NDArray, "num_layers sequence_length sequence_length"]:
+) -> Float[np.ndarray, "num_layers sequence_length sequence_length"]:
     """
     Load and validate a 3D or head-averaged 4D kernel array from ``.npy`` or ``.npz``.
 
@@ -151,7 +150,7 @@ def load_kernel_file(
 
     """
     if path.suffix == ".npy":
-        loaded = np.load(path, allow_pickle=False)
+        loaded: Shaped[np.ndarray, ...] = np.load(path, allow_pickle=False)
         return _normalize_kernel_array(
             loaded,
             sequence_length=sequence_length,
@@ -174,8 +173,8 @@ def make_attention_kernels(
     *,
     sequence_length: int,
     num_layers: int,
-    archive: Mapping[str, NDArray[Any]] | None,
-) -> Float[NDArray, "num_layers sequence_length sequence_length"]:
+    archive: Mapping[str, Shaped[np.ndarray, "..."]] | None,
+) -> Float[np.ndarray, "num_layers sequence_length sequence_length"]:
     """
     Build or load layerwise unmixed attention kernels for any configured kernel type.
 
@@ -191,12 +190,17 @@ def make_attention_kernels(
     """
     match config:
         case AlibiKernelConfig():
-            mask = make_mask(config.mask_config, sequence_length=sequence_length)
-            priors = make_content_priors(
-                config.content_config,
+            mask: Bool[np.ndarray, "sequence_length sequence_length"] = make_mask(
+                config.mask_config,
                 sequence_length=sequence_length,
-                num_layers=num_layers,
-                num_heads=config.attention_config.num_heads,
+            )
+            priors: Float[np.ndarray, "num_layers num_heads sequence_length sequence_length"] = (
+                make_content_priors(
+                    config.content_config,
+                    sequence_length=sequence_length,
+                    num_layers=num_layers,
+                    num_heads=config.attention_config.num_heads,
+                )
             )
             return np.stack(
                 [
@@ -213,7 +217,9 @@ def make_attention_kernels(
         case MeasuredHeadKernelConfig():
             mask = make_mask(config.mask_config, sequence_length=sequence_length)
             probs_path = config.attention_probs_path / str(sequence_length) / "attention_probs_mean.npy"
-            loaded = np.asarray(np.load(probs_path, allow_pickle=False), dtype=np.float64)
+            loaded: Float[np.ndarray, "num_layers num_heads sequence_length sequence_length"] = (
+                np.asarray(np.load(probs_path, allow_pickle=False), dtype=np.float64)
+            )
             expected_shape = (num_layers, config.num_heads, sequence_length, sequence_length)
             if loaded.shape != expected_shape:
                 raise ValueError(
@@ -236,10 +242,12 @@ def make_attention_kernels(
             )
         case EmpiricalTransportKernelConfig():
             if config.kernel_path is not None:
-                kernels = load_kernel_file(
-                    config.kernel_path,
-                    kernel_key=config.kernel_key,
-                    sequence_length=sequence_length,
+                kernels: Float[np.ndarray, "num_layers sequence_length sequence_length"] = (
+                    load_kernel_file(
+                        config.kernel_path,
+                        kernel_key=config.kernel_key,
+                        sequence_length=sequence_length,
+                    )
                 )
             elif archive is not None:
                 if config.kernel_key not in archive:

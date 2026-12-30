@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import get_args
 
 from jaxtyping import Float
-from numpy.typing import NDArray
+import numpy as np
 
 from src.metrics.metrics import (
     AggregationLevel,
@@ -22,7 +22,7 @@ APPROXIMATION_PAIRS: tuple[tuple[str, str, str], ...] = (
 
 
 def compute_approximation_rows(
-    profiles: Mapping[str, Mapping[str, Float[NDArray, " sequence_length"]]],
+    profiles: Mapping[str, Mapping[str, Float[np.ndarray, " sequence_length"]]],
 ) -> list[dict[str, str | float]]:
     """
     Compute cross-layer, within-layer, and combined normalized W1 errors per variant.

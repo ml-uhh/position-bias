@@ -5,7 +5,7 @@ from types import TracebackType
 from typing import Self
 
 import einops
-from jaxtyping import Float
+from jaxtyping import Bool, Float, Int, Shaped
 import torch
 from torch import Tensor, nn
 from transformers.models.bloom.modeling_bloom import BloomAttention
@@ -21,10 +21,10 @@ from src.models.architecture import (
 )
 
 NORMALIZATION_EPSILON = 1e-30
-HookOutput = Tensor | tuple[Tensor, ...]
+HookOutput = Shaped[Tensor, "..."] | tuple[Shaped[Tensor, "..."], ...]
 
 
-def extract_attention_tensor(output: HookOutput) -> Float[Tensor, "batch seq hidden"]:
+def extract_attention_tensor(output: HookOutput) -> Float[Tensor, "batch sequence_length hidden"]:
     """Return the pre-residual attention branch tensor from a hook output."""
     if isinstance(output, tuple):
         return output[0]
@@ -35,12 +35,20 @@ def row_normalize_with_identity(
     scores: Float[Tensor, "batch query key"],
 ) -> Float[Tensor, "batch query key"]:
     """Normalize nonnegative score rows and assign identity rows where a row sums near zero."""
-    denominator = einops.reduce(scores, "batch query key -> batch query 1", "sum")
-    normalized = scores / denominator.clamp_min(NORMALIZATION_EPSILON)
-    zero_rows = (
+    denominator: Float[Tensor, "batch query 1"] = einops.reduce(
+        scores,
+        "batch query key -> batch query 1",
+        "sum",
+    )
+    normalized: Float[Tensor, "batch query key"] = scores / denominator.clamp_min(
+        NORMALIZATION_EPSILON,
+    )
+    zero_rows: Bool[Tensor, "batch query"] = (
         einops.rearrange(denominator, "batch query 1 -> batch query") <= NORMALIZATION_EPSILON
     )
     if torch.any(zero_rows):
+        batch_indices: Int[Tensor, " zero_count"]
+        query_indices: Int[Tensor, " zero_count"]
         batch_indices, query_indices = zero_rows.nonzero(as_tuple=True)
         normalized[batch_indices, query_indices] = 0.0
         normalized[batch_indices, query_indices, query_indices] = 1.0
@@ -49,16 +57,31 @@ def row_normalize_with_identity(
 
 def _compute_branch_inner_products(
     layer_pairs: Sequence[
-        tuple[Float[Tensor, "batch seq hidden"], Float[Tensor, "batch seq hidden"]]
+        tuple[Float[Tensor, "batch sequence_length hidden"], Float[Tensor, "batch sequence_length hidden"]]
     ],
 ) -> Float[Tensor, "batch layers 3"]:
     per_layer: list[Float[Tensor, "batch 3"]] = []
     for residual, attention_output in layer_pairs:
-        residual_f32 = residual.to(device=attention_output.device, dtype=torch.float32)
-        attention_f32 = attention_output.to(dtype=torch.float32)
-        r_sq = einops.reduce(residual_f32 * residual_f32, "batch seq hidden -> batch", "sum")
-        a_sq = einops.reduce(attention_f32 * attention_f32, "batch seq hidden -> batch", "sum")
-        dot = einops.reduce(residual_f32 * attention_f32, "batch seq hidden -> batch", "sum")
+        residual_f32: Float[Tensor, "batch sequence_length hidden"] = residual.to(
+            device=attention_output.device,
+            dtype=torch.float32,
+        )
+        attention_f32: Float[Tensor, "batch sequence_length hidden"] = attention_output.to(dtype=torch.float32)
+        r_sq: Float[Tensor, " batch"] = einops.reduce(
+            residual_f32 * residual_f32,
+            "batch seq hidden -> batch",
+            "sum",
+        )
+        a_sq: Float[Tensor, " batch"] = einops.reduce(
+            attention_f32 * attention_f32,
+            "batch seq hidden -> batch",
+            "sum",
+        )
+        dot: Float[Tensor, " batch"] = einops.reduce(
+            residual_f32 * attention_f32,
+            "batch seq hidden -> batch",
+            "sum",
+        )
         per_layer.append(torch.stack((r_sq, a_sq, dot), dim=-1).cpu())
     return torch.stack(per_layer, dim=1).to(dtype=torch.float64)
 
@@ -82,10 +105,10 @@ class BranchActivationCapture:
         self._decoder_layers = list(decoder_layers)
         self._attention_modules = list(attention_modules)
         self._handles: list[torch.utils.hooks.RemovableHandle] = []
-        self._residuals: list[Float[Tensor, "batch seq hidden"] | None] = [None] * len(
+        self._residuals: list[Float[Tensor, "batch sequence_length hidden"] | None] = [None] * len(
             self._decoder_layers
         )
-        self._attention_outputs: list[Float[Tensor, "batch seq hidden"] | None] = [None] * len(
+        self._attention_outputs: list[Float[Tensor, "batch sequence_length hidden"] | None] = [None] * len(
             self._decoder_layers
         )
 
@@ -149,9 +172,9 @@ class BranchActivationCapture:
 
     def layer_pairs(
         self,
-    ) -> list[tuple[Float[Tensor, "batch seq hidden"], Float[Tensor, "batch seq hidden"]]]:
+    ) -> list[tuple[Float[Tensor, "batch sequence_length hidden"], Float[Tensor, "batch sequence_length hidden"]]]:
         """Return validated `(residual, attention_output)` pairs in layer order."""
-        pairs: list[tuple[Float[Tensor, "batch seq hidden"], Float[Tensor, "batch seq hidden"]]] = []
+        pairs: list[tuple[Float[Tensor, "batch sequence_length hidden"], Float[Tensor, "batch sequence_length hidden"]]] = []
         for layer_idx, (residual, attention_output) in enumerate(
             zip(self._residuals, self._attention_outputs, strict=True),
         ):
@@ -205,13 +228,13 @@ class AlibiAttentionCapture:
         self._branch_modules = list(branch_modules)
         self._attention_modules = list(attention_modules)
         self._handles: list[torch.utils.hooks.RemovableHandle] = []
-        self._residuals: list[Float[Tensor, "batch seq hidden"] | None] = [None] * len(
+        self._residuals: list[Float[Tensor, "batch sequence_length hidden"] | None] = [None] * len(
             self._decoder_layers
         )
-        self._attention_outputs: list[Float[Tensor, "batch seq hidden"] | None] = [None] * len(
+        self._attention_outputs: list[Float[Tensor, "batch sequence_length hidden"] | None] = [None] * len(
             self._decoder_layers
         )
-        self._attention_kernels: list[Float[Tensor, "batch seq seq"] | None] = [None] * len(
+        self._attention_kernels: list[Float[Tensor, "batch sequence_length sequence_length"] | None] = [None] * len(
             self._decoder_layers
         )
 
@@ -285,7 +308,7 @@ class AlibiAttentionCapture:
                     raise RuntimeError(
                         f"Layer {index} ALiBi attention module did not return attention probabilities."
                     )
-                head_mean = einops.reduce(
+                head_mean: Float[Tensor, "batch query key"] = einops.reduce(
                     output[1].detach().to(dtype=torch.float64),
                     "batch heads query key -> batch query key",
                     "mean",
@@ -316,9 +339,9 @@ class AlibiAttentionCapture:
 
     def layer_pairs(
         self,
-    ) -> list[tuple[Float[Tensor, "batch seq hidden"], Float[Tensor, "batch seq hidden"]]]:
+    ) -> list[tuple[Float[Tensor, "batch sequence_length hidden"], Float[Tensor, "batch sequence_length hidden"]]]:
         """Return validated `(residual, attention_output)` pairs in layer order."""
-        pairs: list[tuple[Float[Tensor, "batch seq hidden"], Float[Tensor, "batch seq hidden"]]] = []
+        pairs: list[tuple[Float[Tensor, "batch sequence_length hidden"], Float[Tensor, "batch sequence_length hidden"]]] = []
         for layer_idx, (residual, attention_output) in enumerate(
             zip(self._residuals, self._attention_outputs, strict=True),
         ):
@@ -335,9 +358,11 @@ class AlibiAttentionCapture:
         """Return per-sample, per-layer `[||r||^2, ||a||^2, <r, a>]` in CPU float64."""
         return _compute_branch_inner_products(self.layer_pairs())
 
-    def attention_kernels(self) -> Float[Tensor, "batch layers seq seq"]:
+    def attention_kernels(self) -> Float[Tensor, "batch layers sequence_length sequence_length"]:
         """Return stacked row-normalized head-averaged attention kernels in CPU float64."""
-        kernels = [value for value in self._attention_kernels if value is not None]
+        kernels: list[Float[Tensor, "batch sequence_length sequence_length"]] = [
+            value for value in self._attention_kernels if value is not None
+        ]
         if len(kernels) != self.num_layers:
             raise RuntimeError("ALiBi attention kernels are missing for one or more layers.")
         return torch.stack(kernels, dim=1)
@@ -379,13 +404,13 @@ class TransportActivationCapture:
         self._attention_wrappers = list(attention_wrappers)
         self._query_chunk_size = query_chunk_size
         self._handles: list[torch.utils.hooks.RemovableHandle] = []
-        self._residuals: list[Float[Tensor, "batch seq hidden"] | None] = [None] * len(
+        self._residuals: list[Float[Tensor, "batch sequence_length hidden"] | None] = [None] * len(
             self._decoder_layers
         )
-        self._attention_outputs: list[Float[Tensor, "batch seq hidden"] | None] = [None] * len(
+        self._attention_outputs: list[Float[Tensor, "batch sequence_length hidden"] | None] = [None] * len(
             self._decoder_layers
         )
-        self._transport_scores: list[Float[Tensor, "batch seq seq"] | None] = [None] * len(
+        self._transport_scores: list[Float[Tensor, "batch sequence_length sequence_length"] | None] = [None] * len(
             self._decoder_layers
         )
 
@@ -441,7 +466,9 @@ class TransportActivationCapture:
                 index: int = layer_idx,
                 layer_wrapper: RopeAttentionWrapper = wrapper,
             ) -> None:
-                attention_output = extract_attention_tensor(output)
+                attention_output: Float[Tensor, "batch sequence_length hidden"] = extract_attention_tensor(
+                    output,
+                )
                 residual = self._residuals[index]
                 if residual is None:
                     raise RuntimeError(f"Layer {index} residual was not captured.")
@@ -451,6 +478,7 @@ class TransportActivationCapture:
                         dtype=torch.float32,
                     ).detach()
                     self._attention_outputs[index] = attention_output.detach()
+                    attention_raw: Float[Tensor, "batch sequence_length sequence_length"]
                     (attention_raw,) = layer_wrapper.value_source_removal_scores(
                         [(None, attention_output.float())],
                         query_chunk_size=self._query_chunk_size,
@@ -477,9 +505,9 @@ class TransportActivationCapture:
 
     def layer_pairs(
         self,
-    ) -> list[tuple[Float[Tensor, "batch seq hidden"], Float[Tensor, "batch seq hidden"]]]:
+    ) -> list[tuple[Float[Tensor, "batch sequence_length hidden"], Float[Tensor, "batch sequence_length hidden"]]]:
         """Return validated `(residual, attention_output)` pairs in layer order."""
-        pairs: list[tuple[Float[Tensor, "batch seq hidden"], Float[Tensor, "batch seq hidden"]]] = []
+        pairs: list[tuple[Float[Tensor, "batch sequence_length hidden"], Float[Tensor, "batch sequence_length hidden"]]] = []
         for layer_idx, (residual, attention_output) in enumerate(
             zip(self._residuals, self._attention_outputs, strict=True),
         ):
@@ -492,9 +520,11 @@ class TransportActivationCapture:
         """Return per-sample, per-layer `[||r||^2, ||a||^2, <r, a>]` in CPU float64."""
         return _compute_branch_inner_products(self.layer_pairs())
 
-    def transport_kernels(self) -> Float[Tensor, "batch layers seq seq"]:
+    def transport_kernels(self) -> Float[Tensor, "batch layers sequence_length sequence_length"]:
         """Return stacked row-normalized transport kernels across all layers."""
-        score_values = [value for value in self._transport_scores if value is not None]
+        score_values: list[Float[Tensor, "batch sequence_length sequence_length"]] = [
+            value for value in self._transport_scores if value is not None
+        ]
         if len(score_values) != self.num_layers:
             raise RuntimeError("Projected attention kernels are missing for one or more layers.")
         target_device = score_values[0].device

@@ -4,12 +4,11 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import get_args
 
-from jaxtyping import Float
+from jaxtyping import Float, Int
 from matplotlib.axes import Axes
 import matplotlib.pyplot as plt
 from matplotlib.ticker import MaxNLocator, StrMethodFormatter
 import numpy as np
-from numpy.typing import NDArray
 import scienceplots
 
 from src.metrics.metrics import (
@@ -61,7 +60,7 @@ def style_plot(ax: Axes, *, title: str | None) -> None:
 
 
 def plot_lambda_schedule(
-    lambdas: Float[NDArray, " num_layers"],
+    lambdas: Float[np.ndarray, " num_layers"],
     *,
     save_dir: Path | None,
 ) -> None:
@@ -89,7 +88,7 @@ def plot_lambda_schedule(
 
 
 def plot_last_row_distribution(
-    scores_product: Float[NDArray, "sequence_length sequence_length"],
+    scores_product: Float[np.ndarray, "sequence_length sequence_length"],
     *,
     save_dir: Path | None,
 ) -> None:
@@ -102,8 +101,8 @@ def plot_last_row_distribution(
 
     """
     sequence_length = scores_product.shape[0]
-    row = scores_product[-1].copy()
-    positions = np.arange(sequence_length)
+    row: Float[np.ndarray, " sequence_length"] = scores_product[-1].copy()
+    positions: Int[np.ndarray, " sequence_length"] = np.arange(sequence_length)
     fig, ax = plt.subplots(figsize=(4, 3), dpi=400)
     ax.plot(positions, row, marker="o", linewidth=1.5)
     style_plot(ax, title=None)
@@ -117,9 +116,9 @@ def plot_last_row_distribution(
 
 
 def plot_corpus_profile_comparison(
-    profiles: Mapping[str, Mapping[str, Float[NDArray, " sequence_length"]]],
+    profiles: Mapping[str, Mapping[str, Float[np.ndarray, " sequence_length"]]],
     *,
-    measured: Float[NDArray, " sequence_length"],
+    measured: Float[np.ndarray, " sequence_length"],
     output_path: Path,
 ) -> None:
     """
@@ -133,12 +132,12 @@ def plot_corpus_profile_comparison(
     """
     aggregation_levels: tuple[str, ...] = get_args(AggregationLevel)
     rollout_variants: tuple[str, ...] = get_args(RolloutVariant)
-    positions = np.arange(measured.size)
+    positions: Int[np.ndarray, " sequence_length"] = np.arange(measured.size)
     fig, axes = plt.subplots(1, len(aggregation_levels), figsize=(17.25, 4.1), dpi=200, sharey=True)
     for ax, aggregation in zip(axes, aggregation_levels, strict=True):
         ax.plot(positions, measured, color="black", linewidth=2.3, label="Measured")
         for color, variant in zip(VARIANT_COLORS, rollout_variants, strict=True):
-            profile = profiles[aggregation][variant]
+            profile: Float[np.ndarray, " sequence_length"] = profiles[aggregation][variant]
             w1 = profile_distance_metrics(measured, profile)["wasserstein_normalized"]
             ax.plot(
                 positions,
@@ -159,9 +158,9 @@ def plot_corpus_profile_comparison(
 
 
 def plot_corpus_lambda_schedules(
-    schedules: Mapping[str, Float[NDArray, " num_layers"]],
+    schedules: Mapping[str, Float[np.ndarray, " num_layers"]],
     *,
-    confidence_intervals: Mapping[str, Float[NDArray, " num_layers"]],
+    confidence_intervals: Mapping[str, Float[np.ndarray, " num_layers"]],
     output_path: Path,
 ) -> None:
     """
@@ -174,15 +173,15 @@ def plot_corpus_lambda_schedules(
 
     """
     num_layers = schedules["norm_shapley"].size
-    layers = np.arange(1, num_layers + 1)
+    layers: Int[np.ndarray, " num_layers"] = np.arange(1, num_layers + 1)
     fig, ax = plt.subplots(figsize=(6.8, 4.0), dpi=200)
     series = (
         ("relative_norm", "#4477AA", "Relative norm"),
         ("norm_shapley", "#AA3377", "Norm-Shapley"),
     )
     for name, color, label in series:
-        schedule = schedules[name]
-        ci95 = confidence_intervals[name]
+        schedule: Float[np.ndarray, " num_layers"] = schedules[name]
+        ci95: Float[np.ndarray, " num_layers"] = confidence_intervals[name]
         ax.plot(layers, schedule, color=color, linewidth=1.8, label=label)
         ax.fill_between(layers, schedule - ci95, schedule + ci95, color=color, alpha=0.16)
     ax.set_xlabel("Layer")
@@ -197,7 +196,7 @@ def plot_corpus_lambda_schedules(
 
 
 def max_offdiag_mass(
-    attention_scores: Float[NDArray, "sequence_length sequence_length"],
+    attention_scores: Float[np.ndarray, "sequence_length sequence_length"],
 ) -> float:
     """
     Compute the maximum off-diagonal mass ``1 - min_i A[i, i]``.
@@ -213,10 +212,10 @@ def max_offdiag_mass(
 
 
 def row_entropy(
-    scores_product: Float[NDArray, "sequence_length sequence_length"],
+    scores_product: Float[np.ndarray, "sequence_length sequence_length"],
     *,
     eps: float,
-) -> Float[NDArray, " sequence_length"]:
+) -> Float[np.ndarray, " sequence_length"]:
     """
     Compute the Shannon entropy of each row in ``scores_product``.
 
@@ -228,5 +227,5 @@ def row_entropy(
         Per-row entropy in nats.
 
     """
-    clipped = np.clip(scores_product, eps, 1.0)
+    clipped: Float[np.ndarray, "sequence_length sequence_length"] = np.clip(scores_product, eps, 1.0)
     return np.asarray(-np.sum(clipped * np.log(clipped), axis=1), dtype=np.float64)

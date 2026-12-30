@@ -6,11 +6,11 @@ import json
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
+from jaxtyping import Float, Int
 from matplotlib.figure import Figure
 import matplotlib.pyplot as plt
 from matplotlib.ticker import MaxNLocator, StrMethodFormatter
 import numpy as np
-from numpy.typing import NDArray
 import pydantic
 import scienceplots
 import typer
@@ -276,7 +276,7 @@ def rollout_metrics(directory: Path) -> dict[str, float]:
     }
 
 
-def rollout_profiles(directory: Path) -> dict[str, np.ndarray]:
+def rollout_profiles(directory: Path) -> dict[str, Float[np.ndarray, " axis"]]:
     """Load normalized rollout profiles and norm-Shapley lambda schedule from NPZ."""
     with np.load(directory / "rollout_results.npz", allow_pickle=False) as data:
         return {
@@ -621,8 +621,8 @@ def _family_model_colors(
 
 def _collect_profile_rows(
     models: Sequence[str],
-    dataset_profiles: Mapping[str, Mapping[str, NDArray[np.float64]]],
-) -> list[tuple[str, Mapping[str, NDArray[np.float64]]]]:
+    dataset_profiles: Mapping[str, Mapping[str, Float[np.ndarray, " axis"]]],
+) -> list[tuple[str, Mapping[str, Float[np.ndarray, " axis"]]]]:
     return [(model, dataset_profiles[model]) for model in models if model in dataset_profiles]
 
 
@@ -640,7 +640,7 @@ def _save_png(figure: Figure, output_path: Path) -> None:
 
 def build_readme_profile_figure(
     *,
-    profile: NDArray[np.float64],
+    profile: Float[np.ndarray, " sequence_length"],
     y_label: str,
     color: str,
 ) -> Figure:
@@ -656,11 +656,11 @@ def build_readme_profile_figure(
         Matplotlib figure styled to match the standalone README panel layout.
 
     """
-    values = np.asarray(profile, dtype=np.float64)
+    values: Float[np.ndarray, " sequence_length"] = np.asarray(profile, dtype=np.float64)
     if values.ndim != 1 or values.size == 0:
         raise ValueError("profile must be a non-empty one-dimensional array.")
     _apply_paper_style()
-    positions = np.arange(values.size)
+    positions: Int[np.ndarray, " sequence_length"] = np.arange(values.size)
     fig, axis = plt.subplots(figsize=(4.0, 3.0), dpi=400)
     axis.plot(
         positions,
@@ -723,7 +723,7 @@ def render_readme_figures(
 
 def build_profile_grid_figure(
     *,
-    rows: Sequence[tuple[str, Mapping[str, NDArray[np.float64]]]],
+    rows: Sequence[tuple[str, Mapping[str, Float[np.ndarray, " axis"]]]],
     include_column_captions: bool,
 ) -> Figure:
     """
@@ -766,8 +766,8 @@ def build_profile_grid_figure(
     for row_index, (model, profiles) in enumerate(rows):
         for col_index, (key, y_label, color, _caption) in enumerate(PROFILE_COLUMNS):
             axis = axes[row_index, col_index]
-            values = np.asarray(profiles[key], dtype=np.float64)
-            positions = np.arange(values.size)
+            values: Float[np.ndarray, " sequence_length"] = np.asarray(profiles[key], dtype=np.float64)
+            positions: Int[np.ndarray, " sequence_length"] = np.arange(values.size)
             axis.plot(
                 positions,
                 values,
@@ -813,7 +813,12 @@ def build_profile_grid_figure(
 
 def build_lambda_grid_figure(
     *,
-    panels: Sequence[tuple[str, Sequence[tuple[str, NDArray[np.float64], NDArray[np.float64]]]]],
+    panels: Sequence[
+        tuple[
+            str,
+            Sequence[tuple[str, Float[np.ndarray, " num_layers"], Float[np.ndarray, " num_layers"]]],
+        ]
+    ],
     model_colors: Mapping[str, str],
 ) -> Figure:
     """
@@ -853,7 +858,7 @@ def build_lambda_grid_figure(
         axis = axes[0, index]
         for model, values, ci in entries:
             color = model_colors[model]
-            layers = np.arange(values.size)
+            layers: Int[np.ndarray, " num_layers"] = np.arange(values.size)
             axis.plot(layers, values, label=model, color=color, linewidth=1.4)
             axis.fill_between(
                 layers,
@@ -887,7 +892,7 @@ def build_lambda_grid_figure(
 
 def build_context_grid_figure(
     *,
-    rows: Sequence[Sequence[tuple[str, NDArray[np.float64]]]],
+    rows: Sequence[Sequence[tuple[str, Float[np.ndarray, " sequence_length"]]]],
 ) -> Figure:
     """
     Build a multi-row long-context influence grid with independent y-axes and sequential labels.
@@ -934,8 +939,8 @@ def build_context_grid_figure(
                 axis.set_visible(False)
                 continue
             model, profile = row_entries[col_index]
-            values = np.asarray(profile, dtype=np.float64)
-            positions = np.arange(values.size)
+            values: Float[np.ndarray, " sequence_length"] = np.asarray(profile, dtype=np.float64)
+            positions: Int[np.ndarray, " sequence_length"] = np.arange(values.size)
             axis.plot(
                 positions,
                 values,
@@ -969,10 +974,15 @@ def build_context_grid_figure(
 def _render_composite_profile_and_lambda_figures(
     config: PaperRenderConfig,
     figure_root: Path,
-    primary_profiles: Mapping[str, Mapping[str, NDArray[np.float64]]],
+    primary_profiles: Mapping[str, Mapping[str, Float[np.ndarray, " axis"]]],
     lambda_panels: Mapping[
         Literal["alibi", "rope"],
-        Sequence[tuple[str, Sequence[tuple[str, NDArray[np.float64], NDArray[np.float64]]]]],
+        Sequence[
+            tuple[
+                str,
+                Sequence[tuple[str, Float[np.ndarray, " num_layers"], Float[np.ndarray, " num_layers"]]],
+            ]
+        ],
     ],
 ) -> None:
     composite_profile_specs: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -1010,16 +1020,21 @@ def render_profiles_and_lambdas(
     profile_root = figure_root / "profiles"
     profile_root.mkdir(parents=True, exist_ok=True)
     primary_dataset = config.main_datasets[0] if config.main_datasets else None
-    primary_profiles: dict[str, Mapping[str, NDArray[np.float64]]] = {}
+    primary_profiles: dict[str, Mapping[str, Float[np.ndarray, " axis"]]] = {}
     lambda_panels: dict[
         Literal["alibi", "rope"],
-        list[tuple[str, list[tuple[str, NDArray[np.float64], NDArray[np.float64]]]]],
+        list[
+            tuple[
+                str,
+                list[tuple[str, Float[np.ndarray, " num_layers"], Float[np.ndarray, " num_layers"]]],
+            ]
+        ],
     ] = {"alibi": [], "rope": []}
 
     for dataset in config.main_datasets:
         schedules: dict[
             Literal["alibi", "rope"],
-            list[tuple[str, NDArray[np.float64], NDArray[np.float64]]],
+            list[tuple[str, Float[np.ndarray, " num_layers"], Float[np.ndarray, " num_layers"]]],
         ] = {"alibi": [], "rope": []}
         for model, spec in config.models.items():
             directory = results_dir / dataset / "256" / model / "rollout"
@@ -1062,9 +1077,9 @@ def render_context_profiles(
     figure_root = output_dir / "figures"
     figure_root.mkdir(parents=True, exist_ok=True)
     for dataset in config.context_datasets:
-        rows: list[list[tuple[str, NDArray[np.float64]]]] = []
+        rows: list[list[tuple[str, Float[np.ndarray, " sequence_length"]]]] = []
         for roster in (config.resolved_figure_6_alibi_models, config.resolved_figure_6_rope_models):
-            row_entries: list[tuple[str, NDArray[np.float64]]] = []
+            row_entries: list[tuple[str, Float[np.ndarray, " sequence_length"]]] = []
             for model in roster:
                 path = (
                     results_dir

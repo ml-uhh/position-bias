@@ -3,11 +3,10 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any, get_args
+from typing import Annotated, get_args
 
-from jaxtyping import Float
+from jaxtyping import Float, Shaped
 import numpy as np
-from numpy.typing import NDArray
 import pydantic
 import typer
 
@@ -123,10 +122,10 @@ class RolloutConfig(pydantic.BaseModel):
 class ModelResults:
     """Outputs of a standalone residual-aware attention rollout."""
 
-    attention_kernels: Float[NDArray, "num_layers sequence_length sequence_length"]
-    layer_operators: list[Float[NDArray, "sequence_length sequence_length"]]
-    scores_product: Float[NDArray, "sequence_length sequence_length"]
-    lambdas: Float[NDArray, " num_layers"]
+    attention_kernels: Float[np.ndarray, "num_layers sequence_length sequence_length"]
+    layer_operators: list[Float[np.ndarray, "sequence_length sequence_length"]]
+    scores_product: Float[np.ndarray, "sequence_length sequence_length"]
+    lambdas: Float[np.ndarray, " num_layers"]
 
 
 @dataclass(frozen=True)
@@ -138,17 +137,17 @@ class ForwardStatsBundle:
     num_layers: int
     sample_count: int
     batches_processed: int
-    per_sample_lambdas: dict[str, Float[NDArray, "sample_count num_layers"]]
-    mixed_kernels: dict[str, Float[NDArray, "num_layers sequence_length sequence_length"]] | None
-    input_profiles: dict[str, Float[NDArray, " sequence_length"]] | None
-    raw_archive: dict[str, NDArray[Any]]
+    per_sample_lambdas: dict[str, Float[np.ndarray, "sample_count num_layers"]]
+    mixed_kernels: dict[str, Float[np.ndarray, "num_layers sequence_length sequence_length"]] | None
+    input_profiles: dict[str, Float[np.ndarray, " sequence_length"]] | None
+    raw_archive: dict[str, Shaped[np.ndarray, "..."]]
 
 
 def compute_attention_kernels(
     config: RolloutConfig,
     *,
-    archive: Mapping[str, NDArray[Any]] | None,
-) -> Float[NDArray, "num_layers sequence_length sequence_length"]:
+    archive: Mapping[str, Shaped[np.ndarray, "..."]] | None,
+) -> Float[np.ndarray, "num_layers sequence_length sequence_length"]:
     """
     Compute or load layerwise unmixed attention kernels for ``config``.
 
@@ -179,13 +178,21 @@ def compute_model_results(config: RolloutConfig) -> ModelResults:
         ``ModelResults`` containing kernels, residual operators, rollout matrix, and lambdas.
 
     """
-    lambdas = make_lambda_schedule(config.lambda_schedule_config, num_layers=config.num_layers)
-    kernels = compute_attention_kernels(config, archive=None)
-    layer_operators = [
+    lambdas: Float[np.ndarray, " num_layers"] = make_lambda_schedule(
+        config.lambda_schedule_config,
+        num_layers=config.num_layers,
+    )
+    kernels: Float[np.ndarray, "num_layers sequence_length sequence_length"] = compute_attention_kernels(
+        config,
+        archive=None,
+    )
+    layer_operators: list[Float[np.ndarray, "sequence_length sequence_length"]] = [
         add_residual(kernels[layer_idx], attention_weight=float(lambdas[layer_idx]))
         for layer_idx in range(config.num_layers)
     ]
-    scores_product = rollout_matrix(layer_operators)
+    scores_product: Float[np.ndarray, "sequence_length sequence_length"] = rollout_matrix(
+        layer_operators,
+    )
     return ModelResults(
         attention_kernels=kernels,
         layer_operators=layer_operators,
@@ -247,9 +254,12 @@ def load_forward_stats(
             sequence_length=sequence_length,
             num_layers=num_layers,
         )
-        per_sample_lambdas: dict[str, Float[NDArray, "sample_count num_layers"]] = {}
+        per_sample_lambdas: dict[str, Float[np.ndarray, "sample_count num_layers"]] = {}
         for name in lambda_variants:
-            values = np.asarray(archive[f"lambdas_{name}"], dtype=np.float64)
+            values: Float[np.ndarray, "sample_count num_layers"] = np.asarray(
+                archive[f"lambdas_{name}"],
+                dtype=np.float64,
+            )
             if values.shape != (sample_count, num_layers):
                 raise ValueError(
                     f"Expected lambdas_{name} shape {(sample_count, num_layers)}, got {values.shape}",
@@ -257,18 +267,20 @@ def load_forward_stats(
             per_sample_lambdas[name] = values
 
         has_mixed = all(f"mixed_kernel_{name}" in archive for name in lambda_variants)
-        mixed_kernels = (
+        mixed_kernels: dict[str, Float[np.ndarray, "num_layers sequence_length sequence_length"]] | None = (
             {name: np.asarray(archive[f"mixed_kernel_{name}"], dtype=np.float64) for name in lambda_variants}
             if has_mixed
             else None
         )
         has_inputs = all(f"input_profile_{name}" in archive for name in rollout_variants)
-        input_profiles = (
+        input_profiles: dict[str, Float[np.ndarray, " sequence_length"]] | None = (
             {name: normalize_profile(archive[f"input_profile_{name}"]) for name in rollout_variants}
             if has_inputs
             else None
         )
-        raw_archive = {key: np.asarray(archive[key]) for key in archive.files}
+        raw_archive: dict[str, Shaped[np.ndarray, ...]] = {
+            key: np.asarray(archive[key]) for key in archive.files
+        }
 
     return ForwardStatsBundle(
         model_id=model_id,
@@ -325,9 +337,9 @@ def _resolve_evaluation_kernels(
     attention_kernel: Path | None,
     kernel_key: str,
     forward_bundle: ForwardStatsBundle,
-) -> Float[NDArray, "num_layers sequence_length sequence_length"]:
+) -> Float[np.ndarray, "num_layers sequence_length sequence_length"]:
     if attention_kernel is not None:
-        kernels = load_kernel_file(
+        kernels: Float[np.ndarray, "num_layers sequence_length sequence_length"] = load_kernel_file(
             attention_kernel,
             kernel_key=kernel_key,
             sequence_length=forward_bundle.sequence_length,
@@ -353,11 +365,11 @@ def _resolve_evaluation_kernels(
 
 
 def compute_corpus_profiles(
-    kernels: Float[NDArray, "num_layers sequence_length sequence_length"],
+    kernels: Float[np.ndarray, "num_layers sequence_length sequence_length"],
     *,
     forward_bundle: ForwardStatsBundle,
-    mean_schedules: Mapping[str, Float[NDArray, " num_layers"]],
-) -> dict[str, dict[str, Float[NDArray, " sequence_length"]]]:
+    mean_schedules: Mapping[str, Float[np.ndarray, " num_layers"]],
+) -> dict[str, dict[str, Float[np.ndarray, " sequence_length"]]]:
     """
     Compute float64 influence profiles for all aggregation levels and rollout variants.
 
@@ -372,9 +384,9 @@ def compute_corpus_profiles(
     """
     lambda_variants: tuple[str, ...] = get_args(LambdaVariant)
     num_layers = forward_bundle.num_layers
-    ones = np.ones(num_layers, dtype=np.float64)
-    halves = np.full(num_layers, 0.5, dtype=np.float64)
-    mean_field: dict[str, Float[NDArray, " sequence_length"]] = {
+    ones: Float[np.ndarray, " num_layers"] = np.ones(num_layers, dtype=np.float64)
+    halves: Float[np.ndarray, " num_layers"] = np.full(num_layers, 0.5, dtype=np.float64)
+    mean_field: dict[str, Float[np.ndarray, " sequence_length"]] = {
         "attention_only": normalize_profile(rollout_last_row(kernels, lambdas=ones)),
         "fixed_half": normalize_profile(rollout_last_row(kernels, lambdas=halves)),
         "relative_norm": normalize_profile(
@@ -385,7 +397,7 @@ def compute_corpus_profiles(
         ),
     }
     if forward_bundle.mixed_kernels is not None:
-        joint: dict[str, Float[NDArray, " sequence_length"]] = {
+        joint: dict[str, Float[np.ndarray, " sequence_length"]] = {
             "attention_only": mean_field["attention_only"],
             "fixed_half": mean_field["fixed_half"],
             **{
@@ -399,7 +411,9 @@ def compute_corpus_profiles(
         joint = dict(mean_field)
 
     if forward_bundle.input_profiles is not None:
-        input_average = dict(forward_bundle.input_profiles)
+        input_average: dict[str, Float[np.ndarray, " sequence_length"]] = dict(
+            forward_bundle.input_profiles,
+        )
     else:
         input_average = {
             "attention_only": mean_field["attention_only"],
@@ -424,10 +438,10 @@ def compute_corpus_profiles(
 def _save_corpus_results(
     *,
     output_dir: Path,
-    measured: Float[NDArray, " sequence_length"],
-    profiles: Mapping[str, Mapping[str, Float[NDArray, " sequence_length"]]],
-    schedules: Mapping[str, Float[NDArray, " num_layers"]],
-    confidence_intervals: Mapping[str, Float[NDArray, " num_layers"]],
+    measured: Float[np.ndarray, " sequence_length"],
+    profiles: Mapping[str, Mapping[str, Float[np.ndarray, " sequence_length"]]],
+    schedules: Mapping[str, Float[np.ndarray, " num_layers"]],
+    confidence_intervals: Mapping[str, Float[np.ndarray, " num_layers"]],
     forward_bundle: ForwardStatsBundle,
     approximation_rows: list[dict[str, str | float]],
 ) -> list[dict[str, str | float]]:
@@ -448,7 +462,7 @@ def _save_corpus_results(
     output_dir.mkdir(parents=True, exist_ok=True)
     atomic_write_csv(output_dir / "metrics.csv", metric_rows)
 
-    rollout_arrays: dict[str, NDArray[Any]] = {
+    rollout_arrays: dict[str, Shaped[np.ndarray, ...]] = {
         "variant_names": np.asarray(rollout_variants),
         "aggregation_levels": np.asarray(aggregation_levels),
         "sample_count": np.asarray(forward_bundle.sample_count),
@@ -482,16 +496,16 @@ def _save_corpus_results(
 def _save_approximation_only_results(
     *,
     output_dir: Path,
-    profiles: Mapping[str, Mapping[str, Float[NDArray, " sequence_length"]]],
-    schedules: Mapping[str, Float[NDArray, " num_layers"]],
-    confidence_intervals: Mapping[str, Float[NDArray, " num_layers"]],
+    profiles: Mapping[str, Mapping[str, Float[np.ndarray, " sequence_length"]]],
+    schedules: Mapping[str, Float[np.ndarray, " num_layers"]],
+    confidence_intervals: Mapping[str, Float[np.ndarray, " num_layers"]],
     forward_bundle: ForwardStatsBundle,
     approximation_rows: list[dict[str, str | float]],
 ) -> None:
     lambda_variants: tuple[str, ...] = get_args(LambdaVariant)
     rollout_variants: tuple[str, ...] = get_args(RolloutVariant)
     output_dir.mkdir(parents=True, exist_ok=True)
-    approximation_arrays: dict[str, NDArray[Any]] = {
+    approximation_arrays: dict[str, Shaped[np.ndarray, ...]] = {
         "sample_count": np.asarray(forward_bundle.sample_count),
         **{f"profile_{variant}": profiles["mean_field"][variant] for variant in rollout_variants},
         **{f"input_profile_{name}": profiles["input_average"][name] for name in lambda_variants},
@@ -563,14 +577,14 @@ def evaluate_command(
         forward_bundle=forward_bundle,
     )
 
-    schedules: dict[str, Float[NDArray, " num_layers"]] = {}
-    confidence_intervals: dict[str, Float[NDArray, " num_layers"]] = {}
+    schedules: dict[str, Float[np.ndarray, " num_layers"]] = {}
+    confidence_intervals: dict[str, Float[np.ndarray, " num_layers"]] = {}
     for name in get_args(LambdaVariant):
         schedules[name], confidence_intervals[name] = mean_and_ci95(
             forward_bundle.per_sample_lambdas[name],
         )
 
-    profiles = compute_corpus_profiles(
+    profiles: dict[str, dict[str, Float[np.ndarray, " sequence_length"]]] = compute_corpus_profiles(
         kernels,
         forward_bundle=forward_bundle,
         mean_schedules=schedules,
@@ -590,7 +604,7 @@ def evaluate_command(
             LoggerWrapper.info("Approximation ladder row", **row)
         return
 
-    measured = load_measured_profile(resolved_measured, layer)
+    measured: Float[np.ndarray, " sequence_length"] = load_measured_profile(resolved_measured, layer)
     metric_rows = _save_corpus_results(
         output_dir=resolved_output,
         measured=measured,
@@ -632,7 +646,10 @@ def standalone_command(
     LoggerWrapper.info(
         f"mean row entropy: {float(np.mean(row_entropy(results.scores_product, eps=1e-12))):.6f} nats",
     )
-    deltas = np.array([max_offdiag_mass(kernel) for kernel in results.attention_kernels], dtype=np.float64)
+    deltas: Float[np.ndarray, " num_layers"] = np.array(
+        [max_offdiag_mass(kernel) for kernel in results.attention_kernels],
+        dtype=np.float64,
+    )
     LoggerWrapper.info(f"sum_t lambda_t * delta_t: {float(np.sum(results.lambdas * deltas)):.6f}")
 
     plot_lambda_schedule(results.lambdas, save_dir=resolved_save_dir)
@@ -640,7 +657,9 @@ def standalone_command(
 
     if resolved_save_dir is not None:
         resolved_save_dir.mkdir(parents=True, exist_ok=True)
-        per_layer_rows = rollout_per_layer_last_rows(results.layer_operators)
+        per_layer_rows: Float[np.ndarray, "num_layers sequence_length"] = (
+            rollout_per_layer_last_rows(results.layer_operators)
+        )
         atomic_write_npy(resolved_save_dir / "per_layer_distributions.npy", per_layer_rows)
         atomic_write_npy(resolved_save_dir / "rollout_matrix.npy", results.scores_product)
         LoggerWrapper.info(f"Rollout matrix saved to {resolved_save_dir / 'rollout_matrix.npy'}")

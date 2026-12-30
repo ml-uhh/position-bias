@@ -1,5 +1,6 @@
 """Functions to wrap attention layers in RoPE models."""
 
+from jaxtyping import Float
 import torch
 from torch import nn
 from transformers.models.qwen2.modeling_qwen2 import Qwen2DecoderLayer, Qwen2ForCausalLM
@@ -18,7 +19,7 @@ from src.util.logging import LoggerWrapper
 def _replace_attention_module[WrapperT: nn.Module](
     current: nn.Module,
     replacement: WrapperT,
-    reference_weight: torch.Tensor,
+    reference_weight: Float[torch.Tensor, "out_features in_features"],
 ) -> WrapperT:
     state = current.state_dict()
     wrapped = replacement.to(

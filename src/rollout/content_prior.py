@@ -5,7 +5,6 @@ from typing import Annotated, Literal
 
 from jaxtyping import Float
 import numpy as np
-from numpy.typing import NDArray
 import pydantic
 
 
@@ -68,7 +67,7 @@ def load_attention_heatmap(
     path: Path,
     *,
     sequence_length: int,
-) -> Float[NDArray, "num_layers num_heads sequence_length sequence_length"]:
+) -> Float[np.ndarray, "num_layers num_heads sequence_length sequence_length"]:
     """
     Load saved mean pre-softmax QK heatmaps for one sequence length.
 
@@ -81,7 +80,10 @@ def load_attention_heatmap(
 
     """
     heatmap_path = path / str(sequence_length) / "qk_mean.npy"
-    loaded = np.asarray(np.load(heatmap_path, allow_pickle=False), dtype=np.float64)
+    loaded: Float[np.ndarray, "num_layers num_heads sequence_length sequence_length"] = np.asarray(
+        np.load(heatmap_path, allow_pickle=False),
+        dtype=np.float64,
+    )
     if loaded.ndim != 4 or loaded.shape[-2:] != (sequence_length, sequence_length):
         raise ValueError(
             f"Heatmap shape {loaded.shape} does not match expected trailing shape ({sequence_length}, {sequence_length})",
@@ -95,11 +97,17 @@ def _build_scalar_content_priors(
     sequence_length: int,
     num_layers: int,
     num_heads: int,
-) -> Float[NDArray, "num_layers num_heads sequence_length sequence_length"]:
+) -> Float[np.ndarray, "num_layers num_heads sequence_length sequence_length"]:
     provided_layers = len(config.diagonal_scores)
     provided_heads = len(config.diagonal_scores[0])
-    priors = np.zeros((num_layers, num_heads, sequence_length, sequence_length), dtype=np.float64)
-    identity = np.eye(sequence_length, dtype=np.float64)
+    priors: Float[np.ndarray, "num_layers num_heads sequence_length sequence_length"] = np.zeros(
+        (num_layers, num_heads, sequence_length, sequence_length),
+        dtype=np.float64,
+    )
+    identity: Float[np.ndarray, "sequence_length sequence_length"] = np.eye(
+        sequence_length,
+        dtype=np.float64,
+    )
     for layer_idx in range(num_layers):
         selected_layer = min(layer_idx, provided_layers - 1)
         layer_diag = config.diagonal_scores[selected_layer]
@@ -119,7 +127,7 @@ def make_content_priors(
     sequence_length: int,
     num_layers: int,
     num_heads: int,
-) -> Float[NDArray, "num_layers num_heads sequence_length sequence_length"]:
+) -> Float[np.ndarray, "num_layers num_heads sequence_length sequence_length"]:
     """
     Construct pre-softmax content prior matrices across all layers once per rollout.
 
@@ -142,9 +150,11 @@ def make_content_priors(
                 num_heads=num_heads,
             )
         case HeatmapContentPriorConfig():
-            heatmap = load_attention_heatmap(
-                config.attention_heatmap_path,
-                sequence_length=sequence_length,
+            heatmap: Float[np.ndarray, "num_layers num_heads sequence_length sequence_length"] = (
+                load_attention_heatmap(
+                    config.attention_heatmap_path,
+                    sequence_length=sequence_length,
+                )
             )
             expected_shape = (num_layers, num_heads, sequence_length, sequence_length)
             if heatmap.shape != expected_shape:

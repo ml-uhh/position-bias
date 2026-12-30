@@ -3,9 +3,8 @@
 from typing import Annotated, Literal
 
 import einops
-from jaxtyping import Bool
+from jaxtyping import Bool, Int
 import numpy as np
-from numpy.typing import NDArray
 import pydantic
 
 
@@ -55,7 +54,7 @@ def make_mask(
     config: MaskConfig,
     *,
     sequence_length: int,
-) -> Bool[NDArray, "sequence_length sequence_length"]:
+) -> Bool[np.ndarray, "sequence_length sequence_length"]:
     """
     Build a boolean attention mask for the configured pattern.
 
@@ -71,8 +70,14 @@ def make_mask(
         case FullMaskConfig():
             return np.ones((sequence_length, sequence_length), dtype=bool)
         case CausalMaskConfig():
-            query_indices = einops.rearrange(np.arange(sequence_length), "n -> n 1")
-            key_indices = einops.rearrange(np.arange(sequence_length), "n -> 1 n")
+            query_indices: Int[np.ndarray, "sequence_length 1"] = einops.rearrange(
+                np.arange(sequence_length),
+                "n -> n 1",
+            )
+            key_indices: Int[np.ndarray, "1 sequence_length"] = einops.rearrange(
+                np.arange(sequence_length),
+                "n -> 1 n",
+            )
             return np.asarray(key_indices <= query_indices, dtype=bool)
         case SlidingWindowMaskConfig():
             query_indices = einops.rearrange(np.arange(sequence_length), "n -> n 1")

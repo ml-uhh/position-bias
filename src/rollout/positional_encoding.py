@@ -1,9 +1,8 @@
 """Positional encoding utilities for rollout analysis."""
 
 import einops
-from jaxtyping import Bool, Float
+from jaxtyping import Bool, Float, Int
 import numpy as np
-from numpy.typing import NDArray
 
 MASKED_ALIBI_SCORE = -1e30
 
@@ -11,8 +10,8 @@ MASKED_ALIBI_SCORE = -1e30
 def compute_alibi_scores(
     *,
     alpha: float,
-    mask: Bool[NDArray, "sequence_length sequence_length"],
-) -> Float[NDArray, "sequence_length sequence_length"]:
+    mask: Bool[np.ndarray, "sequence_length sequence_length"],
+) -> Float[np.ndarray, "sequence_length sequence_length"]:
     """
     Compute positional ALiBi bias scores for one attention head.
 
@@ -25,9 +24,17 @@ def compute_alibi_scores(
 
     """
     sequence_length = mask.shape[0]
-    query_indices = einops.rearrange(np.arange(sequence_length), "n -> n 1")
-    key_indices = einops.rearrange(np.arange(sequence_length), "n -> 1 n")
-    distances = (query_indices - key_indices).astype(np.float64)
-    scores = -alpha * distances
+    query_indices: Int[np.ndarray, "sequence_length 1"] = einops.rearrange(
+        np.arange(sequence_length),
+        "n -> n 1",
+    )
+    key_indices: Int[np.ndarray, "1 sequence_length"] = einops.rearrange(
+        np.arange(sequence_length),
+        "n -> 1 n",
+    )
+    distances: Float[np.ndarray, "sequence_length sequence_length"] = (
+        query_indices - key_indices
+    ).astype(np.float64)
+    scores: Float[np.ndarray, "sequence_length sequence_length"] = -alpha * distances
     np.fill_diagonal(scores, 0.0)
     return np.asarray(np.where(mask, scores, MASKED_ALIBI_SCORE), dtype=np.float64)

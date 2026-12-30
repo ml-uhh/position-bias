@@ -88,13 +88,13 @@ def intervention_is_complete(
 
 def capture_branch_statistics(
     model: PreTrainedModel,
-    input_ids: Int[Tensor, "1 seq"],
-    attention_mask: Int[Tensor, "1 seq"],
+    input_ids: Int[Tensor, "1 sequence_length"],
+    attention_mask: Int[Tensor, "1 sequence_length"],
 ) -> Float[Tensor, "layers 3"]:
     """Return per-layer `[||r||^2, ||a||^2, <r, a>]` for a single prompt."""
     with BranchActivationCapture.from_model(model) as capture, torch.no_grad():
         model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False)
-        inner_products = capture.branch_inner_products()
+        inner_products: Float[Tensor, "1 layers 3"] = capture.branch_inner_products()
     if inner_products.shape[0] != 1:
         raise ValueError(f"Expected single-prompt batch size 1, got {inner_products.shape[0]}.")
     return inner_products[0]
@@ -104,36 +104,38 @@ def process_beta_prompt(
     model: PreTrainedModel,
     *,
     beta: float,
-    input_ids: Int[Tensor, "1 seq"],
-    attention_mask: Int[Tensor, "1 seq"],
+    input_ids: Int[Tensor, "1 sequence_length"],
+    attention_mask: Int[Tensor, "1 sequence_length"],
     target_id: int,
-) -> tuple[Float[Tensor, " seq"], Float[Tensor, " vocab"]]:
+) -> tuple[Float[Tensor, " sequence_length"], Float[Tensor, " vocab"]]:
     """Compute the raw gradient-norm profile and final-position logits for one prompt under `beta`."""
     embed = model.get_input_embeddings()
     assert isinstance(embed, nn.Embedding)
     device = embed.weight.device
-    device_ids = input_ids.to(device)
-    device_mask = attention_mask.to(device)
+    device_ids: Int[Tensor, "1 sequence_length"] = input_ids.to(device)
+    device_mask: Int[Tensor, "1 sequence_length"] = attention_mask.to(device)
 
-    inputs_embeds = embed(device_ids).detach()
+    inputs_embeds: Float[Tensor, "1 sequence_length hidden"] = embed(device_ids).detach()
     inputs_embeds.requires_grad = True
 
     with BetaScale(model, beta), GradientMemoryScope(model):
         outputs = model(inputs_embeds=inputs_embeds, attention_mask=device_mask, use_cache=False)
-        final_logits = outputs.logits[0, -1, :].float()
-        probs = torch.softmax(final_logits, dim=-1)
-        grad = torch.autograd.grad(probs[target_id], inputs_embeds)[0]
-    grad_norm = grad.norm(dim=-1)
-    mask = device_mask.to(dtype=grad_norm.dtype)
-    score = einops.rearrange(grad_norm * mask, "1 seq -> seq").detach().to(torch.float64).cpu()
+        final_logits: Float[Tensor, " vocab"] = outputs.logits[0, -1, :].float()
+        probs: Float[Tensor, " vocab"] = torch.softmax(final_logits, dim=-1)
+        grad: Float[Tensor, "1 sequence_length hidden"] = torch.autograd.grad(probs[target_id], inputs_embeds)[0]
+    grad_norm: Float[Tensor, "1 sequence_length"] = grad.norm(dim=-1)
+    mask: Float[Tensor, "1 sequence_length"] = device_mask.to(dtype=grad_norm.dtype)
+    score: Float[Tensor, " sequence_length"] = (
+        einops.rearrange(grad_norm * mask, "1 seq -> seq").detach().to(torch.float64).cpu()
+    )
     return score, final_logits.detach().cpu()
 
 
 def _verify_beta_one_matches_unmodified(
     model: PreTrainedModel,
     *,
-    input_ids: Int[Tensor, "1 seq"],
-    attention_mask: Int[Tensor, "1 seq"],
+    input_ids: Int[Tensor, "1 sequence_length"],
+    attention_mask: Int[Tensor, "1 sequence_length"],
     beta_one_logits: Float[Tensor, " vocab"],
     prompt_idx: int,
 ) -> None:
@@ -141,7 +143,7 @@ def _verify_beta_one_matches_unmodified(
     assert isinstance(embed, nn.Embedding)
     device = embed.weight.device
     with torch.no_grad():
-        unmodified_logits = (
+        unmodified_logits: Float[Tensor, " vocab"] = (
             model(
                 input_ids=input_ids.to(device),
                 attention_mask=attention_mask.to(device),
@@ -172,8 +174,8 @@ def _measure_baseline_from_existing_manifest(
     no_resume: bool,
     stop_context: GracefulStopContext,
 ) -> bool:
-    input_ids_all: Int[Tensor, "prompts seq"] = torch.from_numpy(manifest_data["input_ids"])
-    attention_mask_all: Int[Tensor, "prompts seq"] = torch.from_numpy(
+    input_ids_all: Int[Tensor, "prompts sequence_length"] = torch.from_numpy(manifest_data["input_ids"])
+    attention_mask_all: Int[Tensor, "prompts sequence_length"] = torch.from_numpy(
         manifest_data["attention_mask"],
     )
     prompt_ids = [str(item) for item in manifest_data["prompt_ids"].tolist()]
@@ -191,7 +193,9 @@ def _measure_baseline_from_existing_manifest(
         if no_resume
         else load_validated_checkpoint(checkpoint_path, signature=signature)
     )
-    statistics_list: list[Tensor] = list(saved["statistics"]) if saved is not None else []
+    statistics_list: list[Float[Tensor, "layers 3"]] = (
+        list(saved["statistics"]) if saved is not None else []
+    )
     start_idx = len(statistics_list)
     embed = model.get_input_embeddings()
     assert isinstance(embed, nn.Embedding)
@@ -222,7 +226,7 @@ def _measure_baseline_from_existing_manifest(
 def _write_baseline_branch_stats(
     *,
     branch_stats_path: Path,
-    statistics_list: list[Tensor],
+    statistics_list: list[Float[Tensor, "layers 3"]],
     prompt_ids: list[str],
     eval_config: EvalConfig,
 ) -> None:
@@ -246,10 +250,10 @@ def _save_baseline_checkpoint(
     *,
     checkpoint_path: Path,
     signature: dict[str, Any],
-    input_ids_list: list[Tensor],
-    attention_mask_list: list[Tensor],
+    input_ids_list: list[Int[Tensor, " sequence_length"]],
+    attention_mask_list: list[Int[Tensor, " sequence_length"]],
     target_ids_list: list[int],
-    statistics_list: list[Tensor],
+    statistics_list: list[Float[Tensor, "layers 3"]],
     prompt_stream: CachedPromptStream,
 ) -> None:
     atomic_torch_save(
@@ -270,7 +274,12 @@ def _load_or_init_baseline_state(
     checkpoint_path: Path,
     signature: dict[str, Any],
     no_resume: bool,
-) -> tuple[list[Tensor], list[Tensor], list[int], list[Tensor]]:
+) -> tuple[
+    list[Int[Tensor, " sequence_length"]],
+    list[Int[Tensor, " sequence_length"]],
+    list[int],
+    list[Float[Tensor, "layers 3"]],
+]:
     saved = None if no_resume else load_validated_checkpoint(checkpoint_path, signature=signature)
     if saved is None:
         return [], [], [], []
@@ -435,8 +444,8 @@ def _run_beta_condition(
     start_time = time.monotonic()
 
     model_id = eval_config.hf_model_config.model_id
-    input_ids_all: Int[Tensor, "prompts seq"] = torch.from_numpy(manifest_data["input_ids"])
-    attention_mask_all: Int[Tensor, "prompts seq"] = torch.from_numpy(
+    input_ids_all: Int[Tensor, "prompts sequence_length"] = torch.from_numpy(manifest_data["input_ids"])
+    attention_mask_all: Int[Tensor, "prompts sequence_length"] = torch.from_numpy(
         manifest_data["attention_mask"],
     )
     target_ids_all: Int[Tensor, " prompts"] = torch.from_numpy(manifest_data["target_ids"])
@@ -456,8 +465,8 @@ def _run_beta_condition(
         if no_resume
         else load_validated_checkpoint(checkpoint_path, signature=signature)
     )
-    scores: list[Tensor] = list(saved["scores"]) if saved is not None else []
-    logits_list: list[Tensor] = list(saved["logits"]) if saved is not None else []
+    scores: list[Float[Tensor, " sequence_length"]] = list(saved["scores"]) if saved is not None else []
+    logits_list: list[Float[Tensor, " vocab"]] = list(saved["logits"]) if saved is not None else []
     start_idx = len(scores)
 
     for idx in tqdm(
@@ -505,10 +514,10 @@ def _run_beta_condition(
             )
             return False
 
-    raw_gradient_profiles = torch.stack(scores)
-    gradient_profile = raw_gradient_profiles.mean(dim=0)
+    raw_gradient_profiles: Float[Tensor, "prompts sequence_length"] = torch.stack(scores)
+    gradient_profile: Float[Tensor, " sequence_length"] = raw_gradient_profiles.mean(dim=0)
     gradient_profile = gradient_profile / gradient_profile.sum()
-    final_logits_all = torch.stack(logits_list)
+    final_logits_all: Float[Tensor, "prompts vocab"] = torch.stack(logits_list)
 
     atomic_write_npz(
         outputs_path,

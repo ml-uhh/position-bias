@@ -6,8 +6,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from jaxtyping import Shaped
 import numpy as np
-from numpy.typing import NDArray
 import torch
 
 
@@ -27,7 +27,7 @@ def atomic_write_json(payload: Any, path: Path) -> None:  # noqa: ANN401
     temporary.replace(path)
 
 
-def atomic_write_npy(path: Path, array: NDArray[Any]) -> None:
+def atomic_write_npy(path: Path, array: Shaped[np.ndarray, "..."]) -> None:
     """Write a NumPy array atomically via a temporary sibling file."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(f"{path.suffix}.tmp")
@@ -40,7 +40,7 @@ def atomic_write_npz(
     path: Path,
     *,
     compressed: bool,
-    arrays: Mapping[str, NDArray[Any]],
+    arrays: Mapping[str, Shaped[np.ndarray, "..."]],
 ) -> None:
     """Write a NumPy archive atomically via a temporary sibling file."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -64,7 +64,7 @@ def atomic_write_csv(path: Path, rows: Sequence[Mapping[str, Any]]) -> None:
     temporary.replace(path)
 
 
-def read_npz_arrays(path: Path) -> dict[str, NDArray[Any]]:
+def read_npz_arrays(path: Path) -> dict[str, Shaped[np.ndarray, "..."]]:
     """Load every array from an NPZ archive with `allow_pickle=False`."""
     with np.load(path, allow_pickle=False) as loaded:
         return {key: np.asarray(loaded[key]) for key in loaded.files}

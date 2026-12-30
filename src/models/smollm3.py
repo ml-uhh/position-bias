@@ -2,6 +2,7 @@
 
 from typing import TYPE_CHECKING, override
 
+from jaxtyping import Float, Int, Shaped
 import torch
 from torch import nn
 from transformers import Cache
@@ -32,8 +33,8 @@ class SmolLM3AttentionWrapper(SmolLM3Attention):
 
     o_proj: nn.Linear
     capture_source_projection_state: bool
-    last_source_attention_probs: torch.Tensor | None
-    last_source_value_states: torch.Tensor | None
+    last_source_attention_probs: Float[torch.Tensor, "batch heads query key"] | None
+    last_source_value_states: Float[torch.Tensor, "batch heads key head_dim"] | None
 
     def __init__(
         self,
@@ -57,9 +58,14 @@ class SmolLM3AttentionWrapper(SmolLM3Attention):
 
     def value_source_removal_scores(
         self,
-        decompositions: list[tuple[torch.Tensor | None, torch.Tensor]],
+        decompositions: list[
+            tuple[
+                Float[torch.Tensor, "batch query hidden"] | None,
+                Float[torch.Tensor, "batch query hidden"],
+            ]
+        ],
         query_chunk_size: int = 16,
-    ) -> list[torch.Tensor]:
+    ) -> list[Float[torch.Tensor, "batch query key"]]:
         """Return forward-only ALTI scores for exact source vectors."""
         return value_source_removal_scores(
             self,
@@ -70,13 +76,19 @@ class SmolLM3AttentionWrapper(SmolLM3Attention):
     @override
     def forward(
         self,
-        hidden_states: torch.Tensor,
-        position_embeddings: tuple[torch.Tensor, torch.Tensor],
-        attention_mask: torch.Tensor | None,
+        hidden_states: Float[torch.Tensor, "batch sequence_length hidden"],
+        position_embeddings: tuple[
+            Float[torch.Tensor, "batch sequence_length head_dim"],
+            Float[torch.Tensor, "batch sequence_length head_dim"],
+        ],
+        attention_mask: Shaped[torch.Tensor, "..."] | None,
         past_key_values: Cache | None = None,
-        cache_position: torch.LongTensor | None = None,
+        cache_position: Int[torch.LongTensor, " sequence_length"] | None = None,
         **kwargs: Unpack[FlashAttentionKwargs],
-    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+    ) -> tuple[
+        Float[torch.Tensor, "batch sequence_length hidden"],
+        Float[torch.Tensor, "batch heads sequence_length key_sequence_length"] | None,
+    ]:
         """
         Run attention and optionally retain source-projection tensors for hooks.
 
@@ -95,11 +107,19 @@ class SmolLM3AttentionWrapper(SmolLM3Attention):
         input_shape = hidden_states.shape[:-1]
         hidden_shape = (*input_shape, -1, self.head_dim)
 
-        query_states = self.q_proj(hidden_states).view(hidden_shape).transpose(1, 2)
-        key_states = self.k_proj(hidden_states).view(hidden_shape).transpose(1, 2)
-        value_states = self.v_proj(hidden_states).view(hidden_shape).transpose(1, 2)
+        query_states: Float[torch.Tensor, "batch heads sequence_length head_dim"] = (
+            self.q_proj(hidden_states).view(hidden_shape).transpose(1, 2)
+        )
+        key_states: Float[torch.Tensor, "batch kv_heads sequence_length head_dim"] = (
+            self.k_proj(hidden_states).view(hidden_shape).transpose(1, 2)
+        )
+        value_states: Float[torch.Tensor, "batch kv_heads sequence_length head_dim"] = (
+            self.v_proj(hidden_states).view(hidden_shape).transpose(1, 2)
+        )
 
         if self.use_rope:
+            cos: Float[torch.Tensor, "batch sequence_length head_dim"]
+            sin: Float[torch.Tensor, "batch sequence_length head_dim"]
             cos, sin = position_embeddings
             query_states, key_states = apply_rotary_pos_emb(
                 query_states,
@@ -117,12 +137,20 @@ class SmolLM3AttentionWrapper(SmolLM3Attention):
                 cache_kwargs,
             )
 
-        attention_interface: Callable[..., tuple[torch.Tensor, torch.Tensor | None]] = eager_attention_forward
+        attention_interface: Callable[
+            ...,
+            tuple[
+                Float[torch.Tensor, "batch sequence_length heads head_dim"],
+                Float[torch.Tensor, "batch heads sequence_length key_sequence_length"] | None,
+            ],
+        ] = eager_attention_forward
         if self.config._attn_implementation != "eager":  # noqa: SLF001
             attention_interface = ALL_ATTENTION_FUNCTIONS[
                 self.config._attn_implementation  # noqa: SLF001
             ]
 
+        attn_output: Float[torch.Tensor, "batch sequence_length heads head_dim"]
+        attn_weights: Float[torch.Tensor, "batch heads sequence_length key_sequence_length"] | None
         attn_output, attn_weights = attention_interface(
             self,
             query_states,
@@ -146,6 +174,9 @@ class SmolLM3AttentionWrapper(SmolLM3Attention):
                 repeat_kv(value_states, self.num_key_value_groups),
             )
 
-        attn_output = attn_output.reshape(*input_shape, -1).contiguous()
-        attn_output = self.o_proj(attn_output)
-        return attn_output, attn_weights
+        attn_output_flat: Float[torch.Tensor, "batch sequence_length hidden"] = attn_output.reshape(
+            *input_shape,
+            -1,
+        ).contiguous()
+        projected: Float[torch.Tensor, "batch sequence_length hidden"] = self.o_proj(attn_output_flat)
+        return projected, attn_weights

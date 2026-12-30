@@ -8,6 +8,7 @@ from types import FrameType, TracebackType
 from typing import TYPE_CHECKING, Any, Self
 
 import einops
+from jaxtyping import Int
 import torch
 from torch import Tensor, nn
 from torch.autograd.graph import save_on_cpu
@@ -217,12 +218,12 @@ class CachedPromptStream:
             "skip_batches": skip_batches,
         }
         saved = load_validated_checkpoint(cache_path, signature=self._signature)
-        self._cached_batches: list[dict[str, Tensor]] = (
+        self._cached_batches: list[dict[str, Int[Tensor, "batch sequence_length"]]] = (
             list(saved["batches"]) if saved is not None else []
         )
         self._dirty = False
-        self._dataloader: DataLoader[dict[str, Tensor]] | None = None
-        self._iterator: Iterator[dict[str, Tensor]] | None = None
+        self._dataloader: DataLoader[dict[str, Int[Tensor, "batch sequence_length"]]] | None = None
+        self._iterator: Iterator[dict[str, Int[Tensor, "batch sequence_length"]]] | None = None
         self._exhausted = False
 
     @property
@@ -230,13 +231,13 @@ class CachedPromptStream:
         """Return the number of tokenized batches currently cached."""
         return len(self._cached_batches)
 
-    def _ensure_iterator(self) -> Iterator[dict[str, Tensor]] | None:
+    def _ensure_iterator(self) -> Iterator[dict[str, Int[Tensor, "batch sequence_length"]]] | None:
         if self._exhausted:
             return None
         if self._iterator is None:
             wrapped = load_wrapped_dataset(self._eval_config, self._tokenizer)
             # Single-process iteration avoids duplicating streaming dataset shards.
-            dataloader: DataLoader[dict[str, Tensor]] = DataLoader(
+            dataloader: DataLoader[dict[str, Int[Tensor, "batch sequence_length"]]] = DataLoader(
                 wrapped,
                 batch_size=self._eval_config.batch_size,
                 num_workers=0,
@@ -254,7 +255,7 @@ class CachedPromptStream:
             self._iterator = iterator
         return self._iterator
 
-    def get_batch(self, index: int) -> dict[str, Tensor] | None:
+    def get_batch(self, index: int) -> dict[str, Int[Tensor, "batch sequence_length"]] | None:
         """Return tokenized batch `index`, streaming and caching new batches on demand."""
         if index < 0:
             raise ValueError(f"Batch index must be nonnegative, got {index}.")
@@ -263,12 +264,14 @@ class CachedPromptStream:
             if iterator is None:
                 return None
             try:
-                raw_batch = next(iterator)
+                raw_batch: dict[str, Int[Tensor, "batch sequence_length"]] = next(iterator)
             except StopIteration:
                 self._exhausted = True
                 self.close()
                 return None
-            cpu_batch = {key: value.detach().cpu() for key, value in raw_batch.items()}
+            cpu_batch: dict[str, Int[Tensor, "batch sequence_length"]] = {
+                key: value.detach().cpu() for key, value in raw_batch.items()
+            }
             self._cached_batches.append(cpu_batch)
             self._dirty = True
         return self._cached_batches[index]
@@ -278,7 +281,7 @@ class CachedPromptStream:
         *,
         start_batch: int,
         total_batches: int,
-    ) -> Iterator[tuple[int, dict[str, Tensor]]]:
+    ) -> Iterator[tuple[int, dict[str, Int[Tensor, "batch sequence_length"]]]]:
         """Yield `(batch_index, batch)` pairs across `[start_batch, total_batches)`."""
         for batch_index in range(start_batch, total_batches):
             batch = self.get_batch(batch_index)
@@ -291,7 +294,7 @@ class CachedPromptStream:
         *,
         start_prompt: int,
         total_prompts: int,
-    ) -> Iterator[tuple[int, dict[str, Tensor]]]:
+    ) -> Iterator[tuple[int, dict[str, Int[Tensor, "1 sequence_length"]]]]:
         """Yield single-prompt `(prompt_index, batch)` pairs with batch dimension 1."""
         prompt_index = 0
         batch_index = 0
@@ -304,7 +307,7 @@ class CachedPromptStream:
                 if prompt_index >= total_prompts:
                     return
                 if prompt_index >= start_prompt:
-                    single = {
+                    single: dict[str, Int[Tensor, "1 sequence_length"]] = {
                         key: einops.rearrange(value[offset], "... -> 1 ...")
                         for key, value in batch.items()
                     }

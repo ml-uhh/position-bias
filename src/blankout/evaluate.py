@@ -4,8 +4,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated, Any
 
+from jaxtyping import Float, Int, Shaped
 import numpy as np
-from numpy.typing import NDArray
 import typer
 
 from src.metrics.metrics import normalized_wasserstein_1
@@ -17,7 +17,7 @@ from src.util.provenance import read_provenance_metadata, write_provenance_metad
 
 def paper_rollout_profiles(
     saved: Mapping[str, Any],
-) -> dict[str, NDArray[np.float64]]:
+) -> dict[str, Float[np.ndarray, " sequence_length"]]:
     """Load the three rollout variants from a `rollout_results.npz` bundle."""
     required = ("profile_attention_only", "profile_fixed_half", "profile_norm_shapley")
     if not all(key in saved for key in required):
@@ -36,14 +36,14 @@ def evaluate_blankout_directory(
     """Compare saved raw blank-out and gradient scores against a rollout NPZ bundle on CPU."""
     result_path = blankout_dir / "blankout_profiles.npz"
     with np.load(result_path, allow_pickle=False) as saved_blankout:
-        braw = np.asarray(saved_blankout["blankout_raw"], dtype=np.float64)
-        graw = np.asarray(saved_blankout["probability_gradient_raw"], dtype=np.float64)
-        input_ids = np.asarray(saved_blankout["input_ids"])
-        target_ids = np.asarray(saved_blankout["target_ids"])
+        braw: Float[np.ndarray, "samples sequence_length"] = np.asarray(saved_blankout["blankout_raw"], dtype=np.float64)
+        graw: Float[np.ndarray, "samples sequence_length"] = np.asarray(saved_blankout["probability_gradient_raw"], dtype=np.float64)
+        input_ids: Int[np.ndarray, "samples sequence_length"] = np.asarray(saved_blankout["input_ids"])
+        target_ids: Int[np.ndarray, " samples"] = np.asarray(saved_blankout["target_ids"])
 
-    b = normalize_profile(braw.mean(0))
-    g = normalize_profile(graw.mean(0))
-    profiles: dict[str, NDArray[np.float64]] = {
+    b: Float[np.ndarray, " sequence_length"] = normalize_profile(braw.mean(0))
+    g: Float[np.ndarray, " sequence_length"] = normalize_profile(graw.mean(0))
+    profiles: dict[str, Float[np.ndarray, " sequence_length"]] = {
         "blankout": b,
         "matched_probability_gradient": g,
     }
@@ -62,7 +62,7 @@ def evaluate_blankout_directory(
         }
         for name, profile in profiles.items()
     ]
-    arrays: dict[str, NDArray[Any]] = {
+    arrays: dict[str, Shaped[np.ndarray, ...]] = {
         "blankout_raw": braw,
         "probability_gradient_raw": graw,
         "input_ids": input_ids,
