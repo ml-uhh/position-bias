@@ -489,6 +489,7 @@ def test_architecture_dispatch_rejects_unsupported_variants() -> None:
         architecture_layers(nn.Linear(4, 4))
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("arch_name", ALL_ARCH_NAMES)
 def test_branch_statistics_and_alibi_forward_match_all_architectures(
     arch_name: str,
@@ -559,6 +560,7 @@ def test_branch_statistics_and_alibi_forward_match_all_architectures(
         assert np.allclose(lambdas_shap, expected["norm_shapley"], atol=1e-12)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("arch_name", ROPE_ARCH_NAMES)
 def test_rope_forward_transport_capture_values_and_cleanup(
     arch_name: str,

@@ -151,24 +151,6 @@ def test_all_committed_configs_load_and_validate() -> None:  # noqa: PLR0915
                 _assert_causal_row_stochastic(kernel)
             results = compute_model_results(sliced)
             _assert_causal_row_stochastic(results.scores_product)
-        else:
-            mask = make_mask(
-                cfg.kernel_config.mask_config, sequence_length=expected_len
-            )
-            content = make_content_priors(
-                cfg.kernel_config.content_config,
-                sequence_length=expected_len,
-                num_layers=1,
-                num_heads=cfg.kernel_config.attention_config.num_heads,
-            )[0]
-            layer0 = make_multihead_attention(
-                cfg.kernel_config.attention_config,
-                mask=mask,
-                content_scores=content,
-                layer_index=0,
-            )
-            assert layer0.shape == (expected_len, expected_len)
-            _assert_causal_row_stochastic(layer0)
         validated.add(path)
 
     rope_paths = sorted(Path("config/rollout/rope").rglob("*.yaml"))
@@ -204,6 +186,31 @@ def test_all_committed_configs_load_and_validate() -> None:  # noqa: PLR0915
     all_config_files = {p for p in Path("config").rglob("*") if p.is_file()}
     assert validated == all_config_files
     assert len(validated) == 83
+
+
+@pytest.mark.slow
+def test_committed_alibi_2048_layer0_kernels_are_causal_row_stochastic() -> None:
+    """Verify layer-0 ALiBi kernels are causal and row-stochastic at sequence length 2048."""
+    for path in sorted(Path("config/rollout/alibi/2048").glob("*.yaml")):
+        cfg = load_config(path, RolloutConfig)
+        assert isinstance(cfg.kernel_config, AlibiKernelConfig)
+        mask = make_mask(
+            cfg.kernel_config.mask_config, sequence_length=cfg.sequence_length
+        )
+        content = make_content_priors(
+            cfg.kernel_config.content_config,
+            sequence_length=cfg.sequence_length,
+            num_layers=1,
+            num_heads=cfg.kernel_config.attention_config.num_heads,
+        )[0]
+        layer0 = make_multihead_attention(
+            cfg.kernel_config.attention_config,
+            mask=mask,
+            content_scores=content,
+            layer_index=0,
+        )
+        assert layer0.shape == (cfg.sequence_length, cfg.sequence_length)
+        _assert_causal_row_stochastic(layer0)
 
 
 def test_shell_runner_scripts_syntax_and_referenced_configs() -> None:

@@ -321,6 +321,7 @@ def test_norm_shapley_lambda_formulas_and_last_row_rollout() -> None:
     assert np.allclose(batch_rows[0], expected, atol=1e-12)
 
 
+@pytest.mark.slow
 def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

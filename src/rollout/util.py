@@ -9,15 +9,13 @@ from matplotlib.axes import Axes
 import matplotlib.pyplot as plt
 from matplotlib.ticker import MaxNLocator, StrMethodFormatter
 import numpy as np
-import scienceplots
 
 from src.metrics.metrics import (
     AggregationLevel,
     RolloutVariant,
     profile_distance_metrics,
 )
-
-_SCIENCEPLOTS_MODULE = scienceplots
+from src.util.plotting import apply_science_style
 
 AGGREGATION_TITLES: dict[str, str] = {
     "joint": "Product of corpus-mean kernels",
@@ -25,17 +23,6 @@ AGGREGATION_TITLES: dict[str, str] = {
     "mean_field": "Separate means",
 }
 VARIANT_COLORS: tuple[str, ...] = ("#0072B2", "#D55E00", "#009E73", "#CC79A7")
-
-
-def _apply_science_style() -> None:
-    plt.style.use(["science", "bright", "grid", "no-latex"])
-    plt.rcParams.update(
-        {
-            "font.family": "sans-serif",
-            "font.sans-serif": ["DejaVu Sans", "Liberation Sans", "Arial"],
-            "mathtext.fontset": "dejavusans",
-        },
-    )
 
 
 def style_plot(ax: Axes, *, title: str | None) -> None:
@@ -47,7 +34,7 @@ def style_plot(ax: Axes, *, title: str | None) -> None:
         title: Optional title displayed above the axis.
 
     """
-    _apply_science_style()
+    apply_science_style()
     ax.set_xlabel("Token position", fontsize=14)
     ax.set_ylabel("$p^{{(T)}}(j)$", fontsize=14)
     ax.yaxis.set_major_locator(MaxNLocator(nbins=5))
@@ -72,7 +59,7 @@ def plot_lambda_schedule(
         save_dir: Optional directory receiving `lambda_schedule.pdf`; displays interactively when None.
 
     """
-    _apply_science_style()
+    apply_science_style()
     fig, ax = plt.subplots(figsize=(4, 3), dpi=400)
     ax.plot(lambdas, marker="o", linewidth=1.5)
     style_plot(ax, title=None)

@@ -435,8 +435,8 @@ def test_archived_data_js_trajectory_and_w1_parity() -> None:
             assert computed_w1 == pytest.approx(float(entry["w1"][key]), abs=1e-15)
 
 
-def test_committed_alibi_256_and_2048_rollout_invariants() -> None:
-    """Verify exact float64 invariants for all committed ALiBi rollout YAML configs."""
+def test_committed_alibi_256_rollout_invariants() -> None:
+    """Verify exact float64 invariants for all committed 256-token ALiBi rollout YAML configs."""
     for model_name, expected in EXPECTED_ALIBI_256.items():
         cfg = load_config(
             Path(f"config/rollout/alibi/256/{model_name}.yaml"), RolloutConfig
@@ -458,6 +458,10 @@ def test_committed_alibi_256_and_2048_rollout_invariants() -> None:
             expected["lambda_delta"], abs=1e-14
         )
 
+
+@pytest.mark.slow
+def test_committed_alibi_2048_layer0_rollout_invariants() -> None:
+    """Verify exact float64 layer-0 invariants for all committed 2048-token ALiBi configs."""
     for model_name, expected in EXPECTED_ALIBI_2048_LAYER0.items():
         cfg = load_config(
             Path(f"config/rollout/alibi/2048/{model_name}.yaml"), RolloutConfig

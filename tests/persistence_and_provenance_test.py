@@ -721,6 +721,7 @@ def _assert_rendered_tables(tables_dir: Path) -> None:
     _assert_rendered_intervention_tables(tables_dir)
 
 
+@pytest.mark.slow
 def test_end_to_end_pipeline_numerical_outputs(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

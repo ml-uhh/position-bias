@@ -3,6 +3,7 @@
 .cache/
 .uv-cache/
 __pycache__/
+.hypothesis/
 .pytest_cache/
 .ruff_cache/
 *.py[cod]

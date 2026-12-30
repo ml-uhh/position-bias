@@ -532,6 +532,7 @@ def test_build_context_grid_preserves_model_order_and_independent_axes() -> None
         plt.close(figure)
 
 
+@pytest.mark.slow
 def test_render_main_emits_all_six_paper_figures_and_handles_partial_subsets(
     tmp_path: Path,
 ) -> None:

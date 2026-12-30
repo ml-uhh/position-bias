@@ -158,6 +158,7 @@ def _assert_causal_row_stochastic(kernels: np.ndarray) -> None:
     assert np.max(np.abs(kernels[:, upper])) <= 1e-12
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("arch_name", ROPE_ARCH_NAMES)
 def test_rope_kernel_only_matches_transport_and_monotonicity(
     arch_name: str,
@@ -251,6 +252,7 @@ def test_rope_kernel_only_matches_transport_and_monotonicity(
         )
 
 
+@pytest.mark.slow
 def test_rope_kernel_only_checkpoint_resume_parity(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

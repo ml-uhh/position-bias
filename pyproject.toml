@@ -24,6 +24,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "hypothesis>=6.138.15",
     "pre-commit>=4.5.1",
     "pytest>=8.4.0",
     "ruff>=0.15.1",
@@ -52,6 +53,7 @@ python_functions = "test_*"
 addopts = [
     "-v",
     "--strict-markers",
+    "--hypothesis-show-statistics",
     "-p",
     "no:cacheprovider",
     "-m",
@@ -109,6 +111,7 @@ known-third-party = [
     "jaxtyping",
     "datasets",
     "einops",
+    "hypothesis",
 ]
 force-sort-within-sections = true
 combine-as-imports = true

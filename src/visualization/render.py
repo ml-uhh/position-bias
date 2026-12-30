@@ -12,15 +12,13 @@ import matplotlib.pyplot as plt
 from matplotlib.ticker import MaxNLocator, StrMethodFormatter
 import numpy as np
 import pydantic
-import scienceplots
 import typer
 
 from src.util.checkpoint import atomic_write_csv
 from src.util.logging import LoggerWrapper, LoggingConfig
+from src.util.plotting import apply_science_style
 from src.util.profiles import normalize_profile
 from src.util.pydantic import load_config
-
-_SCIENCEPLOTS_MODULE = scienceplots
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_RESULTS = ROOT / "results"
@@ -647,17 +645,6 @@ def render_license_table(config: PaperRenderConfig, *, output_dir: Path) -> None
     write_table(output_dir, stem="licenses", rows=rows)
 
 
-def _apply_paper_style() -> None:
-    plt.style.use(["science", "bright", "grid", "no-latex"])
-    plt.rcParams.update(
-        {
-            "font.family": "sans-serif",
-            "font.sans-serif": ["DejaVu Sans", "Liberation Sans", "Arial"],
-            "mathtext.fontset": "dejavusans",
-        },
-    )
-
-
 def _family_model_colors(
     config: PaperRenderConfig,
     *,
@@ -717,7 +704,7 @@ def build_readme_profile_figure(
     )
     if values.ndim != 1 or values.size == 0:
         raise ValueError("profile must be a non-empty one-dimensional array.")
-    _apply_paper_style()
+    apply_science_style()
     positions: Int[np.ndarray, " sequence_length"] = np.arange(values.size)
     fig, axis = plt.subplots(figsize=(4.0, 3.0), dpi=400)
     axis.plot(
@@ -797,7 +784,7 @@ def build_profile_grid_figure(
     """
     if not rows:
         raise ValueError("rows must be non-empty.")
-    _apply_paper_style()
+    apply_science_style()
     num_rows = len(rows)
     num_cols = len(PROFILE_COLUMNS)
     row_height = 2.05
@@ -902,7 +889,7 @@ def build_lambda_grid_figure(
     """
     if not panels:
         raise ValueError("panels must be non-empty.")
-    _apply_paper_style()
+    apply_science_style()
     num_panels = len(panels)
     total_width = max(4.6, 4.15 * num_panels)
     total_height = 2.95
@@ -975,7 +962,7 @@ def build_context_grid_figure(
     non_empty_rows = [row for row in rows if row]
     if not non_empty_rows:
         raise ValueError("rows must contain at least one entry.")
-    _apply_paper_style()
+    apply_science_style()
     num_rows = len(non_empty_rows)
     num_cols = max(len(row) for row in non_empty_rows)
     row_height = 2.05

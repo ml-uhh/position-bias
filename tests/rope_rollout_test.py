@@ -143,6 +143,7 @@ def test_wrap_attention_layers_preserves_logits() -> None:
         assert all(not hasattr(wrapper, "qk_sum") for wrapper in wrappers)
 
 
+@pytest.mark.slow
 def test_rope_two_stage_forward_resume_and_cpu_rollout(  # noqa: C901, PLR0915
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
