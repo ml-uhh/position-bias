@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import time
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self
 
 import einops
 import torch
@@ -11,6 +12,7 @@ from torch import Tensor, nn
 from tqdm import tqdm
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
 
     from jaxtyping import Float, Int
@@ -86,30 +88,67 @@ def output_probability_attribution(
     return attribution.detach(), predicted_probabilities.detach()
 
 
+@dataclass
+class AttributionAccumulatorState:
+    """Mutable accumulator state persisted across attribution checkpoints."""
+
+    attribution_sum: Float[Tensor, " sequence_length"]
+    attribution_count: Int[Tensor, " sequence_length"]
+    confidence_sum: float
+    sample_count: int
+    batches_processed: int
+
+    def to_checkpoint_payload(
+        self,
+        *,
+        signature: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Serialize accumulator state and run signature for atomic checkpoint persistence."""
+        return {
+            "signature": dict(signature),
+            "attribution_sum": self.attribution_sum,
+            "attribution_count": self.attribution_count,
+            "confidence_sum": self.confidence_sum,
+            "sample_count": self.sample_count,
+            "batches_processed": self.batches_processed,
+        }
+
+    @classmethod
+    def from_checkpoint_payload(cls, payload: Mapping[str, Any]) -> Self:
+        """Validate and reconstruct accumulator state from a loaded checkpoint dictionary."""
+        raw_sum = payload["attribution_sum"]
+        raw_count = payload["attribution_count"]
+        assert isinstance(raw_sum, Tensor)
+        assert isinstance(raw_count, Tensor)
+        return cls(
+            attribution_sum=raw_sum,
+            attribution_count=raw_count,
+            confidence_sum=float(payload["confidence_sum"]),
+            sample_count=int(payload["sample_count"]),
+            batches_processed=int(payload["batches_processed"]),
+        )
+
+
 def _save_attribution_checkpoint(
     *,
     checkpoint_path: Path,
-    signature: dict[str, Any],
-    state: dict[str, Any],
+    signature: Mapping[str, Any],
+    state: AttributionAccumulatorState,
     prompt_stream: CachedPromptStream,
 ) -> None:
-    atomic_torch_save({"signature": signature, **state}, checkpoint_path)
+    atomic_torch_save(state.to_checkpoint_payload(signature=signature), checkpoint_path)
     prompt_stream.flush_cache()
 
 
 def _compute_attribution_mean(
-    state: dict[str, Any],
+    state: AttributionAccumulatorState,
     *,
     batch_limit: int,
 ) -> tuple[Float[np.ndarray, " sequence_length"], int, int, float]:
-    batches_done = int(state["batches_processed"])
-    sample_count = int(state["sample_count"])
-    raw_sum = state["attribution_sum"]
-    raw_count = state["attribution_count"]
-    assert isinstance(raw_sum, Tensor)
-    assert isinstance(raw_count, Tensor)
-    attribution_sum: Float[Tensor, " sequence_length"] = raw_sum
-    attribution_count: Int[Tensor, " sequence_length"] = raw_count
+    batches_done = state.batches_processed
+    sample_count = state.sample_count
+    attribution_sum: Float[Tensor, " sequence_length"] = state.attribution_sum
+    attribution_count: Int[Tensor, " sequence_length"] = state.attribution_count
     if batches_done != batch_limit:
         raise RuntimeError(
             f"Dataset ended after {batches_done} of {batch_limit} batches."
@@ -119,7 +158,7 @@ def _compute_attribution_mean(
     attribution_mean: Float[np.ndarray, " sequence_length"] = (
         attribution_sum / attribution_count
     ).numpy()
-    mean_predicted_probability = float(state["confidence_sum"]) / sample_count
+    mean_predicted_probability = state.confidence_sum / sample_count
     return attribution_mean, batches_done, sample_count, mean_predicted_probability
 
 
@@ -164,27 +203,28 @@ def run_attribution_measurement(
         else load_validated_checkpoint(checkpoint_path, signature=signature)
     )
     if saved is not None:
-        saved.pop("signature", None)
-        state = saved
+        state = AttributionAccumulatorState.from_checkpoint_payload(saved)
         LoggerWrapper.info(
             "Resuming attribution measurement",
-            batches_processed=int(state["batches_processed"]),
-            sample_count=int(state["sample_count"]),
+            batches_processed=state.batches_processed,
+            sample_count=state.sample_count,
         )
     else:
-        state = {
-            "attribution_sum": torch.zeros(
-                eval_config.sequence_length, dtype=torch.float64
-            ),
-            "attribution_count": torch.zeros(
-                eval_config.sequence_length, dtype=torch.int64
-            ),
-            "confidence_sum": 0.0,
-            "sample_count": 0,
-            "batches_processed": 0,
-        }
+        attribution_sum: Float[Tensor, " sequence_length"] = torch.zeros(
+            eval_config.sequence_length, dtype=torch.float64
+        )
+        attribution_count: Int[Tensor, " sequence_length"] = torch.zeros(
+            eval_config.sequence_length, dtype=torch.int64
+        )
+        state = AttributionAccumulatorState(
+            attribution_sum=attribution_sum,
+            attribution_count=attribution_count,
+            confidence_sum=0.0,
+            sample_count=0,
+            batches_processed=0,
+        )
 
-    start_batch = int(state["batches_processed"])
+    start_batch = state.batches_processed
     progress = tqdm(
         prompt_stream.iter_batches(start_batch=start_batch, total_batches=batch_limit),
         initial=start_batch,
@@ -204,22 +244,20 @@ def run_attribution_measurement(
             device=attribution.device,
             dtype=attribution.dtype,
         )
-        state["attribution_sum"] += (
+        state.attribution_sum += (
             einops.reduce(attribution * mask, "batch seq -> seq", "sum")
             .cpu()
             .to(torch.float64)
         )
-        state["attribution_count"] += (
+        state.attribution_count += (
             einops.reduce(batch["attention_mask"], "batch seq -> seq", "sum")
             .cpu()
             .to(torch.int64)
         )
-        state["confidence_sum"] = float(state["confidence_sum"]) + float(
-            confidence.sum().item()
-        )
-        state["sample_count"] = int(state["sample_count"]) + confidence.numel()
-        state["batches_processed"] = batch_index + 1
-        batches_done = int(state["batches_processed"])
+        state.confidence_sum += float(confidence.sum().item())
+        state.sample_count += confidence.numel()
+        state.batches_processed = batch_index + 1
+        batches_done = state.batches_processed
         if checkpoint_every and batches_done % checkpoint_every == 0:
             _save_attribution_checkpoint(
                 checkpoint_path=checkpoint_path,
@@ -237,7 +275,7 @@ def run_attribution_measurement(
             LoggerWrapper.info(
                 "Stopped attribution measurement; resume state saved",
                 batches_processed=batches_done,
-                sample_count=int(state["sample_count"]),
+                sample_count=state.sample_count,
                 checkpoint=str(checkpoint_path),
             )
             return False

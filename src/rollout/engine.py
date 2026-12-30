@@ -179,13 +179,18 @@ def rollout_last_rows(
                 f"Kernel shape {kernels.shape} does not match schedules shape {schedules.shape}",
             )
         for layer_idx in range(num_layers - 1, -1, -1):
-            attended = einops.einsum(
-                profiles,
-                kernels[:, layer_idx],
-                "batch query, batch query key -> batch key",
+            attended_4d: Float[np.ndarray, "batch_size sequence_length"] = (
+                einops.einsum(
+                    profiles,
+                    kernels[:, layer_idx],
+                    "batch query, batch query key -> batch key",
+                )
             )
-            strength = einops.rearrange(schedules[:, layer_idx], "batch -> batch 1")
-            profiles = (1.0 - strength) * profiles + strength * attended
+            strength_4d: Float[np.ndarray, "batch_size 1"] = einops.rearrange(
+                schedules[:, layer_idx],
+                "batch -> batch 1",
+            )
+            profiles = (1.0 - strength_4d) * profiles + strength_4d * attended_4d
     else:
         raise ValueError(
             f"Expected 3D or 4D attention array, got shape {kernels.shape}"

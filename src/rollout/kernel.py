@@ -113,22 +113,31 @@ def _normalize_kernel_array(
     sequence_length: int,
     source_name: str,
 ) -> Float[np.ndarray, "num_layers sequence_length sequence_length"]:
-    array: Float[np.ndarray, ...] = np.asarray(loaded, dtype=np.float64)
-    if array.ndim == 4:
-        array = np.asarray(
-            einops.reduce(array, "layers heads query key -> layers query key", "mean"),
+    raw_array: Float[np.ndarray, ...] = np.asarray(loaded, dtype=np.float64)
+    if raw_array.ndim not in (3, 4):
+        raise ValueError(
+            f"Unexpected kernel shape {raw_array.shape} from {source_name}; expected trailing ({sequence_length}, {sequence_length})",
+        )
+    reduced: Float[np.ndarray, "num_layers sequence_length sequence_length"] = (
+        np.asarray(
+            einops.reduce(
+                raw_array, "layers heads query key -> layers query key", "mean"
+            ),
             dtype=np.float64,
         )
-    if array.ndim != 3 or array.shape[-2:] != (sequence_length, sequence_length):
+        if raw_array.ndim == 4
+        else raw_array
+    )
+    if reduced.ndim != 3 or reduced.shape[-2:] != (sequence_length, sequence_length):
         raise ValueError(
-            f"Unexpected kernel shape {array.shape} from {source_name}; expected trailing ({sequence_length}, {sequence_length})",
+            f"Unexpected kernel shape {reduced.shape} from {source_name}; expected trailing ({sequence_length}, {sequence_length})",
         )
-    for layer_idx, kernel in enumerate(array):
+    for layer_idx, kernel in enumerate(reduced):
         validate_causal_stochastic_matrix(
             np.asarray(kernel, dtype=np.float64),
             name=f"{source_name}[{layer_idx}]",
         )
-    return array
+    return reduced
 
 
 def load_kernel_file(

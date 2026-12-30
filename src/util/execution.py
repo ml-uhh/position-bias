@@ -37,7 +37,7 @@ __all__ = [
     "reset_peak_gpu_memory",
 ]
 
-SignalHandler = Any
+SignalHandler = Callable[[int, FrameType | None], Any] | int | None
 
 
 def configure_determinism(seed: int) -> None:

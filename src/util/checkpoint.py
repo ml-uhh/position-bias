@@ -10,6 +10,8 @@ from jaxtyping import Shaped
 import numpy as np
 import torch
 
+TableScalar = str | int | float
+
 
 def atomic_torch_save(payload: Any, path: Path) -> None:  # noqa: ANN401
     """Write a PyTorch object atomically via a temporary sibling file."""
@@ -51,7 +53,7 @@ def atomic_write_npz(
     temporary.replace(path)
 
 
-def atomic_write_csv(path: Path, rows: Sequence[Mapping[str, Any]]) -> None:
+def atomic_write_csv(path: Path, rows: Sequence[Mapping[str, TableScalar]]) -> None:
     """Write non-empty row dictionaries to CSV atomically via a temporary sibling file."""
     if not rows:
         raise ValueError(f"CSV rows must be non-empty when writing {path}.")

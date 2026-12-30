@@ -1,8 +1,10 @@
 """Unified forward branch-geometry, ALiBi attention-kernel, and RoPE transport-kernel measurement."""
 
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 import time
-from typing import Any, get_args
+from typing import Any, Self, get_args
 
 import einops
 from jaxtyping import Float, Int, Shaped
@@ -90,39 +92,102 @@ def _build_capture(
             )
 
 
+@dataclass
+class ForwardAccumulatorState:
+    """Mutable accumulator state persisted across forward checkpoints."""
+
+    branch_inner_products: list[Tensor]
+    per_sample_lambdas: dict[str, list[Float[Tensor, "batch layers"]]]
+    sample_count: int
+    batches_processed: int
+    transport_kernel_sum: (
+        Float[Tensor, "layers sequence_length sequence_length"] | None
+    ) = None
+    mixed_kernel_sums: (
+        dict[str, Float[Tensor, "layers sequence_length sequence_length"]] | None
+    ) = None
+    profile_sums: dict[str, Float[Tensor, " sequence_length"]] | None = None
+
+    def to_checkpoint_payload(
+        self,
+        *,
+        signature: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Serialize accumulator state and run signature for atomic checkpoint persistence."""
+        payload: dict[str, Any] = {
+            "signature": dict(signature),
+            "branch_inner_products": self.branch_inner_products,
+            "per_sample_lambdas": self.per_sample_lambdas,
+            "sample_count": self.sample_count,
+            "batches_processed": self.batches_processed,
+        }
+        if self.transport_kernel_sum is not None:
+            payload["transport_kernel_sum"] = self.transport_kernel_sum
+        if self.mixed_kernel_sums is not None:
+            payload["mixed_kernel_sums"] = self.mixed_kernel_sums
+        if self.profile_sums is not None:
+            payload["profile_sums"] = self.profile_sums
+        return payload
+
+    @classmethod
+    def from_checkpoint_payload(cls, payload: Mapping[str, Any]) -> Self:
+        """Validate and reconstruct accumulator state from a loaded checkpoint dictionary."""
+        return cls(
+            branch_inner_products=list(payload["branch_inner_products"]),
+            per_sample_lambdas=dict(payload["per_sample_lambdas"]),
+            sample_count=int(payload["sample_count"]),
+            batches_processed=int(payload["batches_processed"]),
+            transport_kernel_sum=payload.get("transport_kernel_sum"),
+            mixed_kernel_sums=payload.get("mixed_kernel_sums"),
+            profile_sums=payload.get("profile_sums"),
+        )
+
+
 def _init_accumulators(
     *,
     mode: str,
     num_layers: int,
     sequence_length: int,
-) -> dict[str, Any]:
+) -> ForwardAccumulatorState:
     lambda_names: tuple[str, ...] = get_args(LambdaVariant)
     rollout_names: tuple[str, ...] = get_args(RolloutVariant)
-    state: dict[str, Any] = {
-        "branch_inner_products": [],
-        "per_sample_lambdas": {name: [] for name in lambda_names},
-        "sample_count": 0,
-        "batches_processed": 0,
-    }
-    if mode in ("alibi_attention", "rope_transport", "rope_kernel_only"):
-        state["transport_kernel_sum"] = torch.zeros(
+    transport_kernel_sum = (
+        torch.zeros(
             num_layers,
             sequence_length,
             sequence_length,
             dtype=torch.float64,
         )
-    if mode == "rope_transport":
-        state["mixed_kernel_sums"] = {
+        if mode in ("alibi_attention", "rope_transport", "rope_kernel_only")
+        else None
+    )
+    mixed_kernel_sums = (
+        {
             name: torch.zeros(
                 num_layers, sequence_length, sequence_length, dtype=torch.float64
             )
             for name in lambda_names
         }
-        state["profile_sums"] = {
+        if mode == "rope_transport"
+        else None
+    )
+    profile_sums = (
+        {
             name: torch.zeros(sequence_length, dtype=torch.float64)
             for name in rollout_names
         }
-    return state
+        if mode == "rope_transport"
+        else None
+    )
+    return ForwardAccumulatorState(
+        branch_inner_products=[],
+        per_sample_lambdas={name: [] for name in lambda_names},
+        sample_count=0,
+        batches_processed=0,
+        transport_kernel_sum=transport_kernel_sum,
+        mixed_kernel_sums=mixed_kernel_sums,
+        profile_sums=profile_sums,
+    )
 
 
 def _record_branch_batch(
@@ -130,7 +195,7 @@ def _record_branch_batch(
     | AlibiAttentionCapture
     | TransportActivationCapture,
     *,
-    state: dict[str, Any],
+    state: ForwardAccumulatorState,
     target_device: torch.device | None,
 ) -> dict[str, Float[Tensor, "batch layers"]]:
     lambda_names: tuple[str, ...] = get_args(LambdaVariant)
@@ -150,21 +215,22 @@ def _record_branch_batch(
         for name, values in zip(lambda_names, lambda_layers, strict=True)
     }
     for name, batch_lambda in stacked.items():
-        state["per_sample_lambdas"][name].append(batch_lambda)
-    state["branch_inner_products"].append(capture.branch_inner_products())
+        state.per_sample_lambdas[name].append(batch_lambda)
+    state.branch_inner_products.append(capture.branch_inner_products())
     return stacked
 
 
 def _record_alibi_batch(
     capture: AlibiAttentionCapture,
     *,
-    state: dict[str, Any],
+    state: ForwardAccumulatorState,
 ) -> int:
+    assert state.transport_kernel_sum is not None
     stacked_lambdas = _record_branch_batch(capture, state=state, target_device=None)
     attention_kernels: Float[Tensor, "batch layers sequence_length sequence_length"] = (
         capture.attention_kernels()
     )
-    state["transport_kernel_sum"] += einops.reduce(
+    state.transport_kernel_sum += einops.reduce(
         attention_kernels,
         "batch layers query key -> layers query key",
         "sum",
@@ -175,15 +241,16 @@ def _record_alibi_batch(
 def _record_transport_batch(
     capture: TransportActivationCapture,
     *,
-    state: dict[str, Any],
+    state: ForwardAccumulatorState,
     kernel_only: bool,
 ) -> int:
+    assert state.transport_kernel_sum is not None
     transport_kernels: Float[Tensor, "batch layers sequence_length sequence_length"] = (
         capture.transport_kernels()
     )
     rollout_device = transport_kernels.device
     batch_size = int(transport_kernels.shape[0])
-    state["transport_kernel_sum"] += einops.reduce(
+    state.transport_kernel_sum += einops.reduce(
         transport_kernels.detach().cpu().double(),
         "batch layers query key -> layers query key",
         "sum",
@@ -191,12 +258,14 @@ def _record_transport_batch(
     if kernel_only:
         return batch_size
 
+    assert state.mixed_kernel_sums is not None
+    assert state.profile_sums is not None
     stacked_lambdas = _record_branch_batch(
         capture, state=state, target_device=rollout_device
     )
     for name, batch_lambda in stacked_lambdas.items():
         accumulate_mixed_kernel_sum(
-            state["mixed_kernel_sums"][name],
+            state.mixed_kernel_sums[name],
             attention=transport_kernels,
             lambdas=batch_lambda,
         )
@@ -215,21 +284,21 @@ def _record_transport_batch(
             cpu_kernels,
             lambdas=batch_lambda.numpy(),
         )
-        state["profile_sums"][name] += torch.from_numpy(
+        state.profile_sums[name] += torch.from_numpy(
             einops.reduce(profiles, "batch seq -> seq", "sum"),
         )
     return batch_size
 
 
 def _build_forward_payload(
-    state: dict[str, Any],
+    state: ForwardAccumulatorState,
     *,
     eval_config: EvalConfig,
     forward_config: ForwardMeasurementConfig,
     num_layers: int,
 ) -> dict[str, Shaped[np.ndarray, "..."]]:
-    sample_count = int(state["sample_count"])
-    batches_processed = int(state["batches_processed"])
+    sample_count = state.sample_count
+    batches_processed = state.batches_processed
     payload: dict[str, Shaped[np.ndarray, ...]] = {
         "model_id": np.asarray(eval_config.hf_model_config.model_id),
         "sequence_length": np.asarray(eval_config.sequence_length),
@@ -239,48 +308,51 @@ def _build_forward_payload(
     }
     if forward_config.mode == "branch_only":
         payload["branch_inner_products"] = torch.cat(
-            state["branch_inner_products"], dim=0
+            state.branch_inner_products, dim=0
         ).numpy()
         for name in get_args(LambdaVariant):
             payload[f"lambdas_{name}"] = torch.cat(
-                state["per_sample_lambdas"][name], dim=0
+                state.per_sample_lambdas[name], dim=0
             ).numpy()
         return payload
 
+    assert state.transport_kernel_sum is not None
     if forward_config.mode == "alibi_attention":
         payload["branch_inner_products"] = torch.cat(
-            state["branch_inner_products"], dim=0
+            state.branch_inner_products, dim=0
         ).numpy()
         for name in get_args(LambdaVariant):
             payload[f"lambdas_{name}"] = torch.cat(
-                state["per_sample_lambdas"][name], dim=0
+                state.per_sample_lambdas[name], dim=0
             ).numpy()
         payload["mean_transport_kernel"] = (
-            (state["transport_kernel_sum"] / sample_count).float().numpy()
+            (state.transport_kernel_sum / sample_count).float().numpy()
         )
         return payload
 
     is_kernel_only = forward_config.mode == "rope_kernel_only"
     payload["kernel_only"] = np.asarray(is_kernel_only)
     payload["mean_transport_kernel"] = (
-        (state["transport_kernel_sum"] / sample_count).float().numpy()
+        (state.transport_kernel_sum / sample_count).float().numpy()
     )
     if is_kernel_only:
         return payload
 
+    assert state.mixed_kernel_sums is not None
+    assert state.profile_sums is not None
     payload["branch_inner_products"] = torch.cat(
-        state["branch_inner_products"], dim=0
+        state.branch_inner_products, dim=0
     ).numpy()
     for name in get_args(LambdaVariant):
         payload[f"lambdas_{name}"] = torch.cat(
-            state["per_sample_lambdas"][name], dim=0
+            state.per_sample_lambdas[name], dim=0
         ).numpy()
         payload[f"mixed_kernel_{name}"] = (
-            (state["mixed_kernel_sums"][name] / sample_count).float().numpy()
+            (state.mixed_kernel_sums[name] / sample_count).float().numpy()
         )
     for name in get_args(RolloutVariant):
         payload[f"input_profile_{name}"] = (
-            state["profile_sums"][name] / sample_count
+            state.profile_sums[name] / sample_count
         ).numpy()
     return payload
 
@@ -288,11 +360,14 @@ def _build_forward_payload(
 def _save_forward_checkpoint(
     *,
     checkpoint_path: Path,
-    signature: dict[str, Any],
-    state: dict[str, Any],
+    signature: Mapping[str, Any],
+    state: ForwardAccumulatorState,
     prompt_stream: CachedPromptStream,
 ) -> None:
-    atomic_torch_save({"signature": signature, **state}, checkpoint_path)
+    atomic_torch_save(
+        state.to_checkpoint_payload(signature=signature),
+        checkpoint_path,
+    )
     prompt_stream.flush_cache()
 
 
@@ -303,7 +378,7 @@ def _forward_batch_step(
     | AlibiAttentionCapture
     | TransportActivationCapture,
     batch: dict[str, Int[Tensor, "batch sequence_length"]],
-    state: dict[str, Any],
+    state: ForwardAccumulatorState,
     mode: str,
 ) -> int:
     capture.clear()
@@ -374,12 +449,11 @@ def run_forward_measurement(
             else load_validated_checkpoint(checkpoint_path, signature=signature)
         )
         if saved is not None:
-            saved.pop("signature", None)
-            state = saved
+            state = ForwardAccumulatorState.from_checkpoint_payload(saved)
             LoggerWrapper.info(
                 "Resuming forward measurement",
-                batches_processed=int(state["batches_processed"]),
-                sample_count=int(state["sample_count"]),
+                batches_processed=state.batches_processed,
+                sample_count=state.sample_count,
                 checkpoint=str(checkpoint_path),
             )
         else:
@@ -389,7 +463,7 @@ def run_forward_measurement(
                 sequence_length=eval_config.sequence_length,
             )
 
-        start_batch = int(state["batches_processed"])
+        start_batch = state.batches_processed
         progress = tqdm(
             prompt_stream.iter_batches(
                 start_batch=start_batch, total_batches=batch_limit
@@ -406,9 +480,9 @@ def run_forward_measurement(
                 state=state,
                 mode=forward_config.mode,
             )
-            state["sample_count"] = int(state["sample_count"]) + batch_size
-            state["batches_processed"] = batch_index + 1
-            batches_done = int(state["batches_processed"])
+            state.sample_count += batch_size
+            state.batches_processed = batch_index + 1
+            batches_done = state.batches_processed
             if checkpoint_every and batches_done % checkpoint_every == 0:
                 _save_forward_checkpoint(
                     checkpoint_path=checkpoint_path,
@@ -426,16 +500,16 @@ def run_forward_measurement(
                 LoggerWrapper.info(
                     "Stopped forward measurement; resume state saved",
                     batches_processed=batches_done,
-                    sample_count=int(state["sample_count"]),
+                    sample_count=state.sample_count,
                     checkpoint=str(checkpoint_path),
                 )
                 return False
 
-    if int(state["sample_count"]) == 0:
+    if state.sample_count == 0:
         raise RuntimeError("No samples were evaluated during forward measurement.")
-    if int(state["batches_processed"]) < batch_limit:
+    if state.batches_processed < batch_limit:
         raise RuntimeError(
-            f"Dataset ended after {state['batches_processed']} of {batch_limit} batches."
+            f"Dataset ended after {state.batches_processed} of {batch_limit} batches."
         )
 
     payload = _build_forward_payload(
@@ -457,14 +531,14 @@ def run_forward_measurement(
         dataset=eval_config.dataset_config.model_dump(mode="json"),
         sequence_length=eval_config.sequence_length,
         seed=seed,
-        sample_count=int(state["sample_count"]),
+        sample_count=state.sample_count,
         runtime_seconds=time.monotonic() - start_time,
         peak_gpu_memory_bytes=peak_gpu_memory_bytes(),
         git_commit=git_commit(),
         package_versions=package_versions(),
         details={
             "mode": forward_config.mode,
-            "batches_processed": int(state["batches_processed"]),
+            "batches_processed": state.batches_processed,
             "num_layers": num_layers,
             "skip_batches": forward_config.skip_batches,
         },
@@ -475,7 +549,7 @@ def run_forward_measurement(
     LoggerWrapper.info(
         "Saved forward statistics",
         mode=forward_config.mode,
-        samples=int(state["sample_count"]),
+        samples=state.sample_count,
         layers=num_layers,
         path=str(stats_path),
     )

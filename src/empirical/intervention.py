@@ -1,8 +1,10 @@
 """Single-load attention-branch beta-scaling intervention measurement."""
 
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 import time
-from typing import Any
+from typing import Any, Self
 
 import einops
 from jaxtyping import Float, Int
@@ -176,11 +178,32 @@ def _verify_beta_one_matches_unmodified(
     )
 
 
+@dataclass(frozen=True)
+class PromptManifest:
+    """Validated intervention prompt manifest arrays."""
+
+    input_ids: Int[np.ndarray, "prompts sequence_length"]
+    attention_mask: Int[np.ndarray, "prompts sequence_length"]
+    target_ids: Int[np.ndarray, " prompts"]
+    prompt_ids: list[str]
+
+    @classmethod
+    def from_npz(cls, path: Path) -> Self:
+        """Load and validate an intervention prompt manifest NPZ archive."""
+        arrays = read_npz_arrays(path)
+        return cls(
+            input_ids=np.asarray(arrays["input_ids"]),
+            attention_mask=np.asarray(arrays["attention_mask"]),
+            target_ids=np.asarray(arrays["target_ids"]),
+            prompt_ids=[str(item) for item in arrays["prompt_ids"].tolist()],
+        )
+
+
 def _measure_baseline_from_existing_manifest(
     model: PreTrainedModel,
     *,
     eval_config: EvalConfig,
-    manifest_data: dict[str, Any],
+    manifest: PromptManifest,
     branch_stats_path: Path,
     checkpoint_path: Path,
     seed: int,
@@ -189,12 +212,12 @@ def _measure_baseline_from_existing_manifest(
     stop_context: GracefulStopContext,
 ) -> bool:
     input_ids_all: Int[Tensor, "prompts sequence_length"] = torch.from_numpy(
-        manifest_data["input_ids"]
+        manifest.input_ids
     )
     attention_mask_all: Int[Tensor, "prompts sequence_length"] = torch.from_numpy(
-        manifest_data["attention_mask"],
+        manifest.attention_mask,
     )
-    prompt_ids = [str(item) for item in manifest_data["prompt_ids"].tolist()]
+    prompt_ids = manifest.prompt_ids
     num_prompts = int(input_ids_all.shape[0])
     signature: dict[str, Any] = {
         "model_id": eval_config.hf_model_config.model_id,
@@ -223,10 +246,12 @@ def _measure_baseline_from_existing_manifest(
         total=num_prompts,
         desc="Baseline branch stats",
     ):
-        input_ids = einops.rearrange(input_ids_all[index], "seq -> 1 seq").to(device)
-        attention_mask = einops.rearrange(attention_mask_all[index], "seq -> 1 seq").to(
-            device
-        )
+        input_ids: Int[Tensor, "1 sequence_length"] = einops.rearrange(
+            input_ids_all[index], "seq -> 1 seq"
+        ).to(device)
+        attention_mask: Int[Tensor, "1 sequence_length"] = einops.rearrange(
+            attention_mask_all[index], "seq -> 1 seq"
+        ).to(device)
         statistics_list.append(
             capture_branch_statistics(
                 model,
@@ -285,7 +310,7 @@ def _write_baseline_branch_stats(
 def _save_baseline_checkpoint(
     *,
     checkpoint_path: Path,
-    signature: dict[str, Any],
+    signature: Mapping[str, Any],
     input_ids_list: list[Int[Tensor, " sequence_length"]],
     attention_mask_list: list[Int[Tensor, " sequence_length"]],
     target_ids_list: list[int],
@@ -294,7 +319,7 @@ def _save_baseline_checkpoint(
 ) -> None:
     atomic_torch_save(
         {
-            "signature": signature,
+            "signature": dict(signature),
             "input_ids": input_ids_list,
             "attention_mask": attention_mask_list,
             "target_ids": target_ids_list,
@@ -308,7 +333,7 @@ def _save_baseline_checkpoint(
 def _load_or_init_baseline_state(
     *,
     checkpoint_path: Path,
-    signature: dict[str, Any],
+    signature: Mapping[str, Any],
     no_resume: bool,
 ) -> tuple[
     list[Int[Tensor, " sequence_length"]],
@@ -350,11 +375,11 @@ def _ensure_manifest_and_branch_stats(
 
     checkpoint_path = output_dir / "baseline_checkpoint.pt"
     if manifest_path.exists() and not branch_stats_path.exists() and not no_resume:
-        manifest_data = read_npz_arrays(manifest_path)
+        manifest = PromptManifest.from_npz(manifest_path)
         return _measure_baseline_from_existing_manifest(
             model,
             eval_config=eval_config,
-            manifest_data=manifest_data,
+            manifest=manifest,
             branch_stats_path=branch_stats_path,
             checkpoint_path=checkpoint_path,
             seed=seed,
@@ -395,10 +420,10 @@ def _ensure_manifest_and_branch_stats(
             desc="Intervention baseline",
         )
         for prompt_index, prompt in progress:
-            input_ids = prompt["input_ids"]
-            attention_mask = prompt["attention_mask"]
+            input_ids: Int[Tensor, "1 sequence_length"] = prompt["input_ids"]
+            attention_mask: Int[Tensor, "1 sequence_length"] = prompt["attention_mask"]
             capture.clear()
-            logits = (
+            logits: Float[Tensor, " vocab"] = (
                 model(
                     input_ids=input_ids.to(device),
                     attention_mask=attention_mask.to(device),
@@ -472,7 +497,7 @@ def _ensure_manifest_and_branch_stats(
 def _run_beta_condition(
     model: PreTrainedModel,
     *,
-    manifest_data: dict[str, Any],
+    manifest: PromptManifest,
     beta: float,
     output_dir: Path,
     eval_config: EvalConfig,
@@ -498,15 +523,13 @@ def _run_beta_condition(
 
     model_id = eval_config.hf_model_config.model_id
     input_ids_all: Int[Tensor, "prompts sequence_length"] = torch.from_numpy(
-        manifest_data["input_ids"]
+        manifest.input_ids
     )
     attention_mask_all: Int[Tensor, "prompts sequence_length"] = torch.from_numpy(
-        manifest_data["attention_mask"],
+        manifest.attention_mask,
     )
-    target_ids_all: Int[Tensor, " prompts"] = torch.from_numpy(
-        manifest_data["target_ids"]
-    )
-    prompt_ids = [str(item) for item in manifest_data["prompt_ids"].tolist()]
+    target_ids_all: Int[Tensor, " prompts"] = torch.from_numpy(manifest.target_ids)
+    prompt_ids = manifest.prompt_ids
     num_prompts = int(input_ids_all.shape[0])
 
     checkpoint_path = output_dir / "beta_gradient_checkpoint.pt"
@@ -536,8 +559,12 @@ def _run_beta_condition(
         total=num_prompts,
         desc=f"Intervention beta={beta}",
     ):
-        input_ids = einops.rearrange(input_ids_all[idx], "seq -> 1 seq")
-        attention_mask = einops.rearrange(attention_mask_all[idx], "seq -> 1 seq")
+        input_ids: Int[Tensor, "1 sequence_length"] = einops.rearrange(
+            input_ids_all[idx], "seq -> 1 seq"
+        )
+        attention_mask: Int[Tensor, "1 sequence_length"] = einops.rearrange(
+            attention_mask_all[idx], "seq -> 1 seq"
+        )
         target_id = int(target_ids_all[idx].item())
         score, final_logits = process_beta_prompt(
             model,
@@ -672,11 +699,11 @@ def run_intervention_measurement(
     if not baseline_done:
         return False
 
-    manifest_data = read_npz_arrays(output_dir / "prompt_manifest.npz")
+    manifest = PromptManifest.from_npz(output_dir / "prompt_manifest.npz")
     for beta_value in intervention_config.betas:
         completed = _run_beta_condition(
             model,
-            manifest_data=manifest_data,
+            manifest=manifest,
             beta=beta_value,
             output_dir=output_dir / f"beta_{beta_value}",
             eval_config=eval_config,
@@ -688,7 +715,7 @@ def run_intervention_measurement(
         if not completed:
             return False
 
-    prompt_ids = [str(item) for item in manifest_data["prompt_ids"].tolist()]
+    prompt_ids = manifest.prompt_ids
     metadata = ProvenanceMetadata(
         stage="intervention",
         completed=True,

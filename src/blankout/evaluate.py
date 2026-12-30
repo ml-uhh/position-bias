@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated
 
 from jaxtyping import Float, Int, Shaped
 import numpy as np
@@ -16,7 +16,7 @@ from src.util.provenance import read_provenance_metadata, write_provenance_metad
 
 
 def paper_rollout_profiles(
-    saved: Mapping[str, Any],
+    saved: Mapping[str, Shaped[np.ndarray, "..."]],
 ) -> dict[str, Float[np.ndarray, " sequence_length"]]:
     """Load the three rollout variants from a `rollout_results.npz` bundle."""
     required = ("profile_attention_only", "profile_fixed_half", "profile_norm_shapley")

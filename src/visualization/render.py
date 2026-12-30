@@ -4,7 +4,7 @@ from collections.abc import Mapping, Sequence
 import csv
 import json
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 
 from jaxtyping import Float, Int
 from matplotlib.figure import Figure
@@ -14,7 +14,7 @@ import numpy as np
 import pydantic
 import typer
 
-from src.util.checkpoint import atomic_write_csv
+from src.util.checkpoint import TableScalar, atomic_write_csv
 from src.util.logging import LoggerWrapper, LoggingConfig
 from src.util.plotting import apply_science_style
 from src.util.profiles import normalize_profile
@@ -305,7 +305,15 @@ def rollout_profiles(directory: Path) -> dict[str, Float[np.ndarray, " axis"]]:
         }
 
 
-def write_table(output_dir: Path, *, stem: str, rows: list[dict[str, Any]]) -> None:
+TableRow = dict[str, TableScalar]
+
+
+def write_table(
+    output_dir: Path,
+    *,
+    stem: str,
+    rows: Sequence[Mapping[str, TableScalar]],
+) -> None:
     """Write CSV rows for one paper table."""
     if not rows:
         return
@@ -314,13 +322,13 @@ def write_table(output_dir: Path, *, stem: str, rows: list[dict[str, Any]]) -> N
 
 def _append_mean_row(
     *,
-    rows: Sequence[Mapping[str, Any]],
+    rows: Sequence[Mapping[str, TableScalar]],
     label_key: str,
     metric_keys: Sequence[str],
-) -> list[dict[str, Any]]:
+) -> list[TableRow]:
     if not rows:
         return []
-    mean_row: dict[str, Any] = {label_key: "Mean"}
+    mean_row: TableRow = {label_key: "Mean"}
     for key in metric_keys:
         mean_row[key] = float(np.mean([float(row[key]) for row in rows]))
     return [dict(row) for row in rows] + [mean_row]
@@ -350,7 +358,7 @@ def render_main_rollout_table(
     if not config.main_datasets:
         return
     primary_dataset = config.main_datasets[0]
-    rows: list[dict[str, Any]] = []
+    rows: list[TableRow] = []
     for model in config.models:
         directory = results_dir / primary_dataset / "256" / model / "rollout"
         try:
@@ -388,11 +396,11 @@ def render_rollout_grid_table(
         for dataset in config.main_datasets
         if any((model, dataset) in collected for model in config.models)
     ]
-    rows: list[dict[str, Any]] = []
+    rows: list[TableRow] = []
     for model in config.models:
         if not any((model, dataset) in collected for dataset in active_datasets):
             continue
-        row: dict[str, Any] = {"model": model}
+        row: TableRow = {"model": model}
         for dataset in active_datasets:
             metrics = collected.get((model, dataset))
             for variant in ROLLOUT_TABLE_VARIANTS:
@@ -410,7 +418,7 @@ def render_context_rollout_table(
 ) -> None:
     """Render the 2048-token long-context Wasserstein distance table."""
     include_dataset = len(config.context_datasets) > 1
-    rows: list[dict[str, Any]] = []
+    rows: list[TableRow] = []
     for model in config.models:
         for dataset in config.context_datasets:
             directory = results_dir / dataset / "2048" / model / "rollout"
@@ -418,7 +426,7 @@ def render_context_rollout_table(
                 metrics = rollout_metrics(directory)
             except (FileNotFoundError, KeyError):
                 continue
-            row: dict[str, Any] = {"model": model}
+            row: TableRow = {"model": model}
             if include_dataset:
                 row["dataset"] = dataset
             row["attention_only"] = metrics["attention_only"]
@@ -435,7 +443,7 @@ def render_blankout_table(
     output_dir: Path,
 ) -> None:
     """Render the blank-out validation table with a Mean summary row."""
-    rows: list[dict[str, Any]] = []
+    rows: list[TableRow] = []
     for model in config.models:
         path = results_dir / "fineweb-edu" / "256" / model / "blankout" / "metrics.csv"
         if not path.exists():
@@ -492,11 +500,11 @@ def render_approximation_table(
         for dataset in config.main_datasets
         if any((model, dataset) in collected for model in config.models)
     ]
-    rows: list[dict[str, Any]] = []
+    rows: list[TableRow] = []
     for model in config.models:
         if not any((model, dataset) in collected for dataset in active_datasets):
             continue
-        row: dict[str, Any] = {"model": model}
+        row: TableRow = {"model": model}
         for dataset in active_datasets:
             metrics = collected.get((model, dataset))
             for component in APPROXIMATION_COMPONENTS:
@@ -513,7 +521,7 @@ def render_mixing_table(
     output_dir: Path,
 ) -> None:
     """Render the mixing-schedule ablation table with a Mean summary row."""
-    rows: list[dict[str, Any]] = []
+    rows: list[TableRow] = []
     for model in config.models:
         main_dir = results_dir / "fineweb-edu" / "256" / model / "rollout"
         try:
@@ -544,7 +552,7 @@ def render_monotonicity_table(
     output_dir: Path,
 ) -> None:
     """Render the stochastic-monotonicity table."""
-    rows: list[dict[str, Any]] = []
+    rows: list[TableRow] = []
     for model in config.models:
         for dataset in config.main_datasets:
             path = (
@@ -583,8 +591,8 @@ def render_intervention_tables(
     """Render percentage-point intervention deltas and pivoted stability tables."""
     if not config.intervention_betas:
         return
-    delta_rows: list[dict[str, Any]] = []
-    stability_rows: list[dict[str, Any]] = []
+    delta_rows: list[TableRow] = []
+    stability_rows: list[TableRow] = []
     for model in config.intervention_models:
         path = (
             results_dir
@@ -597,7 +605,7 @@ def render_intervention_tables(
         if not path.exists():
             continue
         values = json.loads(path.read_text(encoding="utf-8"))
-        stability_row: dict[str, Any] = {"model": model}
+        stability_row: TableRow = {"model": model}
         for beta in config.intervention_betas:
             key = str(beta)
             prefix_ci = values["ci_prefix"][key]

@@ -1,17 +1,48 @@
 """Dataset wrapper for sequence filtering and streaming iterator cleanup."""
 
-from collections.abc import Iterator
-from typing import TYPE_CHECKING, Any, override
+from collections.abc import Callable, Iterator, Mapping
+from typing import TYPE_CHECKING, Any, Protocol, Self, override
 
 import datasets
 from einops import rearrange
 from jaxtyping import Int
 import torch
 from torch.utils.data import IterableDataset
-from transformers import PreTrainedTokenizer
+from transformers import PreTrainedTokenizerBase
 
 if TYPE_CHECKING:
     from src.util.configs import EvalConfig
+
+
+class FilterableTextDataset(Protocol):
+    """Streaming text dataset supporting predicate filtering and iteration."""
+
+    def filter(self, fn: Callable[[dict[str, str]], bool]) -> Self:
+        """Return a dataset retaining records matched by `fn`."""
+        ...
+
+    def __iter__(self) -> Iterator[dict[str, str]]:
+        """Yield text records as string-keyed mappings."""
+        ...
+
+
+class TextTokenizer(Protocol):
+    """Callable tokenizer converting raw text into batch-1 PyTorch input tensors."""
+
+    def __call__(
+        self,
+        text: str,
+        *,
+        padding: bool,
+        truncation: bool,
+        max_length: int,
+        return_tensors: str,
+    ) -> Mapping[str, torch.Tensor]:
+        """Tokenize `text` into a mapping of PyTorch tensors."""
+        ...
+
+
+TextDataset = datasets.Dataset | datasets.IterableDataset | FilterableTextDataset
 
 
 class DatasetWrapper(IterableDataset[dict[str, Int[torch.Tensor, " sequence_length"]]]):
@@ -20,8 +51,8 @@ class DatasetWrapper(IterableDataset[dict[str, Int[torch.Tensor, " sequence_leng
     def __init__(
         self,
         *,
-        dataset: Any,  # noqa: ANN401
-        tokenizer: Any,  # noqa: ANN401
+        dataset: TextDataset,
+        tokenizer: PreTrainedTokenizerBase | TextTokenizer,
         seq_length: int,
     ) -> None:
         """
@@ -35,11 +66,13 @@ class DatasetWrapper(IterableDataset[dict[str, Int[torch.Tensor, " sequence_leng
             seq_length: Target sequence length in tokens (also used as the minimum character count prefilter).
 
         """
-        self.dataset = dataset
-        self.tokenizer = tokenizer
+        self.tokenizer: PreTrainedTokenizerBase | TextTokenizer = tokenizer
         self.seq_length = seq_length
-
-        self.dataset = self.dataset.filter(lambda x: len(x["text"]) >= self.seq_length)
+        self.dataset: TextDataset
+        if isinstance(dataset, (datasets.Dataset, datasets.IterableDataset)):
+            self.dataset = dataset.filter(lambda x: len(x["text"]) >= self.seq_length)
+        else:
+            self.dataset = dataset.filter(lambda x: len(x["text"]) >= self.seq_length)
 
     @override
     def __iter__(self) -> Iterator[dict[str, Int[torch.Tensor, " sequence_length"]]]:
@@ -50,10 +83,11 @@ class DatasetWrapper(IterableDataset[dict[str, Int[torch.Tensor, " sequence_leng
             Dictionary containing tokenized inputs (e.g., input_ids, attention_mask) as tensors.
 
         """
-        if isinstance(self.dataset, (IterableDataset, datasets.IterableDataset)):
-            iterator = iter(self.dataset)
-        else:
+        iterator: Iterator[Mapping[str, Any]]
+        if isinstance(self.dataset, datasets.Dataset):
             iterator = (self.dataset[i] for i in range(len(self.dataset)))
+        else:
+            iterator = iter(self.dataset)
 
         try:
             while True:
@@ -67,11 +101,14 @@ class DatasetWrapper(IterableDataset[dict[str, Int[torch.Tensor, " sequence_leng
                         max_length=self.seq_length,
                         return_tensors="pt",
                     )
-                    if tokenized["input_ids"].shape[-1] == self.seq_length:
-                        yield {
-                            k: rearrange(v, "1 ... -> ...")
-                            for k, v in tokenized.items()
-                        }
+                    input_ids = tokenized["input_ids"]
+                    assert isinstance(input_ids, torch.Tensor)
+                    if input_ids.shape[-1] == self.seq_length:
+                        squeezed: dict[str, Int[torch.Tensor, " sequence_length"]] = {}
+                        for key, value in tokenized.items():
+                            assert isinstance(value, torch.Tensor)
+                            squeezed[key] = rearrange(value, "1 ... -> ...")
+                        yield squeezed
 
                 except StopIteration:
                     break
@@ -84,7 +121,7 @@ class DatasetWrapper(IterableDataset[dict[str, Int[torch.Tensor, " sequence_leng
 def load_wrapped_dataset(
     eval_config: "EvalConfig",
     *,
-    tokenizer: PreTrainedTokenizer,
+    tokenizer: PreTrainedTokenizerBase | TextTokenizer,
 ) -> DatasetWrapper:
     """Load the configured Hugging Face dataset and wrap it with length filtering."""
     dataset_config = eval_config.dataset_config
@@ -95,6 +132,7 @@ def load_wrapped_dataset(
         split=dataset_config.split,
         streaming=dataset_config.streaming,
     )
+    assert isinstance(dataset, (datasets.Dataset, datasets.IterableDataset))
     return DatasetWrapper(
         dataset=dataset,
         tokenizer=tokenizer,

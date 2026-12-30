@@ -80,10 +80,17 @@ def make_mask(
             )
             return np.asarray(key_indices <= query_indices, dtype=bool)
         case SlidingWindowMaskConfig():
-            query_indices = einops.rearrange(np.arange(sequence_length), "n -> n 1")
-            key_indices = einops.rearrange(np.arange(sequence_length), "n -> 1 n")
+            window_query_indices: Int[np.ndarray, "sequence_length 1"] = (
+                einops.rearrange(np.arange(sequence_length), "n -> n 1")
+            )
+            window_key_indices: Int[np.ndarray, "1 sequence_length"] = einops.rearrange(
+                np.arange(sequence_length), "n -> 1 n"
+            )
             return np.asarray(
-                (key_indices <= query_indices)
-                & (key_indices >= query_indices - (config.window_size - 1)),
+                (window_key_indices <= window_query_indices)
+                & (
+                    window_key_indices
+                    >= window_query_indices - (config.window_size - 1)
+                ),
                 dtype=bool,
             )
