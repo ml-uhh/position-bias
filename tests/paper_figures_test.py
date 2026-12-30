@@ -431,7 +431,9 @@ def test_build_profile_grid_uses_independent_y_axes_and_zero_based_positions() -
         for col_index, axis in enumerate(row_axes):
             xdata = np.asarray(axis.lines[0].get_xdata())
             np.testing.assert_array_equal(xdata, np.arange(4))
-            expected_ylabel = "$p^{(T)}(j)$" if col_index < 3 else "$\\hat{p}^{(T)}(j)$"
+            expected_ylabel = (
+                "$p^{(T)}(j)$" if col_index < 3 else "$\\hat{q}_{\\mathrm{grad}}(j)$"
+            )
             assert axis.get_ylabel() == expected_ylabel
         text_labels = [item.get_text() for item in figure.texts]
         assert "falcon-rw-7b" in text_labels
@@ -515,7 +517,7 @@ def test_build_context_grid_preserves_model_order_and_independent_axes() -> None
             np.testing.assert_array_equal(
                 np.asarray(axis.lines[0].get_xdata()), np.arange(4)
             )
-            assert axis.get_ylabel() == "$\\hat{p}^{(T)}(j)$"
+            assert axis.get_ylabel() == "$\\hat{q}_{\\mathrm{grad}}(j)$"
         assert figure.axes[3].get_ylim()[1] > 0.25
         assert figure.axes[0].get_ylim()[1] < 0.05
         captions = [item.get_text() for item in figure.texts]

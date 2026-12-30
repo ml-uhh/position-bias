@@ -83,7 +83,7 @@ PROFILE_COLUMNS: tuple[tuple[str, str, str, str], ...] = (
     ),
     (
         "measured",
-        "$\\hat{p}^{(T)}(j)$",
+        "$\\hat{q}_{\\mathrm{grad}}(j)$",
         MEASURED_PROFILE_COLOR,
         "(d) Measured input token\ninfluence",
     ),
@@ -92,7 +92,12 @@ README_PROFILE_SPECS: tuple[tuple[str, str, str, str], ...] = (
     ("attention_only", "attention_only", "$p^{(T)}(j)$", CONTROLLED_PROFILE_COLOR),
     ("fixed_half", "fixed_residual", "$p^{(T)}(j)$", CONTROLLED_PROFILE_COLOR),
     ("norm_shapley", "adaptive", "$p^{(T)}(j)$", CONTROLLED_PROFILE_COLOR),
-    ("measured", "measured", "$\\hat{p}^{(T)}(j)$", MEASURED_PROFILE_COLOR),
+    (
+        "measured",
+        "measured",
+        "$\\hat{q}_{\\mathrm{grad}}(j)$",
+        MEASURED_PROFILE_COLOR,
+    ),
 )
 
 
@@ -1148,7 +1153,7 @@ def build_context_grid_figure(
                 linewidth=0.85,
             )
             axis.set_xlabel("Token position", fontsize=8)
-            axis.set_ylabel("$\\hat{p}^{(T)}(j)$", fontsize=8)
+            axis.set_ylabel("$\\hat{q}_{\\mathrm{grad}}(j)$", fontsize=8)
             axis.yaxis.set_major_locator(MaxNLocator(nbins=5))
             axis.yaxis.set_major_formatter(StrMethodFormatter("{x:.3f}"))
             axis.tick_params(axis="both", which="major", labelsize=7)

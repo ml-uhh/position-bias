@@ -108,6 +108,20 @@ def test_tracked_readme_pngs_exist_and_have_png_signature() -> None:
         assert path.read_bytes()[: len(PNG_SIGNATURE)] == PNG_SIGNATURE
 
 
+def test_readme_profile_specs_use_paper_axis_labels() -> None:
+    """Rollout panels use p^(T)(j) and measured panels use q_grad(j)."""
+    labels = {
+        key: y_label
+        for key, _stem, y_label, _color in render_paper_outputs.README_PROFILE_SPECS
+    }
+    assert labels == {
+        "attention_only": "$p^{(T)}(j)$",
+        "fixed_half": "$p^{(T)}(j)$",
+        "norm_shapley": "$p^{(T)}(j)$",
+        "measured": "$\\hat{q}_{\\mathrm{grad}}(j)$",
+    }
+
+
 def test_build_readme_profile_figure_geometry_and_validation() -> None:
     """Verify that build_readme_profile_figure applies the README panel style and rejects invalid arrays."""
     profile = np.array([0.4, 0.1, 0.1, 0.4], dtype=np.float64)
