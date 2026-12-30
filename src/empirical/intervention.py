@@ -97,7 +97,9 @@ def capture_branch_statistics(
         model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False)
         inner_products: Float[Tensor, "1 layers 3"] = capture.branch_inner_products()
     if inner_products.shape[0] != 1:
-        raise ValueError(f"Expected single-prompt batch size 1, got {inner_products.shape[0]}.")
+        raise ValueError(
+            f"Expected single-prompt batch size 1, got {inner_products.shape[0]}."
+        )
     return inner_products[0]
 
 
@@ -116,18 +118,27 @@ def process_beta_prompt(
     device_ids: Int[Tensor, "1 sequence_length"] = input_ids.to(device)
     device_mask: Int[Tensor, "1 sequence_length"] = attention_mask.to(device)
 
-    inputs_embeds: Float[Tensor, "1 sequence_length hidden"] = embed(device_ids).detach()
+    inputs_embeds: Float[Tensor, "1 sequence_length hidden"] = embed(
+        device_ids
+    ).detach()
     inputs_embeds.requires_grad = True
 
     with BetaScale(model, beta=beta), GradientMemoryScope(model):
-        outputs = model(inputs_embeds=inputs_embeds, attention_mask=device_mask, use_cache=False)
+        outputs = model(
+            inputs_embeds=inputs_embeds, attention_mask=device_mask, use_cache=False
+        )
         final_logits: Float[Tensor, " vocab"] = outputs.logits[0, -1, :].float()
         probs: Float[Tensor, " vocab"] = torch.softmax(final_logits, dim=-1)
-        grad: Float[Tensor, "1 sequence_length hidden"] = torch.autograd.grad(probs[target_id], inputs_embeds)[0]
+        grad: Float[Tensor, "1 sequence_length hidden"] = torch.autograd.grad(
+            probs[target_id], inputs_embeds
+        )[0]
     grad_norm: Float[Tensor, "1 sequence_length"] = grad.norm(dim=-1)
     mask: Float[Tensor, "1 sequence_length"] = device_mask.to(dtype=grad_norm.dtype)
     score: Float[Tensor, " sequence_length"] = (
-        einops.rearrange(grad_norm * mask, "1 seq -> seq").detach().to(torch.float64).cpu()
+        einops.rearrange(grad_norm * mask, "1 seq -> seq")
+        .detach()
+        .to(torch.float64)
+        .cpu()
     )
     return score, final_logits.detach().cpu()
 
@@ -160,7 +171,9 @@ def _verify_beta_one_matches_unmodified(
         beta_one_logits,
         rtol=BETA_ONE_LOGIT_RTOL,
         atol=BETA_ONE_LOGIT_ATOL,
-    ), f"Prompt {prompt_idx}: beta=1.0 diverges from the unmodified model (max abs logit diff={max_abs_diff:.6f})."
+    ), (
+        f"Prompt {prompt_idx}: beta=1.0 diverges from the unmodified model (max abs logit diff={max_abs_diff:.6f})."
+    )
 
 
 def _measure_baseline_from_existing_manifest(
@@ -175,7 +188,9 @@ def _measure_baseline_from_existing_manifest(
     no_resume: bool,
     stop_context: GracefulStopContext,
 ) -> bool:
-    input_ids_all: Int[Tensor, "prompts sequence_length"] = torch.from_numpy(manifest_data["input_ids"])
+    input_ids_all: Int[Tensor, "prompts sequence_length"] = torch.from_numpy(
+        manifest_data["input_ids"]
+    )
     attention_mask_all: Int[Tensor, "prompts sequence_length"] = torch.from_numpy(
         manifest_data["attention_mask"],
     )
@@ -202,9 +217,16 @@ def _measure_baseline_from_existing_manifest(
     assert isinstance(embed, nn.Embedding)
     device = embed.weight.device
 
-    for index in tqdm(range(start_idx, num_prompts), initial=start_idx, total=num_prompts, desc="Baseline branch stats"):
+    for index in tqdm(
+        range(start_idx, num_prompts),
+        initial=start_idx,
+        total=num_prompts,
+        desc="Baseline branch stats",
+    ):
         input_ids = einops.rearrange(input_ids_all[index], "seq -> 1 seq").to(device)
-        attention_mask = einops.rearrange(attention_mask_all[index], "seq -> 1 seq").to(device)
+        attention_mask = einops.rearrange(attention_mask_all[index], "seq -> 1 seq").to(
+            device
+        )
         statistics_list.append(
             capture_branch_statistics(
                 model,
@@ -214,10 +236,17 @@ def _measure_baseline_from_existing_manifest(
         )
         done = index + 1
         if checkpoint_every and done % checkpoint_every == 0:
-            atomic_torch_save({"signature": signature, "statistics": statistics_list}, checkpoint_path)
+            atomic_torch_save(
+                {"signature": signature, "statistics": statistics_list}, checkpoint_path
+            )
         if stop_context.stop_requested:
-            atomic_torch_save({"signature": signature, "statistics": statistics_list}, checkpoint_path)
-            LoggerWrapper.info("Stopped baseline branch capture; resume state saved", completed_prompts=done)
+            atomic_torch_save(
+                {"signature": signature, "statistics": statistics_list}, checkpoint_path
+            )
+            LoggerWrapper.info(
+                "Stopped baseline branch capture; resume state saved",
+                completed_prompts=done,
+            )
             return False
 
     _write_baseline_branch_stats(
@@ -287,7 +316,11 @@ def _load_or_init_baseline_state(
     list[int],
     list[Float[Tensor, "layers 3"]],
 ]:
-    saved = None if no_resume else load_validated_checkpoint(checkpoint_path, signature=signature)
+    saved = (
+        None
+        if no_resume
+        else load_validated_checkpoint(checkpoint_path, signature=signature)
+    )
     if saved is None:
         return [], [], [], []
     return (
@@ -354,7 +387,9 @@ def _ensure_manifest_and_branch_stats(
 
     with BranchActivationCapture.from_model(model) as capture, torch.no_grad():
         progress = tqdm(
-            prompt_stream.iter_prompts(start_prompt=start_prompt, total_prompts=num_prompts),
+            prompt_stream.iter_prompts(
+                start_prompt=start_prompt, total_prompts=num_prompts
+            ),
             initial=start_prompt,
             total=num_prompts,
             desc="Intervention baseline",
@@ -398,7 +433,10 @@ def _ensure_manifest_and_branch_stats(
                     statistics_list=statistics_list,
                     prompt_stream=prompt_stream,
                 )
-                LoggerWrapper.info("Stopped baseline capture; resume state saved", completed_prompts=done)
+                LoggerWrapper.info(
+                    "Stopped baseline capture; resume state saved",
+                    completed_prompts=done,
+                )
                 return False
 
     if len(target_ids_list) != num_prompts:
@@ -425,7 +463,9 @@ def _ensure_manifest_and_branch_stats(
     )
     prompt_stream.flush_cache()
     checkpoint_path.unlink(missing_ok=True)
-    LoggerWrapper.info("Saved intervention manifest and baseline branch stats", prompts=num_prompts)
+    LoggerWrapper.info(
+        "Saved intervention manifest and baseline branch stats", prompts=num_prompts
+    )
     return True
 
 
@@ -442,8 +482,14 @@ def _run_beta_condition(
     stop_context: GracefulStopContext,
 ) -> bool:
     outputs_path = output_dir / "beta_outputs.npz"
-    if outputs_path.exists() and stage_provenance_is_complete(output_dir, stage="intervention_beta") and not no_resume:
-        LoggerWrapper.info("Skipping completed beta condition", beta=beta, output_dir=str(output_dir))
+    if (
+        outputs_path.exists()
+        and stage_provenance_is_complete(output_dir, stage="intervention_beta")
+        and not no_resume
+    ):
+        LoggerWrapper.info(
+            "Skipping completed beta condition", beta=beta, output_dir=str(output_dir)
+        )
         return True
 
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -451,11 +497,15 @@ def _run_beta_condition(
     start_time = time.monotonic()
 
     model_id = eval_config.hf_model_config.model_id
-    input_ids_all: Int[Tensor, "prompts sequence_length"] = torch.from_numpy(manifest_data["input_ids"])
+    input_ids_all: Int[Tensor, "prompts sequence_length"] = torch.from_numpy(
+        manifest_data["input_ids"]
+    )
     attention_mask_all: Int[Tensor, "prompts sequence_length"] = torch.from_numpy(
         manifest_data["attention_mask"],
     )
-    target_ids_all: Int[Tensor, " prompts"] = torch.from_numpy(manifest_data["target_ids"])
+    target_ids_all: Int[Tensor, " prompts"] = torch.from_numpy(
+        manifest_data["target_ids"]
+    )
     prompt_ids = [str(item) for item in manifest_data["prompt_ids"].tolist()]
     num_prompts = int(input_ids_all.shape[0])
 
@@ -472,8 +522,12 @@ def _run_beta_condition(
         if no_resume
         else load_validated_checkpoint(checkpoint_path, signature=signature)
     )
-    scores: list[Float[Tensor, " sequence_length"]] = list(saved["scores"]) if saved is not None else []
-    logits_list: list[Float[Tensor, " vocab"]] = list(saved["logits"]) if saved is not None else []
+    scores: list[Float[Tensor, " sequence_length"]] = (
+        list(saved["scores"]) if saved is not None else []
+    )
+    logits_list: list[Float[Tensor, " vocab"]] = (
+        list(saved["logits"]) if saved is not None else []
+    )
     start_idx = len(scores)
 
     for idx in tqdm(
@@ -521,8 +575,12 @@ def _run_beta_condition(
             )
             return False
 
-    raw_gradient_profiles: Float[Tensor, "prompts sequence_length"] = torch.stack(scores)
-    gradient_profile: Float[Tensor, " sequence_length"] = raw_gradient_profiles.mean(dim=0)
+    raw_gradient_profiles: Float[Tensor, "prompts sequence_length"] = torch.stack(
+        scores
+    )
+    gradient_profile: Float[Tensor, " sequence_length"] = raw_gradient_profiles.mean(
+        dim=0
+    )
     gradient_profile = gradient_profile / gradient_profile.sum()
     final_logits_all: Float[Tensor, "prompts vocab"] = torch.stack(logits_list)
 
@@ -560,7 +618,9 @@ def _run_beta_condition(
     )
     write_provenance_metadata(output_dir / "run_meta.json", metadata=metadata)
     checkpoint_path.unlink(missing_ok=True)
-    LoggerWrapper.info("Saved beta gradient outputs", beta=beta, output_dir=str(output_dir))
+    LoggerWrapper.info(
+        "Saved beta gradient outputs", beta=beta, output_dir=str(output_dir)
+    )
     return True
 
 
@@ -578,8 +638,15 @@ def run_intervention_measurement(
     stop_context: GracefulStopContext,
 ) -> bool:
     """Run single-load baseline capture and per-beta gradient measurements."""
-    if intervention_is_complete(output_dir=output_dir, intervention_config=intervention_config) and not no_resume:
-        LoggerWrapper.info("Skipping completed intervention measurement", output_dir=str(output_dir))
+    if (
+        intervention_is_complete(
+            output_dir=output_dir, intervention_config=intervention_config
+        )
+        and not no_resume
+    ):
+        LoggerWrapper.info(
+            "Skipping completed intervention measurement", output_dir=str(output_dir)
+        )
         return True
 
     validate_rope_intervention_prerequisites(
@@ -641,7 +708,11 @@ def run_intervention_measurement(
         details={
             "betas": list(intervention_config.betas),
             "definition": "frobenius_norm_shapley",
-            "columns": ["residual_squared_norm", "attention_squared_norm", "inner_product"],
+            "columns": [
+                "residual_squared_norm",
+                "attention_squared_norm",
+                "inner_product",
+            ],
             "prompt_ids": prompt_ids,
         },
     )

@@ -71,9 +71,11 @@ def test_shapley_beta_formula_matches_definition() -> None:
     for beta in (0.6, 0.8, 1.0, 1.2, 1.4):
         summed = residual + beta * attention
         sum_norm = float(np.linalg.norm(summed))
-        expected = (sum_norm + beta * float(np.linalg.norm(attention)) - float(np.linalg.norm(residual))) / (
-            2.0 * sum_norm
-        )
+        expected = (
+            sum_norm
+            + beta * float(np.linalg.norm(attention))
+            - float(np.linalg.norm(residual))
+        ) / (2.0 * sum_norm)
         actual = float(shapley_lambdas_from_statistics(statistics, beta).item())
         assert actual == pytest.approx(expected)
 

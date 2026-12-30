@@ -159,7 +159,9 @@ def load_kernel_file(
     with np.load(path, allow_pickle=False) as archive:
         if kernel_key not in archive:
             available = ", ".join(archive.files)
-            raise KeyError(f"{kernel_key!r} not found in {path}; available keys: {available}")
+            raise KeyError(
+                f"{kernel_key!r} not found in {path}; available keys: {available}"
+            )
         loaded = archive[kernel_key]
     return _normalize_kernel_array(
         loaded,
@@ -194,13 +196,13 @@ def make_attention_kernels(
                 config.mask_config,
                 sequence_length=sequence_length,
             )
-            priors: Float[np.ndarray, "num_layers num_heads sequence_length sequence_length"] = (
-                make_content_priors(
-                    config.content_config,
-                    sequence_length=sequence_length,
-                    num_layers=num_layers,
-                    num_heads=config.attention_config.num_heads,
-                )
+            priors: Float[
+                np.ndarray, "num_layers num_heads sequence_length sequence_length"
+            ] = make_content_priors(
+                config.content_config,
+                sequence_length=sequence_length,
+                num_layers=num_layers,
+                num_heads=config.attention_config.num_heads,
             )
             return np.stack(
                 [
@@ -216,11 +218,20 @@ def make_attention_kernels(
             )
         case MeasuredHeadKernelConfig():
             mask = make_mask(config.mask_config, sequence_length=sequence_length)
-            probs_path = config.attention_probs_path / str(sequence_length) / "attention_probs_mean.npy"
-            loaded: Float[np.ndarray, "num_layers num_heads sequence_length sequence_length"] = (
-                np.asarray(np.load(probs_path, allow_pickle=False), dtype=np.float64)
+            probs_path = (
+                config.attention_probs_path
+                / str(sequence_length)
+                / "attention_probs_mean.npy"
             )
-            expected_shape = (num_layers, config.num_heads, sequence_length, sequence_length)
+            loaded: Float[
+                np.ndarray, "num_layers num_heads sequence_length sequence_length"
+            ] = np.asarray(np.load(probs_path, allow_pickle=False), dtype=np.float64)
+            expected_shape = (
+                num_layers,
+                config.num_heads,
+                sequence_length,
+                sequence_length,
+            )
             if loaded.shape != expected_shape:
                 raise ValueError(
                     f"Measured attention shape {loaded.shape} does not match expected shape {expected_shape}",
@@ -242,12 +253,12 @@ def make_attention_kernels(
             )
         case EmpiricalTransportKernelConfig():
             if config.kernel_path is not None:
-                kernels: Float[np.ndarray, "num_layers sequence_length sequence_length"] = (
-                    load_kernel_file(
-                        config.kernel_path,
-                        kernel_key=config.kernel_key,
-                        sequence_length=sequence_length,
-                    )
+                kernels: Float[
+                    np.ndarray, "num_layers sequence_length sequence_length"
+                ] = load_kernel_file(
+                    config.kernel_path,
+                    kernel_key=config.kernel_key,
+                    sequence_length=sequence_length,
                 )
             elif archive is not None:
                 if config.kernel_key not in archive:
@@ -265,5 +276,7 @@ def make_attention_kernels(
                     "EmpiricalTransportKernelConfig requires either kernel_path or a forward stats archive",
                 )
             if kernels.shape[0] != num_layers:
-                raise ValueError(f"Expected {num_layers} kernel layers, got {kernels.shape[0]}")
+                raise ValueError(
+                    f"Expected {num_layers} kernel layers, got {kernels.shape[0]}"
+                )
             return kernels

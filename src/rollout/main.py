@@ -98,21 +98,36 @@ class RolloutConfig(pydantic.BaseModel):
         """Validate kernel layer dimensions against `num_layers`."""
         match self.kernel_config:
             case AlibiKernelConfig():
-                if len(self.kernel_config.attention_config.alibi_slopes) not in (1, self.num_layers):
-                    raise ValueError("alibi_slopes outer list length must be 1 or match num_layers")
-                if isinstance(self.kernel_config.content_config, ScalarContentPriorConfig):
-                    if len(self.kernel_config.content_config.diagonal_scores) not in (1, self.num_layers):
+                if len(self.kernel_config.attention_config.alibi_slopes) not in (
+                    1,
+                    self.num_layers,
+                ):
+                    raise ValueError(
+                        "alibi_slopes outer list length must be 1 or match num_layers"
+                    )
+                if isinstance(
+                    self.kernel_config.content_config, ScalarContentPriorConfig
+                ):
+                    if len(self.kernel_config.content_config.diagonal_scores) not in (
+                        1,
+                        self.num_layers,
+                    ):
                         raise ValueError(
                             "content prior diagonal_scores outer list length must be 1 or match num_layers",
                         )
-                    if len(self.kernel_config.content_config.base_scores) not in (1, self.num_layers):
+                    if len(self.kernel_config.content_config.base_scores) not in (
+                        1,
+                        self.num_layers,
+                    ):
                         raise ValueError(
                             "content prior base_scores outer list length must be 1 or match num_layers",
                         )
             case MeasuredHeadKernelConfig():
                 weights = self.kernel_config.head_weights
                 if weights is not None and len(weights) not in (1, self.num_layers):
-                    raise ValueError("head_weights outer list length must be 1 or match num_layers")
+                    raise ValueError(
+                        "head_weights outer list length must be 1 or match num_layers"
+                    )
             case _:
                 pass
         return self
@@ -138,7 +153,10 @@ class ForwardStatsBundle:
     sample_count: int
     batches_processed: int
     per_sample_lambdas: dict[str, Float[np.ndarray, "sample_count num_layers"]]
-    mixed_kernels: dict[str, Float[np.ndarray, "num_layers sequence_length sequence_length"]] | None
+    mixed_kernels: (
+        dict[str, Float[np.ndarray, "num_layers sequence_length sequence_length"]]
+        | None
+    )
     input_profiles: dict[str, Float[np.ndarray, " sequence_length"]] | None
     raw_archive: dict[str, Shaped[np.ndarray, "..."]]
 
@@ -182,16 +200,20 @@ def compute_model_results(config: RolloutConfig) -> ModelResults:
         config.lambda_schedule_config,
         num_layers=config.num_layers,
     )
-    kernels: Float[np.ndarray, "num_layers sequence_length sequence_length"] = compute_attention_kernels(
-        config,
-        archive=None,
+    kernels: Float[np.ndarray, "num_layers sequence_length sequence_length"] = (
+        compute_attention_kernels(
+            config,
+            archive=None,
+        )
     )
     layer_operators: list[Float[np.ndarray, "sequence_length sequence_length"]] = [
         add_residual(kernels[layer_idx], attention_weight=float(lambdas[layer_idx]))
         for layer_idx in range(config.num_layers)
     ]
-    scores_product: Float[np.ndarray, "sequence_length sequence_length"] = rollout_matrix(
-        layer_operators,
+    scores_product: Float[np.ndarray, "sequence_length sequence_length"] = (
+        rollout_matrix(
+            layer_operators,
+        )
     )
     return ModelResults(
         attention_kernels=kernels,
@@ -216,7 +238,11 @@ def _validate_archive_metadata(
         raise ValueError(
             f"Rollout config expects {config.num_layers} layers, forward stats have {num_layers}",
         )
-    if config.model_id is not None and model_id is not None and config.model_id != model_id:
+    if (
+        config.model_id is not None
+        and model_id is not None
+        and config.model_id != model_id
+    ):
         raise ValueError("Forward stats and rollout model IDs differ")
 
 
@@ -246,7 +272,11 @@ def load_forward_stats(
             raise RuntimeError("No samples were evaluated")
         sequence_length = int(archive["sequence_length"])
         num_layers = int(archive["num_layers"])
-        batches_processed = int(archive["batches_processed"]) if "batches_processed" in archive else sample_count
+        batches_processed = (
+            int(archive["batches_processed"])
+            if "batches_processed" in archive
+            else sample_count
+        )
         model_id = str(archive["model_id"]) if "model_id" in archive else None
         _validate_archive_metadata(
             config=config,
@@ -267,14 +297,25 @@ def load_forward_stats(
             per_sample_lambdas[name] = values
 
         has_mixed = all(f"mixed_kernel_{name}" in archive for name in lambda_variants)
-        mixed_kernels: dict[str, Float[np.ndarray, "num_layers sequence_length sequence_length"]] | None = (
-            {name: np.asarray(archive[f"mixed_kernel_{name}"], dtype=np.float64) for name in lambda_variants}
+        mixed_kernels: (
+            dict[str, Float[np.ndarray, "num_layers sequence_length sequence_length"]]
+            | None
+        ) = (
+            {
+                name: np.asarray(archive[f"mixed_kernel_{name}"], dtype=np.float64)
+                for name in lambda_variants
+            }
             if has_mixed
             else None
         )
-        has_inputs = all(f"input_profile_{name}" in archive for name in rollout_variants)
+        has_inputs = all(
+            f"input_profile_{name}" in archive for name in rollout_variants
+        )
         input_profiles: dict[str, Float[np.ndarray, " sequence_length"]] | None = (
-            {name: normalize_profile(archive[f"input_profile_{name}"]) for name in rollout_variants}
+            {
+                name: normalize_profile(archive[f"input_profile_{name}"])
+                for name in rollout_variants
+            }
             if has_inputs
             else None
         )
@@ -306,12 +347,16 @@ def _resolve_evaluation_paths(
     resolved_forward = (
         forward_stats
         if forward_stats is not None
-        else (run_dir / "forward" / "forward_stats.npz" if run_dir is not None else None)
+        else (
+            run_dir / "forward" / "forward_stats.npz" if run_dir is not None else None
+        )
     )
     if resolved_forward is None:
         raise ValueError("Provide run_dir or --forward-stats")
     resolved_output = (
-        output_dir if output_dir is not None else (run_dir / "rollout" if run_dir is not None else None)
+        output_dir
+        if output_dir is not None
+        else (run_dir / "rollout" if run_dir is not None else None)
     )
     if resolved_output is None:
         raise ValueError("Provide run_dir or --output-dir")
@@ -339,10 +384,12 @@ def _resolve_evaluation_kernels(
     forward_bundle: ForwardStatsBundle,
 ) -> Float[np.ndarray, "num_layers sequence_length sequence_length"]:
     if attention_kernel is not None:
-        kernels: Float[np.ndarray, "num_layers sequence_length sequence_length"] = load_kernel_file(
-            attention_kernel,
-            kernel_key=kernel_key,
-            sequence_length=forward_bundle.sequence_length,
+        kernels: Float[np.ndarray, "num_layers sequence_length sequence_length"] = (
+            load_kernel_file(
+                attention_kernel,
+                kernel_key=kernel_key,
+                sequence_length=forward_bundle.sequence_length,
+            )
         )
     elif config is not None:
         kernels = compute_attention_kernels(config, archive=forward_bundle.raw_archive)
@@ -385,7 +432,9 @@ def compute_corpus_profiles(
     lambda_variants: tuple[str, ...] = get_args(LambdaVariant)
     num_layers = forward_bundle.num_layers
     ones: Float[np.ndarray, " num_layers"] = np.ones(num_layers, dtype=np.float64)
-    halves: Float[np.ndarray, " num_layers"] = np.full(num_layers, 0.5, dtype=np.float64)
+    halves: Float[np.ndarray, " num_layers"] = np.full(
+        num_layers, 0.5, dtype=np.float64
+    )
     mean_field: dict[str, Float[np.ndarray, " sequence_length"]] = {
         "attention_only": normalize_profile(rollout_last_row(kernels, lambdas=ones)),
         "fixed_half": normalize_profile(rollout_last_row(kernels, lambdas=halves)),
@@ -469,17 +518,30 @@ def _save_corpus_results(
         "batches_processed": np.asarray(forward_bundle.batches_processed),
         "measured": measured,
         **{f"lambda_{name}": schedules[name] for name in lambda_variants},
-        **{f"lambda_ci95_{name}": confidence_intervals[name] for name in lambda_variants},
-        **{f"profile_{variant}": profiles["mean_field"][variant] for variant in rollout_variants},
-        **{f"input_profile_{name}": profiles["input_average"][name] for name in lambda_variants},
+        **{
+            f"lambda_ci95_{name}": confidence_intervals[name]
+            for name in lambda_variants
+        },
+        **{
+            f"profile_{variant}": profiles["mean_field"][variant]
+            for variant in rollout_variants
+        },
+        **{
+            f"input_profile_{name}": profiles["input_average"][name]
+            for name in lambda_variants
+        },
         **{
             f"profile_{aggregation}_{variant}": profiles[aggregation][variant]
             for aggregation in aggregation_levels
             for variant in rollout_variants
         },
     }
-    atomic_write_npz(output_dir / "rollout_results.npz", compressed=False, arrays=rollout_arrays)
-    save_approximation_csv(approximation_rows, output_path=output_dir / "approximation_metrics.csv")
+    atomic_write_npz(
+        output_dir / "rollout_results.npz", compressed=False, arrays=rollout_arrays
+    )
+    save_approximation_csv(
+        approximation_rows, output_path=output_dir / "approximation_metrics.csv"
+    )
     plot_corpus_profile_comparison(
         profiles,
         measured=measured,
@@ -507,28 +569,43 @@ def _save_approximation_only_results(
     output_dir.mkdir(parents=True, exist_ok=True)
     approximation_arrays: dict[str, Shaped[np.ndarray, ...]] = {
         "sample_count": np.asarray(forward_bundle.sample_count),
-        **{f"profile_{variant}": profiles["mean_field"][variant] for variant in rollout_variants},
-        **{f"input_profile_{name}": profiles["input_average"][name] for name in lambda_variants},
+        **{
+            f"profile_{variant}": profiles["mean_field"][variant]
+            for variant in rollout_variants
+        },
+        **{
+            f"input_profile_{name}": profiles["input_average"][name]
+            for name in lambda_variants
+        },
         **{f"lambda_{name}": schedules[name] for name in lambda_variants},
-        **{f"lambda_ci95_{name}": confidence_intervals[name] for name in lambda_variants},
+        **{
+            f"lambda_ci95_{name}": confidence_intervals[name]
+            for name in lambda_variants
+        },
     }
     atomic_write_npz(
         output_dir / "approximation_results.npz",
         compressed=False,
         arrays=approximation_arrays,
     )
-    save_approximation_csv(approximation_rows, output_path=output_dir / "approximation_metrics.csv")
+    save_approximation_csv(
+        approximation_rows, output_path=output_dir / "approximation_metrics.csv"
+    )
 
 
 @app.command("evaluate")
 def evaluate_command(
     rollout_config: Annotated[
         Path | None,
-        typer.Argument(help="RolloutConfig YAML defining ALiBi or RoPE kernel specification."),
+        typer.Argument(
+            help="RolloutConfig YAML defining ALiBi or RoPE kernel specification."
+        ),
     ] = None,
     run_dir: Annotated[
         Path | None,
-        typer.Argument(help="Canonical run directory containing forward/ and attribution/."),
+        typer.Argument(
+            help="Canonical run directory containing forward/ and attribution/."
+        ),
     ] = None,
     forward_stats: Annotated[
         Path | None,
@@ -536,31 +613,49 @@ def evaluate_command(
     ] = None,
     attention_kernel: Annotated[
         Path | None,
-        typer.Option("--attention-kernel", help="Saved kernel .npy/.npz file overriding rollout_config."),
+        typer.Option(
+            "--attention-kernel",
+            help="Saved kernel .npy/.npz file overriding rollout_config.",
+        ),
     ] = None,
     kernel_key: Annotated[
         str,
-        typer.Option("--kernel-key", help="Array key when loading kernels from an NPZ archive."),
+        typer.Option(
+            "--kernel-key", help="Array key when loading kernels from an NPZ archive."
+        ),
     ] = "mean_transport_kernel",
     measured_profile: Annotated[
         Path | None,
-        typer.Option("--measured-profile", help="Override measured influence profile (.npy)."),
+        typer.Option(
+            "--measured-profile", help="Override measured influence profile (.npy)."
+        ),
     ] = None,
     output_dir: Annotated[
         Path | None,
-        typer.Option("--output-dir", help="Override destination directory for rollout outputs."),
+        typer.Option(
+            "--output-dir", help="Override destination directory for rollout outputs."
+        ),
     ] = None,
     approximation_only: Annotated[
         bool,
-        typer.Option("--approximation-only", help="Write approximation-ladder outputs and skip measured comparison."),
+        typer.Option(
+            "--approximation-only",
+            help="Write approximation-ladder outputs and skip measured comparison.",
+        ),
     ] = False,
     layer: Annotated[
         int,
-        typer.Option("--layer", help="Layer index when measured profile is two-dimensional."),
+        typer.Option(
+            "--layer", help="Layer index when measured profile is two-dimensional."
+        ),
     ] = -1,
 ) -> None:
     """Evaluate corpus rollouts on CPU for ALiBi or RoPE models with one canonical schema."""
-    config = load_config(rollout_config, RolloutConfig) if rollout_config is not None else None
+    config = (
+        load_config(rollout_config, RolloutConfig)
+        if rollout_config is not None
+        else None
+    )
     LoggerWrapper.initialize(
         config.logging_config if config is not None else LoggingConfig(),
         is_main_process=True,
@@ -587,10 +682,12 @@ def evaluate_command(
             forward_bundle.per_sample_lambdas[name],
         )
 
-    profiles: dict[str, dict[str, Float[np.ndarray, " sequence_length"]]] = compute_corpus_profiles(
-        kernels,
-        forward_bundle=forward_bundle,
-        mean_schedules=schedules,
+    profiles: dict[str, dict[str, Float[np.ndarray, " sequence_length"]]] = (
+        compute_corpus_profiles(
+            kernels,
+            forward_bundle=forward_bundle,
+            mean_schedules=schedules,
+        )
     )
     approximation_rows = compute_approximation_rows(profiles)
 
@@ -622,7 +719,11 @@ def evaluate_command(
     )
     for row in metric_rows:
         if row["aggregation"] == "mean_field":
-            LoggerWrapper.info("Rollout metric", variant=row["variant"], w1=row["wasserstein_normalized"])
+            LoggerWrapper.info(
+                "Rollout metric",
+                variant=row["variant"],
+                w1=row["wasserstein_normalized"],
+            )
 
 
 @app.command("standalone")
@@ -647,8 +748,12 @@ def standalone_command(
     LoggerWrapper.info(
         f"row sums max |sum-1| in P: {float(np.max(np.abs(results.scores_product.sum(axis=1) - 1.0))):.3e}",
     )
-    LoggerWrapper.info(f"min_i P[i,i]: {float(np.min(np.diag(results.scores_product))):.6f}")
-    LoggerWrapper.info(f"max_i P[i,0]: {float(np.max(results.scores_product[:, 0])):.6f}")
+    LoggerWrapper.info(
+        f"min_i P[i,i]: {float(np.min(np.diag(results.scores_product))):.6f}"
+    )
+    LoggerWrapper.info(
+        f"max_i P[i,0]: {float(np.max(results.scores_product[:, 0])):.6f}"
+    )
     LoggerWrapper.info(
         f"mean row entropy: {float(np.mean(row_entropy(results.scores_product, eps=1e-12))):.6f} nats",
     )
@@ -656,7 +761,9 @@ def standalone_command(
         [max_offdiag_mass(kernel) for kernel in results.attention_kernels],
         dtype=np.float64,
     )
-    LoggerWrapper.info(f"sum_t lambda_t * delta_t: {float(np.sum(results.lambdas * deltas)):.6f}")
+    LoggerWrapper.info(
+        f"sum_t lambda_t * delta_t: {float(np.sum(results.lambdas * deltas)):.6f}"
+    )
 
     plot_lambda_schedule(results.lambdas, save_dir=resolved_save_dir)
     plot_last_row_distribution(results.scores_product, save_dir=resolved_save_dir)
@@ -666,20 +773,30 @@ def standalone_command(
         per_layer_rows: Float[np.ndarray, "num_layers sequence_length"] = (
             rollout_per_layer_last_rows(results.layer_operators)
         )
-        atomic_write_npy(resolved_save_dir / "per_layer_distributions.npy", per_layer_rows)
-        atomic_write_npy(resolved_save_dir / "rollout_matrix.npy", results.scores_product)
-        LoggerWrapper.info(f"Rollout matrix saved to {resolved_save_dir / 'rollout_matrix.npy'}")
+        atomic_write_npy(
+            resolved_save_dir / "per_layer_distributions.npy", per_layer_rows
+        )
+        atomic_write_npy(
+            resolved_save_dir / "rollout_matrix.npy", results.scores_product
+        )
+        LoggerWrapper.info(
+            f"Rollout matrix saved to {resolved_save_dir / 'rollout_matrix.npy'}"
+        )
 
 
 @app.command("monotonicity")
 def monotonicity_command(
     profiles: Annotated[
         Path | None,
-        typer.Option("--profiles", help="NPZ or NPY file containing transport kernels."),
+        typer.Option(
+            "--profiles", help="NPZ or NPY file containing transport kernels."
+        ),
     ] = None,
     rollout_config: Annotated[
         Path | None,
-        typer.Option("--rollout-config", help="RolloutConfig YAML defining layer kernels."),
+        typer.Option(
+            "--rollout-config", help="RolloutConfig YAML defining layer kernels."
+        ),
     ] = None,
     kernel_key: Annotated[
         str,
@@ -687,11 +804,15 @@ def monotonicity_command(
     ] = "mean_transport_kernel",
     threshold: Annotated[
         float,
-        typer.Option("--threshold", help="Tolerance threshold for monotonicity violations."),
+        typer.Option(
+            "--threshold", help="Tolerance threshold for monotonicity violations."
+        ),
     ] = 1e-6,
     output: Annotated[
         Path | None,
-        typer.Option("--output", help="Optional CSV path receiving per-layer and aggregate rows."),
+        typer.Option(
+            "--output", help="Optional CSV path receiving per-layer and aggregate rows."
+        ),
     ] = None,
 ) -> None:
     """Report stochastic-monotonicity violations for saved or configured layer kernels."""
@@ -700,12 +821,16 @@ def monotonicity_command(
     if profiles is not None:
         LoggerWrapper.initialize(LoggingConfig(), is_main_process=True)
         if profiles.suffix == ".npy":
-            kernels = np.asarray(np.load(profiles, allow_pickle=False), dtype=np.float64)
+            kernels = np.asarray(
+                np.load(profiles, allow_pickle=False), dtype=np.float64
+            )
         else:
             with np.load(profiles, allow_pickle=False) as archive:
                 if kernel_key not in archive:
                     available = ", ".join(archive.files)
-                    raise KeyError(f"{kernel_key!r} not found; available keys: {available}")
+                    raise KeyError(
+                        f"{kernel_key!r} not found; available keys: {available}"
+                    )
                 kernels = np.asarray(archive[kernel_key], dtype=np.float64)
     else:
         assert rollout_config is not None

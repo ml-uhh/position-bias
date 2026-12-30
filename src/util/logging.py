@@ -54,7 +54,9 @@ class LoggerWrapper:
 
     def __init__(self) -> None:
         """Prevent instantiation of LoggerWrapper."""
-        raise TypeError("LoggerWrapper cannot be instantiated; call LoggerWrapper class methods directly.")
+        raise TypeError(
+            "LoggerWrapper cannot be instantiated; call LoggerWrapper class methods directly."
+        )
 
     @staticmethod
     def _set_process_id(

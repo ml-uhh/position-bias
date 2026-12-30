@@ -35,7 +35,9 @@ def add_residual(
         dtype=np.float64,
     )
     sequence_length = kernel.shape[0]
-    return (1.0 - attention_weight) * np.eye(sequence_length, dtype=np.float64) + attention_weight * kernel
+    return (1.0 - attention_weight) * np.eye(
+        sequence_length, dtype=np.float64
+    ) + attention_weight * kernel
 
 
 def rollout_matrix(
@@ -106,15 +108,21 @@ def rollout_last_row(
         Normalized float64 final-row influence profile over input token positions.
 
     """
-    kernels: Float[np.ndarray, "num_layers sequence_length sequence_length"] = np.asarray(
-        attention,
-        dtype=np.float64,
+    kernels: Float[np.ndarray, "num_layers sequence_length sequence_length"] = (
+        np.asarray(
+            attention,
+            dtype=np.float64,
+        )
     )
     schedule: Float[np.ndarray, " num_layers"] = np.asarray(lambdas, dtype=np.float64)
     num_layers, sequence_length, _ = kernels.shape
     if schedule.shape != (num_layers,):
-        raise ValueError(f"Expected lambdas shape ({num_layers},), got {schedule.shape}")
-    profile: Float[np.ndarray, " sequence_length"] = np.zeros(sequence_length, dtype=np.float64)
+        raise ValueError(
+            f"Expected lambdas shape ({num_layers},), got {schedule.shape}"
+        )
+    profile: Float[np.ndarray, " sequence_length"] = np.zeros(
+        sequence_length, dtype=np.float64
+    )
     profile[-1] = 1.0
     for layer_idx in range(num_layers - 1, -1, -1):
         attended: Float[np.ndarray, " sequence_length"] = profile @ kernels[layer_idx]
@@ -141,7 +149,9 @@ def rollout_last_rows(
 
     """
     kernels: Float[np.ndarray, ...] = np.asarray(attention, dtype=np.float64)
-    schedules: Float[np.ndarray, "batch_size num_layers"] = np.asarray(lambdas, dtype=np.float64)
+    schedules: Float[np.ndarray, "batch_size num_layers"] = np.asarray(
+        lambdas, dtype=np.float64
+    )
     batch_size, num_layers = schedules.shape
     sequence_length = kernels.shape[-1]
     profiles: Float[np.ndarray, "batch_size sequence_length"] = np.zeros(
@@ -151,9 +161,13 @@ def rollout_last_rows(
     profiles[:, -1] = 1.0
     if kernels.ndim == 3:
         if kernels.shape[0] != num_layers:
-            raise ValueError(f"Kernel has {kernels.shape[0]} layers, schedules have {num_layers}")
+            raise ValueError(
+                f"Kernel has {kernels.shape[0]} layers, schedules have {num_layers}"
+            )
         for layer_idx in range(num_layers - 1, -1, -1):
-            attended: Float[np.ndarray, "batch_size sequence_length"] = profiles @ kernels[layer_idx]
+            attended: Float[np.ndarray, "batch_size sequence_length"] = (
+                profiles @ kernels[layer_idx]
+            )
             strength: Float[np.ndarray, "batch_size 1"] = einops.rearrange(
                 schedules[:, layer_idx],
                 "batch -> batch 1",
@@ -173,7 +187,9 @@ def rollout_last_rows(
             strength = einops.rearrange(schedules[:, layer_idx], "batch -> batch 1")
             profiles = (1.0 - strength) * profiles + strength * attended
     else:
-        raise ValueError(f"Expected 3D or 4D attention array, got shape {kernels.shape}")
+        raise ValueError(
+            f"Expected 3D or 4D attention array, got shape {kernels.shape}"
+        )
     totals: Float[np.ndarray, "batch_size 1"] = np.maximum(
         einops.reduce(profiles, "batch pos -> batch 1", "sum"),
         NORM_FLOOR,
@@ -194,15 +210,21 @@ def mean_and_ci95(
         Pair `(mean, ci95)` of float64 arrays indexed by layer.
 
     """
-    array: Float[np.ndarray, "sample_count num_layers"] = np.asarray(values, dtype=np.float64)
+    array: Float[np.ndarray, "sample_count num_layers"] = np.asarray(
+        values, dtype=np.float64
+    )
     sample_count = array.shape[0]
-    mean: Float[np.ndarray, " num_layers"] = einops.reduce(array, "samples layers -> layers", "mean")
+    mean: Float[np.ndarray, " num_layers"] = einops.reduce(
+        array, "samples layers -> layers", "mean"
+    )
     second_moment: Float[np.ndarray, " num_layers"] = einops.reduce(
         np.square(array),
         "samples layers -> layers",
         "mean",
     )
-    variance: Float[np.ndarray, " num_layers"] = np.maximum(second_moment - np.square(mean), 0.0)
+    variance: Float[np.ndarray, " num_layers"] = np.maximum(
+        second_moment - np.square(mean), 0.0
+    )
     ci95: Float[np.ndarray, " num_layers"] = 1.96 * np.sqrt(variance / sample_count)
     return np.asarray(mean, dtype=np.float64), np.asarray(ci95, dtype=np.float64)
 

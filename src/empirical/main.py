@@ -69,13 +69,19 @@ def run_empirical(
 ) -> bool:
     """Execute all pending measurement tasks declared in `config` with a single model load."""
     if checkpoint_every < 0:
-        raise ValueError(f"checkpoint_every must be nonnegative, got {checkpoint_every}.")
+        raise ValueError(
+            f"checkpoint_every must be nonnegative, got {checkpoint_every}."
+        )
     if not config.has_enabled_measurements:
-        raise ValueError("EvalConfig must enable at least one empirical measurement task.")
+        raise ValueError(
+            "EvalConfig must enable at least one empirical measurement task."
+        )
 
     pending = _pending_tasks(config, no_resume=no_resume)
     if not pending:
-        LoggerWrapper.info("All configured empirical outputs already exist; skipping model load.")
+        LoggerWrapper.info(
+            "All configured empirical outputs already exist; skipping model load."
+        )
         return True
 
     configure_determinism(seed)
@@ -85,7 +91,9 @@ def run_empirical(
         wrap_attention=config.requires_wrapped_rope_attention,
         validate_architecture=config.requires_architecture_hooks,
     )
-    skip_batches = config.forward_config.skip_batches if config.forward_config is not None else 0
+    skip_batches = (
+        config.forward_config.skip_batches if config.forward_config is not None else 0
+    )
     cache_path = config.save_path / "tokenized_inputs.pt"
 
     with (
@@ -154,9 +162,13 @@ def run_empirical(
 
 
 def main(
-    config_path: Annotated[Path, typer.Argument(help="Path to an EvalConfig YAML file.")],
+    config_path: Annotated[
+        Path, typer.Argument(help="Path to an EvalConfig YAML file.")
+    ],
     *,
-    seed: Annotated[int, typer.Option("--seed", help="Random seed for deterministic execution.")] = 42,
+    seed: Annotated[
+        int, typer.Option("--seed", help="Random seed for deterministic execution.")
+    ] = 42,
     checkpoint_every: Annotated[
         int,
         typer.Option(

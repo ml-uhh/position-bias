@@ -114,9 +114,11 @@ def analyze_kernels(
         List containing one row per layer followed by an `"all"` aggregate row.
 
     """
-    kernel_array: Float[np.ndarray, "num_layers sequence_length sequence_length"] = np.asarray(
-        kernels,
-        dtype=np.float64,
+    kernel_array: Float[np.ndarray, "num_layers sequence_length sequence_length"] = (
+        np.asarray(
+            kernels,
+            dtype=np.float64,
+        )
     )
     if kernel_array.ndim != 3 or kernel_array.shape[-1] != kernel_array.shape[-2]:
         raise ValueError("Expected kernels with shape [layers, positions, positions]")
@@ -132,7 +134,9 @@ def analyze_kernels(
         )
     }
     totals["max_gap"] = max(float(row["max_gap"]) for row in raw_rows)
-    rows = [finalize_row(row, layer=layer_index) for layer_index, row in enumerate(raw_rows)]
+    rows = [
+        finalize_row(row, layer=layer_index) for layer_index, row in enumerate(raw_rows)
+    ]
     rows.append(finalize_row(totals, layer="all"))
     return rows
 

@@ -60,12 +60,16 @@ def accumulate_mixed_kernel_sum(
     cpu_lambdas: Float[Tensor, "batch layers"] = lambdas.detach().cpu().double()
     diagonal: Int[Tensor, " sequence_length"] = torch.arange(attention.shape[-1])
     for layer_idx in range(attention.shape[1]):
-        layer_attention: Float[Tensor, "batch sequence_length sequence_length"] = attention[:, layer_idx].detach().cpu().double()
+        layer_attention: Float[Tensor, "batch sequence_length sequence_length"] = (
+            attention[:, layer_idx].detach().cpu().double()
+        )
         layer_lambda: Float[Tensor, " batch"] = cpu_lambdas[:, layer_idx]
         weighted: Float[Tensor, "batch sequence_length sequence_length"] = (
             einops.rearrange(layer_lambda, "batch -> batch 1 1") * layer_attention
         )
-        target[layer_idx] += einops.reduce(weighted, "batch query key -> query key", "sum")
+        target[layer_idx] += einops.reduce(
+            weighted, "batch query key -> query key", "sum"
+        )
         target[layer_idx, diagonal, diagonal] += (1.0 - layer_lambda).sum()
 
 
@@ -109,17 +113,22 @@ def _init_accumulators(
         )
     if mode == "rope_transport":
         state["mixed_kernel_sums"] = {
-            name: torch.zeros(num_layers, sequence_length, sequence_length, dtype=torch.float64)
+            name: torch.zeros(
+                num_layers, sequence_length, sequence_length, dtype=torch.float64
+            )
             for name in lambda_names
         }
         state["profile_sums"] = {
-            name: torch.zeros(sequence_length, dtype=torch.float64) for name in rollout_names
+            name: torch.zeros(sequence_length, dtype=torch.float64)
+            for name in rollout_names
         }
     return state
 
 
 def _record_branch_batch(
-    capture: BranchActivationCapture | AlibiAttentionCapture | TransportActivationCapture,
+    capture: BranchActivationCapture
+    | AlibiAttentionCapture
+    | TransportActivationCapture,
     *,
     state: dict[str, Any],
     target_device: torch.device | None,
@@ -127,7 +136,9 @@ def _record_branch_batch(
     lambda_names: tuple[str, ...] = get_args(LambdaVariant)
     lambda_layers: list[list[Float[Tensor, " batch"]]] = [[], []]
     for raw_residual, raw_attention in capture.layer_pairs():
-        residual = raw_residual if target_device is None else raw_residual.to(target_device)
+        residual = (
+            raw_residual if target_device is None else raw_residual.to(target_device)
+        )
         attention_output = (
             raw_attention if target_device is None else raw_attention.to(target_device)
         )
@@ -150,7 +161,9 @@ def _record_alibi_batch(
     state: dict[str, Any],
 ) -> int:
     stacked_lambdas = _record_branch_batch(capture, state=state, target_device=None)
-    attention_kernels: Float[Tensor, "batch layers sequence_length sequence_length"] = capture.attention_kernels()
+    attention_kernels: Float[Tensor, "batch layers sequence_length sequence_length"] = (
+        capture.attention_kernels()
+    )
     state["transport_kernel_sum"] += einops.reduce(
         attention_kernels,
         "batch layers query key -> layers query key",
@@ -165,7 +178,9 @@ def _record_transport_batch(
     state: dict[str, Any],
     kernel_only: bool,
 ) -> int:
-    transport_kernels: Float[Tensor, "batch layers sequence_length sequence_length"] = capture.transport_kernels()
+    transport_kernels: Float[Tensor, "batch layers sequence_length sequence_length"] = (
+        capture.transport_kernels()
+    )
     rollout_device = transport_kernels.device
     batch_size = int(transport_kernels.shape[0])
     state["transport_kernel_sum"] += einops.reduce(
@@ -176,7 +191,9 @@ def _record_transport_batch(
     if kernel_only:
         return batch_size
 
-    stacked_lambdas = _record_branch_batch(capture, state=state, target_device=rollout_device)
+    stacked_lambdas = _record_branch_batch(
+        capture, state=state, target_device=rollout_device
+    )
     for name, batch_lambda in stacked_lambdas.items():
         accumulate_mixed_kernel_sum(
             state["mixed_kernel_sums"][name],
@@ -221,15 +238,23 @@ def _build_forward_payload(
         "batches_processed": np.asarray(batches_processed),
     }
     if forward_config.mode == "branch_only":
-        payload["branch_inner_products"] = torch.cat(state["branch_inner_products"], dim=0).numpy()
+        payload["branch_inner_products"] = torch.cat(
+            state["branch_inner_products"], dim=0
+        ).numpy()
         for name in get_args(LambdaVariant):
-            payload[f"lambdas_{name}"] = torch.cat(state["per_sample_lambdas"][name], dim=0).numpy()
+            payload[f"lambdas_{name}"] = torch.cat(
+                state["per_sample_lambdas"][name], dim=0
+            ).numpy()
         return payload
 
     if forward_config.mode == "alibi_attention":
-        payload["branch_inner_products"] = torch.cat(state["branch_inner_products"], dim=0).numpy()
+        payload["branch_inner_products"] = torch.cat(
+            state["branch_inner_products"], dim=0
+        ).numpy()
         for name in get_args(LambdaVariant):
-            payload[f"lambdas_{name}"] = torch.cat(state["per_sample_lambdas"][name], dim=0).numpy()
+            payload[f"lambdas_{name}"] = torch.cat(
+                state["per_sample_lambdas"][name], dim=0
+            ).numpy()
         payload["mean_transport_kernel"] = (
             (state["transport_kernel_sum"] / sample_count).float().numpy()
         )
@@ -243,14 +268,20 @@ def _build_forward_payload(
     if is_kernel_only:
         return payload
 
-    payload["branch_inner_products"] = torch.cat(state["branch_inner_products"], dim=0).numpy()
+    payload["branch_inner_products"] = torch.cat(
+        state["branch_inner_products"], dim=0
+    ).numpy()
     for name in get_args(LambdaVariant):
-        payload[f"lambdas_{name}"] = torch.cat(state["per_sample_lambdas"][name], dim=0).numpy()
+        payload[f"lambdas_{name}"] = torch.cat(
+            state["per_sample_lambdas"][name], dim=0
+        ).numpy()
         payload[f"mixed_kernel_{name}"] = (
             (state["mixed_kernel_sums"][name] / sample_count).float().numpy()
         )
     for name in get_args(RolloutVariant):
-        payload[f"input_profile_{name}"] = (state["profile_sums"][name] / sample_count).numpy()
+        payload[f"input_profile_{name}"] = (
+            state["profile_sums"][name] / sample_count
+        ).numpy()
     return payload
 
 
@@ -268,14 +299,20 @@ def _save_forward_checkpoint(
 def _forward_batch_step(
     model: PreTrainedModel,
     *,
-    capture: BranchActivationCapture | AlibiAttentionCapture | TransportActivationCapture,
+    capture: BranchActivationCapture
+    | AlibiAttentionCapture
+    | TransportActivationCapture,
     batch: dict[str, Int[Tensor, "batch sequence_length"]],
     state: dict[str, Any],
     mode: str,
 ) -> int:
     capture.clear()
-    input_ids: Int[Tensor, "batch sequence_length"] = batch["input_ids"].to(model.device)
-    attention_mask: Int[Tensor, "batch sequence_length"] = batch["attention_mask"].to(model.device)
+    input_ids: Int[Tensor, "batch sequence_length"] = batch["input_ids"].to(
+        model.device
+    )
+    attention_mask: Int[Tensor, "batch sequence_length"] = batch["attention_mask"].to(
+        model.device
+    )
     with torch.inference_mode():
         model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False)
     if isinstance(capture, TransportActivationCapture):
@@ -304,14 +341,18 @@ def run_forward_measurement(
 ) -> bool:
     """Measure forward branch geometry, ALiBi attention kernels, and optional RoPE transport kernels."""
     if forward_is_complete(output_dir=output_dir) and not no_resume:
-        LoggerWrapper.info("Skipping completed forward measurement", output_dir=str(output_dir))
+        LoggerWrapper.info(
+            "Skipping completed forward measurement", output_dir=str(output_dir)
+        )
         return True
 
     output_dir.mkdir(parents=True, exist_ok=True)
     reset_peak_gpu_memory()
     start_time = time.monotonic()
     batch_limit = (
-        eval_config.num_batches if forward_config.num_batches is None else forward_config.num_batches
+        eval_config.num_batches
+        if forward_config.num_batches is None
+        else forward_config.num_batches
     )
     checkpoint_path = output_dir / "forward_checkpoint.pt"
 
@@ -350,7 +391,9 @@ def run_forward_measurement(
 
         start_batch = int(state["batches_processed"])
         progress = tqdm(
-            prompt_stream.iter_batches(start_batch=start_batch, total_batches=batch_limit),
+            prompt_stream.iter_batches(
+                start_batch=start_batch, total_batches=batch_limit
+            ),
             initial=start_batch,
             total=batch_limit,
             desc=f"Forward ({forward_config.mode})",

@@ -61,7 +61,9 @@ def test_rollout_metrics_extracts_all_four_mean_field_variants(tmp_path: Path) -
     )
 
 
-def test_monotonicity_table_selects_aggregate_row_across_datasets(tmp_path: Path) -> None:
+def test_monotonicity_table_selects_aggregate_row_across_datasets(
+    tmp_path: Path,
+) -> None:
     """Monotonicity table rendering picks the aggregate row for each model and dataset."""
     config = render_paper_outputs.PaperRenderConfig(
         models={
@@ -89,7 +91,9 @@ def test_monotonicity_table_selects_aggregate_row_across_datasets(tmp_path: Path
         ("qwen2.5-7b", "wikipedia", 0.0038, 7.1e-5, 2.7e-7),
     ]
     for model, dataset, rate, cond, uncond in expected_entries:
-        path = results_dir / dataset / "256" / model / "monotonicity" / "monotonicity.csv"
+        path = (
+            results_dir / dataset / "256" / model / "monotonicity" / "monotonicity.csv"
+        )
         atomic_write_csv(
             path,
             [
@@ -116,7 +120,9 @@ def test_monotonicity_table_selects_aggregate_row_across_datasets(tmp_path: Path
 
     rows = render_paper_outputs.read_csv(output_dir / "tables" / "monotonicity.csv")
     assert len(rows) == len(expected_entries)
-    for row, (model, dataset, rate, cond, uncond) in zip(rows, expected_entries, strict=True):
+    for row, (model, dataset, rate, cond, uncond) in zip(
+        rows, expected_entries, strict=True
+    ):
         assert row["model"] == model
         assert row["dataset"] == dataset
         assert float(row["violation_rate"]) == pytest.approx(rate, abs=1e-12)
@@ -202,7 +208,9 @@ def test_table_1_models_uses_alibi_and_rope_casing(tmp_path: Path) -> None:
     ]
 
 
-def test_tables_2_and_3_separate_primary_and_multi_dataset_pivot(tmp_path: Path) -> None:
+def test_tables_2_and_3_separate_primary_and_multi_dataset_pivot(
+    tmp_path: Path,
+) -> None:
     """Primary and multi-dataset rollout tables emit dedicated schemas across datasets."""
     config = render_paper_outputs.PaperRenderConfig(
         models={
@@ -250,13 +258,22 @@ def test_tables_2_and_3_separate_primary_and_multi_dataset_pivot(tmp_path: Path)
         output_dir=output_dir,
     )
 
-    main_rows = render_paper_outputs.read_csv(output_dir / "tables" / "main_wasserstein_256.csv")
-    assert list(main_rows[0]) == ["model", "attention_only", "fixed_half", "norm_shapley"]
+    main_rows = render_paper_outputs.read_csv(
+        output_dir / "tables" / "main_wasserstein_256.csv"
+    )
+    assert list(main_rows[0]) == [
+        "model",
+        "attention_only",
+        "fixed_half",
+        "norm_shapley",
+    ]
     assert [row["model"] for row in main_rows] == ["falcon-rw-7b", "qwen2.5-7b"]
     assert float(main_rows[0]["norm_shapley"]) == pytest.approx(0.03, abs=1e-12)
     assert float(main_rows[1]["norm_shapley"]) == pytest.approx(0.12, abs=1e-12)
 
-    grid_rows = render_paper_outputs.read_csv(output_dir / "tables" / "wasserstein_256.csv")
+    grid_rows = render_paper_outputs.read_csv(
+        output_dir / "tables" / "wasserstein_256.csv"
+    )
     assert list(grid_rows[0]) == [
         "model",
         "fineweb-edu_attention_only",
@@ -269,12 +286,18 @@ def test_tables_2_and_3_separate_primary_and_multi_dataset_pivot(tmp_path: Path)
         "wikipedia_fixed_half",
         "wikipedia_norm_shapley",
     ]
-    assert float(grid_rows[0]["wikipedia_norm_shapley"]) == pytest.approx(0.05, abs=1e-12)
+    assert float(grid_rows[0]["wikipedia_norm_shapley"]) == pytest.approx(
+        0.05, abs=1e-12
+    )
     assert grid_rows[1]["wikipedia_norm_shapley"] == ""
-    assert float(grid_rows[1]["dclm-baseline_norm_shapley"]) == pytest.approx(0.14, abs=1e-12)
+    assert float(grid_rows[1]["dclm-baseline_norm_shapley"]) == pytest.approx(
+        0.14, abs=1e-12
+    )
 
 
-def test_table_4_approximation_errors_pivots_and_scales_to_1e_minus_3(tmp_path: Path) -> None:
+def test_table_4_approximation_errors_pivots_and_scales_to_1e_minus_3(
+    tmp_path: Path,
+) -> None:
     """Approximation error table pivots across datasets and scales distances by 1e3."""
     config = render_paper_outputs.PaperRenderConfig(
         models={
@@ -305,7 +328,12 @@ def test_table_4_approximation_errors_pivots_and_scales_to_1e_minus_3(tmp_path: 
     }
     for (model, dataset), (cross, within, combined) in entries.items():
         atomic_write_csv(
-            results_dir / dataset / "256" / model / "rollout" / "approximation_metrics.csv",
+            results_dir
+            / dataset
+            / "256"
+            / model
+            / "rollout"
+            / "approximation_metrics.csv",
             [
                 {
                     "variant": "norm_shapley",
@@ -322,7 +350,9 @@ def test_table_4_approximation_errors_pivots_and_scales_to_1e_minus_3(tmp_path: 
         output_dir=output_dir,
     )
 
-    rows = render_paper_outputs.read_csv(output_dir / "tables" / "approximation_errors.csv")
+    rows = render_paper_outputs.read_csv(
+        output_dir / "tables" / "approximation_errors.csv"
+    )
     by_model = {row["model"]: row for row in rows}
     assert float(by_model["falcon-rw-7b"]["fineweb-edu_cross_layer"]) == pytest.approx(
         0.17,
@@ -381,8 +411,15 @@ def test_table_5_context_rollout_adapts_dataset_column(tmp_path: Path) -> None:
         results_dir=results_dir,
         output_dir=single_out,
     )
-    single_rows = render_paper_outputs.read_csv(single_out / "tables" / "wasserstein_2048.csv")
-    assert list(single_rows[0]) == ["model", "attention_only", "fixed_half", "norm_shapley"]
+    single_rows = render_paper_outputs.read_csv(
+        single_out / "tables" / "wasserstein_2048.csv"
+    )
+    assert list(single_rows[0]) == [
+        "model",
+        "attention_only",
+        "fixed_half",
+        "norm_shapley",
+    ]
     assert float(single_rows[0]["norm_shapley"]) == pytest.approx(0.05, abs=1e-12)
 
     multi_cfg = render_paper_outputs.PaperRenderConfig(
@@ -397,7 +434,9 @@ def test_table_5_context_rollout_adapts_dataset_column(tmp_path: Path) -> None:
         results_dir=results_dir,
         output_dir=multi_out,
     )
-    multi_rows = render_paper_outputs.read_csv(multi_out / "tables" / "wasserstein_2048.csv")
+    multi_rows = render_paper_outputs.read_csv(
+        multi_out / "tables" / "wasserstein_2048.csv"
+    )
     assert list(multi_rows[0]) == [
         "model",
         "dataset",
@@ -482,15 +521,29 @@ def test_tables_6_and_9_append_exact_mean_row_and_skip_empty(tmp_path: Path) -> 
         output_dir=output_dir,
     )
 
-    blankout_rows = render_paper_outputs.read_csv(output_dir / "tables" / "blankout.csv")
-    assert [row["model"] for row in blankout_rows] == ["falcon-rw-7b", "qwen2.5-7b", "Mean"]
+    blankout_rows = render_paper_outputs.read_csv(
+        output_dir / "tables" / "blankout.csv"
+    )
+    assert [row["model"] for row in blankout_rows] == [
+        "falcon-rw-7b",
+        "qwen2.5-7b",
+        "Mean",
+    ]
     assert float(blankout_rows[-1]["attention_only"]) == pytest.approx(0.685, abs=1e-12)
     assert float(blankout_rows[-1]["fixed_half"]) == pytest.approx(0.655, abs=1e-12)
     assert float(blankout_rows[-1]["norm_shapley"]) == pytest.approx(0.09, abs=1e-12)
-    assert float(blankout_rows[-1]["blankout_vs_gradient"]) == pytest.approx(0.08, abs=1e-12)
+    assert float(blankout_rows[-1]["blankout_vs_gradient"]) == pytest.approx(
+        0.08, abs=1e-12
+    )
 
-    mixing_rows = render_paper_outputs.read_csv(output_dir / "tables" / "mixing_ablation.csv")
-    assert [row["model"] for row in mixing_rows] == ["falcon-rw-7b", "qwen2.5-7b", "Mean"]
+    mixing_rows = render_paper_outputs.read_csv(
+        output_dir / "tables" / "mixing_ablation.csv"
+    )
+    assert [row["model"] for row in mixing_rows] == [
+        "falcon-rw-7b",
+        "qwen2.5-7b",
+        "Mean",
+    ]
     assert float(mixing_rows[-1]["attention_only"]) == pytest.approx(0.645, abs=1e-12)
     assert float(mixing_rows[-1]["fixed_half"]) == pytest.approx(0.61, abs=1e-12)
     assert float(mixing_rows[-1]["relative_norm"]) == pytest.approx(0.24, abs=1e-12)
@@ -529,7 +582,12 @@ def test_tables_7_and_8_split_percentage_point_deltas_and_pivoted_stability(
                 "1.2": {"mean_kl": 0.02, "top1_unchanged_fraction": 0.93},
             },
         },
-        results_dir / "fineweb-edu" / "256" / "bloom-7b1" / "intervention" / "beta_results_metrics.json",
+        results_dir
+        / "fineweb-edu"
+        / "256"
+        / "bloom-7b1"
+        / "intervention"
+        / "beta_results_metrics.json",
     )
 
     render_paper_outputs.render_intervention_tables(
@@ -540,7 +598,9 @@ def test_tables_7_and_8_split_percentage_point_deltas_and_pivoted_stability(
 
     assert not (output_dir / "tables" / "intervention.csv").exists()
 
-    deltas = render_paper_outputs.read_csv(output_dir / "tables" / "intervention_deltas.csv")
+    deltas = render_paper_outputs.read_csv(
+        output_dir / "tables" / "intervention_deltas.csv"
+    )
     assert len(deltas) == 2
     assert float(deltas[0]["predicted_prefix"]) == pytest.approx(-1.21, abs=1e-12)
     assert float(deltas[0]["measured_prefix"]) == pytest.approx(-0.74, abs=1e-12)
@@ -551,7 +611,9 @@ def test_tables_7_and_8_split_percentage_point_deltas_and_pivoted_stability(
     assert float(deltas[1]["predicted_prefix"]) == pytest.approx(1.41, abs=1e-12)
     assert float(deltas[1]["predicted_recency"]) == pytest.approx(-7.47, abs=1e-12)
 
-    stability = render_paper_outputs.read_csv(output_dir / "tables" / "intervention_stability.csv")
+    stability = render_paper_outputs.read_csv(
+        output_dir / "tables" / "intervention_stability.csv"
+    )
     assert list(stability[0]) == [
         "model",
         "beta_0.8_kl",

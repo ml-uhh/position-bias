@@ -37,10 +37,18 @@ def evaluate_blankout_directory(
     """Compare saved raw blank-out and gradient scores against a rollout NPZ bundle on CPU."""
     result_path = blankout_dir / "blankout_profiles.npz"
     with np.load(result_path, allow_pickle=False) as saved_blankout:
-        braw: Float[np.ndarray, "samples sequence_length"] = np.asarray(saved_blankout["blankout_raw"], dtype=np.float64)
-        graw: Float[np.ndarray, "samples sequence_length"] = np.asarray(saved_blankout["probability_gradient_raw"], dtype=np.float64)
-        input_ids: Int[np.ndarray, "samples sequence_length"] = np.asarray(saved_blankout["input_ids"])
-        target_ids: Int[np.ndarray, " samples"] = np.asarray(saved_blankout["target_ids"])
+        braw: Float[np.ndarray, "samples sequence_length"] = np.asarray(
+            saved_blankout["blankout_raw"], dtype=np.float64
+        )
+        graw: Float[np.ndarray, "samples sequence_length"] = np.asarray(
+            saved_blankout["probability_gradient_raw"], dtype=np.float64
+        )
+        input_ids: Int[np.ndarray, "samples sequence_length"] = np.asarray(
+            saved_blankout["input_ids"]
+        )
+        target_ids: Int[np.ndarray, " samples"] = np.asarray(
+            saved_blankout["target_ids"]
+        )
 
     b: Float[np.ndarray, " sequence_length"] = normalize_profile(braw.mean(0))
     g: Float[np.ndarray, " sequence_length"] = normalize_profile(graw.mean(0))
@@ -76,7 +84,10 @@ def evaluate_blankout_directory(
     meta_path = blankout_dir / "run_meta.json"
     if meta_path.exists():
         metadata = read_provenance_metadata(meta_path)
-        updated_details = {**metadata.details, "rollout_profiles": str(rollout_profiles)}
+        updated_details = {
+            **metadata.details,
+            "rollout_profiles": str(rollout_profiles),
+        }
         write_provenance_metadata(
             meta_path,
             metadata=metadata.model_copy(update={"details": updated_details}),
@@ -110,7 +121,10 @@ def main(
     ] = None,
     blankout_dir: Annotated[
         Path | None,
-        typer.Option("--blankout-dir", help="Override directory containing blankout_profiles.npz."),
+        typer.Option(
+            "--blankout-dir",
+            help="Override directory containing blankout_profiles.npz.",
+        ),
     ] = None,
     rollout_profiles: Annotated[
         Path | None,

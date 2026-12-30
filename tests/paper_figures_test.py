@@ -64,10 +64,13 @@ def _write_rollout_artifacts(
         rollout_dir / "rollout_results.npz",
         allow_pickle=False,
         measured=np.array([0.04, 0.01, 0.01, 0.04], dtype=np.float64) * scale,
-        profile_attention_only=np.array([0.97, 0.01, 0.01, 0.01], dtype=np.float64) * scale,
+        profile_attention_only=np.array([0.97, 0.01, 0.01, 0.01], dtype=np.float64)
+        * scale,
         profile_fixed_half=np.array([0.60, 0.20, 0.10, 0.10], dtype=np.float64) * scale,
-        profile_relative_norm=np.array([0.30, 0.20, 0.20, 0.30], dtype=np.float64) * scale,
-        profile_norm_shapley=np.array([0.05, 0.01, 0.01, 0.03], dtype=np.float64) * scale,
+        profile_relative_norm=np.array([0.30, 0.20, 0.20, 0.30], dtype=np.float64)
+        * scale,
+        profile_norm_shapley=np.array([0.05, 0.01, 0.01, 0.03], dtype=np.float64)
+        * scale,
         lambda_norm_shapley=np.array([0.12, 0.24, 0.08], dtype=np.float64),
         lambda_ci95_norm_shapley=np.array([0.01, 0.02, 0.005], dtype=np.float64),
     )
@@ -182,7 +185,9 @@ def test_render_config_loads_and_validates_models() -> None:
         )
 
 
-def test_render_main_writes_tables_and_preserves_dotted_profile_filename(tmp_path: Path) -> None:
+def test_render_main_writes_tables_and_preserves_dotted_profile_filename(
+    tmp_path: Path,
+) -> None:
     """Default render CLI writes all eight CSV tables and preserves dotted model names."""
     results_dir = tmp_path / "results"
     output_dir = tmp_path / "paper_outputs"
@@ -227,7 +232,12 @@ def test_render_main_writes_tables_and_preserves_dotted_profile_filename(tmp_pat
         ],
     )
     atomic_write_csv(
-        results_dir / "fineweb-edu" / "256" / model / "monotonicity" / "monotonicity.csv",
+        results_dir
+        / "fineweb-edu"
+        / "256"
+        / model
+        / "monotonicity"
+        / "monotonicity.csv",
         [
             {
                 "layer": "all",
@@ -250,7 +260,12 @@ def test_render_main_writes_tables_and_preserves_dotted_profile_filename(tmp_pat
                 "1.2": {"mean_kl": 0.06, "top1_unchanged_fraction": 0.88},
             },
         },
-        results_dir / "fineweb-edu" / "256" / model / "intervention" / "beta_results_metrics.json",
+        results_dir
+        / "fineweb-edu"
+        / "256"
+        / model
+        / "intervention"
+        / "beta_results_metrics.json",
     )
 
     config_path = tmp_path / "render.yaml"
@@ -285,18 +300,32 @@ def test_render_main_writes_tables_and_preserves_dotted_profile_filename(tmp_pat
     assert main_rows[0]["model"] == model
     assert float(main_rows[0]["norm_shapley"]) == pytest.approx(0.11, abs=1e-12)
 
-    with (output_dir / "tables" / "wasserstein_256.csv").open(encoding="utf-8", newline="") as stream:
+    with (output_dir / "tables" / "wasserstein_256.csv").open(
+        encoding="utf-8", newline=""
+    ) as stream:
         rows = list(csv.DictReader(stream))
     assert len(rows) == 1
     assert rows[0]["model"] == model
     assert float(rows[0]["fineweb-edu_norm_shapley"]) == pytest.approx(0.11, abs=1e-12)
 
     intervention_path = (
-        results_dir / "fineweb-edu" / "256" / model / "intervention" / "beta_results_metrics.json"
+        results_dir
+        / "fineweb-edu"
+        / "256"
+        / model
+        / "intervention"
+        / "beta_results_metrics.json"
     )
-    assert json.loads(intervention_path.read_text(encoding="utf-8"))["stability"]["0.8"]["mean_kl"] == 0.05
+    assert (
+        json.loads(intervention_path.read_text(encoding="utf-8"))["stability"]["0.8"][
+            "mean_kl"
+        ]
+        == 0.05
+    )
 
-    assert (output_dir / "figures" / "profiles" / "qwen2.5-7b_fineweb-edu_256.pdf").exists()
+    assert (
+        output_dir / "figures" / "profiles" / "qwen2.5-7b_fineweb-edu_256.pdf"
+    ).exists()
     assert not (output_dir / "figures" / "profiles" / "qwen2.pdf").exists()
 
 
@@ -315,7 +344,9 @@ def test_render_config_validates_figure_rosters_and_families() -> None:
         ),
     }
 
-    with pytest.raises(pydantic.ValidationError, match="figure_1_models contains unknown model"):
+    with pytest.raises(
+        pydantic.ValidationError, match="figure_1_models contains unknown model"
+    ):
         render_paper_outputs.PaperRenderConfig(
             models=models,
             main_datasets=["fineweb-edu"],
@@ -324,7 +355,9 @@ def test_render_config_validates_figure_rosters_and_families() -> None:
             intervention_models=[],
         )
 
-    with pytest.raises(pydantic.ValidationError, match="figure_2_models requires alibi"):
+    with pytest.raises(
+        pydantic.ValidationError, match="figure_2_models requires alibi"
+    ):
         render_paper_outputs.PaperRenderConfig(
             models=models,
             main_datasets=["fineweb-edu"],
@@ -342,7 +375,9 @@ def test_render_config_validates_figure_rosters_and_families() -> None:
             intervention_models=[],
         )
 
-    with pytest.raises(pydantic.ValidationError, match="figure_6_alibi_models requires alibi"):
+    with pytest.raises(
+        pydantic.ValidationError, match="figure_6_alibi_models requires alibi"
+    ):
         render_paper_outputs.PaperRenderConfig(
             models=models,
             main_datasets=["fineweb-edu"],
@@ -351,7 +386,9 @@ def test_render_config_validates_figure_rosters_and_families() -> None:
             intervention_models=[],
         )
 
-    with pytest.raises(pydantic.ValidationError, match="figure_6_rope_models requires rope"):
+    with pytest.raises(
+        pydantic.ValidationError, match="figure_6_rope_models requires rope"
+    ):
         render_paper_outputs.PaperRenderConfig(
             models=models,
             main_datasets=["fineweb-edu"],
@@ -399,8 +436,12 @@ def test_build_profile_grid_uses_independent_y_axes_and_zero_based_positions() -
         text_labels = [item.get_text() for item in figure.texts]
         assert "falcon-rw-7b" in text_labels
         assert "qwen3-8b-base" in text_labels
-        assert any(label.startswith("(a) Attention-only rollout") for label in text_labels)
-        assert any(label.startswith("(d) Measured input token") for label in text_labels)
+        assert any(
+            label.startswith("(a) Attention-only rollout") for label in text_labels
+        )
+        assert any(
+            label.startswith("(d) Measured input token") for label in text_labels
+        )
     finally:
         plt.close(figure)
 
@@ -434,10 +475,15 @@ def test_build_lambda_grid_shares_unit_y_axis_and_consistent_colors() -> None:
         panel_colors: list[list[str]] = []
         for axis in figure.axes:
             assert axis.get_ylim() == pytest.approx((0.0, 1.0), abs=1e-12)
-            assert any(isinstance(collection, PolyCollection) for collection in axis.collections)
+            assert any(
+                isinstance(collection, PolyCollection)
+                for collection in axis.collections
+            )
             colors_here: list[str] = []
             for line in axis.lines:
-                np.testing.assert_array_equal(np.asarray(line.get_xdata()), np.arange(3))
+                np.testing.assert_array_equal(
+                    np.asarray(line.get_xdata()), np.arange(3)
+                )
                 colors_here.append(str(line.get_color()))
             panel_colors.append(colors_here)
         assert panel_colors[0] == panel_colors[1] == panel_colors[2]
@@ -466,7 +512,9 @@ def test_build_context_grid_preserves_model_order_and_independent_axes() -> None
     try:
         assert len(figure.axes) == 10
         for axis in figure.axes:
-            np.testing.assert_array_equal(np.asarray(axis.lines[0].get_xdata()), np.arange(4))
+            np.testing.assert_array_equal(
+                np.asarray(axis.lines[0].get_xdata()), np.arange(4)
+            )
             assert axis.get_ylabel() == "$\\hat{p}^{(T)}(j)$"
         assert figure.axes[3].get_ylim()[1] > 0.25
         assert figure.axes[0].get_ylim()[1] < 0.05
@@ -476,7 +524,8 @@ def test_build_context_grid_preserves_model_order_and_independent_axes() -> None
             *config.resolved_figure_6_rope_models,
         ]
         expected_captions = [
-            f"({chr(ord('a') + index)}) {model}" for index, model in enumerate(expected_models)
+            f"({chr(ord('a') + index)}) {model}"
+            for index, model in enumerate(expected_models)
         ]
         assert captions == expected_captions
     finally:
@@ -526,7 +575,9 @@ def test_render_main_emits_all_six_paper_figures_and_handles_partial_subsets(
         assert fig_path.stat().st_size > 0
     for model in config.models:
         for dataset in config.main_datasets:
-            profile_path = full_output / "figures" / "profiles" / f"{model}_{dataset}_256.pdf"
+            profile_path = (
+                full_output / "figures" / "profiles" / f"{model}_{dataset}_256.pdf"
+            )
             assert profile_path.is_file()
 
     partial_results = tmp_path / "partial_results"
@@ -547,4 +598,6 @@ def test_render_main_emits_all_six_paper_figures_and_handles_partial_subsets(
     assert not (partial_output / "figures" / "figure_2_alibi_profiles.pdf").exists()
     assert not (partial_output / "figures" / "figure_3_rope_profiles.pdf").exists()
     assert not (partial_output / "figures" / "figure_5_rope_lambda.pdf").exists()
-    assert not (partial_output / "figures" / "figure_6_wikipedia_2048_profiles.pdf").exists()
+    assert not (
+        partial_output / "figures" / "figure_6_wikipedia_2048_profiles.pdf"
+    ).exists()

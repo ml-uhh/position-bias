@@ -31,11 +31,13 @@ def project_values_by_head(
     _output_dimension, input_dimension = module.o_proj.weight.shape
     if input_dimension != head_count * head_dimension:
         raise ValueError("Output projection shape does not match the captured heads")
-    head_projection_weights: Float[torch.Tensor, "hidden heads head_dim"] = einops.rearrange(
-        module.o_proj.weight,
-        "hidden (heads head_dim) -> hidden heads head_dim",
-        heads=head_count,
-        head_dim=head_dimension,
+    head_projection_weights: Float[torch.Tensor, "hidden heads head_dim"] = (
+        einops.rearrange(
+            module.o_proj.weight,
+            "hidden (heads head_dim) -> hidden heads head_dim",
+            heads=head_count,
+            head_dim=head_dimension,
+        )
     )
     return einops.einsum(
         value_states,
@@ -98,9 +100,11 @@ def value_source_removal_scores(
         raise RuntimeError("Source-projection state was not captured")
     batch_size, _, query_count, key_count = attention_probs.shape
     # Linearity of W_O lets us project each head-value vector once and weight the projected vectors by attention probabilities.
-    projected_values: Float[torch.Tensor, "batch heads key hidden"] = project_values_by_head(
-        module,
-        value_states,
+    projected_values: Float[torch.Tensor, "batch heads key hidden"] = (
+        project_values_by_head(
+            module,
+            value_states,
+        )
     )
     results: list[Float[torch.Tensor, "batch query key"]] = [
         torch.empty(
@@ -120,10 +124,12 @@ def value_source_removal_scores(
             query_start:query_stop,
             :,
         ]
-        projected_sources: Float[torch.Tensor, "batch chunk key hidden"] = einops.einsum(
-            probabilities,
-            projected_values,
-            "batch heads chunk key, batch heads key hidden -> batch chunk key hidden",
+        projected_sources: Float[torch.Tensor, "batch chunk key hidden"] = (
+            einops.einsum(
+                probabilities,
+                projected_values,
+                "batch heads chunk key, batch heads key hidden -> batch chunk key hidden",
+            )
         )
         local_queries: Int[torch.Tensor, " chunk"] = torch.arange(
             query_stop - query_start,
@@ -140,7 +146,9 @@ def value_source_removal_scores(
             strict=True,
         ):
             if diagonal_addition is None:
-                contribution: Float[torch.Tensor, "batch chunk key hidden"] = projected_sources
+                contribution: Float[torch.Tensor, "batch chunk key hidden"] = (
+                    projected_sources
+                )
             else:
                 contribution = projected_sources.clone()
                 contribution[:, local_queries, global_queries] += diagonal_addition[
@@ -151,16 +159,23 @@ def value_source_removal_scores(
                 :,
                 query_start:query_stop,
             ].float()
-            target_norm: Float[torch.Tensor, "batch chunk 1"] = torch.linalg.vector_norm(
-                target_chunk,
-                ord=1,
-                dim=-1,
-                keepdim=True,
+            target_norm: Float[torch.Tensor, "batch chunk 1"] = (
+                torch.linalg.vector_norm(
+                    target_chunk,
+                    ord=1,
+                    dim=-1,
+                    keepdim=True,
+                )
             )
-            removed_norm: Float[torch.Tensor, "batch chunk key"] = torch.linalg.vector_norm(
-                einops.rearrange(target_chunk, "batch chunk hidden -> batch chunk 1 hidden") - contribution.float(),
-                ord=1,
-                dim=-1,
+            removed_norm: Float[torch.Tensor, "batch chunk key"] = (
+                torch.linalg.vector_norm(
+                    einops.rearrange(
+                        target_chunk, "batch chunk hidden -> batch chunk 1 hidden"
+                    )
+                    - contribution.float(),
+                    ord=1,
+                    dim=-1,
+                )
             )
             result[:, query_start:query_stop] = (target_norm - removed_norm).clamp_min(
                 0.0,

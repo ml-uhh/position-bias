@@ -24,7 +24,9 @@ def shapley_lambdas_from_statistics(
     sum_norm: Float[np.ndarray, ...] = np.sqrt(np.maximum(sum_sq, 0.0))
     numerator: Float[np.ndarray, ...] = sum_norm + beta * a_norm - r_norm
     safe_denom: Float[np.ndarray, ...] = np.where(sum_norm > 0.0, 2.0 * sum_norm, 1.0)
-    coefficient: Float[np.ndarray, ...] = np.where(sum_norm > 0.0, numerator / safe_denom, 0.5)
+    coefficient: Float[np.ndarray, ...] = np.where(
+        sum_norm > 0.0, numerator / safe_denom, 0.5
+    )
     return np.clip(coefficient, 0.0, 1.0)
 
 
@@ -33,8 +35,14 @@ def mean_shapley_schedule(
     beta: float,
 ) -> list[float]:
     """Average per-prompt norm-Shapley coefficients within each layer."""
-    stats: Float[np.ndarray, "prompts layers 3"] = np.asarray(statistics, dtype=np.float64)
+    stats: Float[np.ndarray, "prompts layers 3"] = np.asarray(
+        statistics, dtype=np.float64
+    )
     if stats.ndim != 3:
-        raise ValueError(f"Expected [prompts, layers, 3] statistics, got {stats.shape}.")
-    layer_means: Float[np.ndarray, " layers"] = shapley_lambdas_from_statistics(stats, beta).mean(axis=0)
+        raise ValueError(
+            f"Expected [prompts, layers, 3] statistics, got {stats.shape}."
+        )
+    layer_means: Float[np.ndarray, " layers"] = shapley_lambdas_from_statistics(
+        stats, beta
+    ).mean(axis=0)
     return [float(value) for value in layer_means]

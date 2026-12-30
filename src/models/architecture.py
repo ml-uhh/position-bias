@@ -39,7 +39,9 @@ if TYPE_CHECKING:
     from src.util.configs import EvalConfig
 
 AlibiAttentionModule = BloomAttention | FalconAttention | MptAttention
-RopeAttentionWrapper = Qwen2AttentionWrapper | Qwen3AttentionWrapper | SmolLM3AttentionWrapper
+RopeAttentionWrapper = (
+    Qwen2AttentionWrapper | Qwen3AttentionWrapper | SmolLM3AttentionWrapper
+)
 
 
 def _collect_layers[BlockT: nn.Module](

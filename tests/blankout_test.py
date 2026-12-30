@@ -90,7 +90,9 @@ def _setup_blankout_fixture(
         }
         for i in range(4)
     ]
-    monkeypatch.setattr(empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object()))
+    monkeypatch.setattr(
+        empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object())
+    )
     monkeypatch.setattr(
         "src.util.execution.load_wrapped_dataset",
         lambda _cfg, **_kw: list(samples),
@@ -143,8 +145,14 @@ def test_blankout_batching_fixed_target_and_manual_scores() -> None:
 
 def test_normalized_wasserstein_extremes() -> None:
     """Verify normalized W1 endpoints on delta distributions."""
-    assert normalized_wasserstein_1(np.array([1.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.0])) == 1.0
-    assert normalized_wasserstein_1(np.array([0.0, 1.0, 0.0]), np.array([0.0, 2.0, 0.0])) == 0.0
+    assert (
+        normalized_wasserstein_1(np.array([1.0, 0.0, 0.0]), np.array([0.0, 0.0, 1.0]))
+        == 1.0
+    )
+    assert (
+        normalized_wasserstein_1(np.array([0.0, 1.0, 0.0]), np.array([0.0, 2.0, 0.0]))
+        == 0.0
+    )
 
 
 def test_paper_rollout_profiles_parses_unified_bundle() -> None:
@@ -174,7 +182,9 @@ def test_measure_blankout_uninterrupted(
 ) -> None:
     """Verify uninterrupted blank-out outputs, profiles, metrics, and manifest."""
     eval_cfg, _rollout_npz = _setup_blankout_fixture(tmp_path, monkeypatch)
-    assert empirical_main.run_empirical(eval_cfg, seed=42, checkpoint_every=2, no_resume=False)
+    assert empirical_main.run_empirical(
+        eval_cfg, seed=42, checkpoint_every=2, no_resume=False
+    )
     full_dir = eval_cfg.save_path / "blankout"
 
     with np.load(full_dir / "blankout_profiles.npz", allow_pickle=False) as full_npz:
@@ -227,7 +237,9 @@ def test_measure_blankout_resume(
 ) -> None:
     """Verify blank-out output parity between uninterrupted and resumed runs."""
     eval_cfg, rollout_npz = _setup_blankout_fixture(tmp_path, monkeypatch)
-    assert empirical_main.run_empirical(eval_cfg, seed=42, checkpoint_every=2, no_resume=False)
+    assert empirical_main.run_empirical(
+        eval_cfg, seed=42, checkpoint_every=2, no_resume=False
+    )
     full_dir = eval_cfg.save_path / "blankout"
 
     resume_root = tmp_path / "resume"
@@ -241,14 +253,20 @@ def test_measure_blankout_resume(
             ),
         },
     )
-    assert empirical_main.run_empirical(partial_cfg, seed=42, checkpoint_every=1, no_resume=False)
+    assert empirical_main.run_empirical(
+        partial_cfg, seed=42, checkpoint_every=1, no_resume=False
+    )
     resume_dir = resume_root / "blankout"
     meta_path = resume_dir / "run_meta.json"
     partial_meta = read_provenance_metadata(meta_path)
-    write_provenance_metadata(meta_path, metadata=partial_meta.model_copy(update={"completed": False}))
+    write_provenance_metadata(
+        meta_path, metadata=partial_meta.model_copy(update={"completed": False})
+    )
 
     complete_cfg = eval_cfg.model_copy(update={"save_path": resume_root})
-    assert empirical_main.run_empirical(complete_cfg, seed=42, checkpoint_every=2, no_resume=False)
+    assert empirical_main.run_empirical(
+        complete_cfg, seed=42, checkpoint_every=2, no_resume=False
+    )
 
     with (
         np.load(full_dir / "blankout_profiles.npz", allow_pickle=False) as full_npz,
@@ -281,7 +299,9 @@ def test_blankout_two_stage_measure_then_cpu_evaluate(
 ) -> None:
     """Verify two-stage GPU measure (default save_path/blankout) -> 1-arg CPU evaluate parity."""
     eval_cfg, rollout_npz = _setup_blankout_fixture(tmp_path, monkeypatch)
-    assert empirical_main.run_empirical(eval_cfg, seed=42, checkpoint_every=2, no_resume=False)
+    assert empirical_main.run_empirical(
+        eval_cfg, seed=42, checkpoint_every=2, no_resume=False
+    )
     oneshot_dir = eval_cfg.save_path / "blankout"
 
     run_dir = tmp_path / "run_dir"

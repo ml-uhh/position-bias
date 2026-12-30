@@ -56,7 +56,9 @@ def test_output_probability_attribution_and_resume(
     )
     embeds = model.get_input_embeddings()(input_ids).detach()
     embeds.requires_grad = True
-    logits = model(inputs_embeds=embeds, attention_mask=attention_mask, use_cache=False).logits
+    logits = model(
+        inputs_embeds=embeds, attention_mask=attention_mask, use_cache=False
+    ).logits
     manual_prob = torch.softmax(logits[:, -1, :].float(), dim=-1).max(dim=-1).values
     manual_grad = torch.autograd.grad(manual_prob.sum(), embeds)[0]
     manual_attr = manual_grad.float().norm(dim=-1)
@@ -112,7 +114,9 @@ def test_output_probability_attribution_and_resume(
         assert not (default_dir / "output_prob_input_grad_l2_mean.csv").exists()
         assert not (default_dir / "output_attribution_checkpoint.pt").exists()
 
-        class InterruptAfterFirst(torch.utils.data.IterableDataset[dict[str, torch.Tensor]]):
+        class InterruptAfterFirst(
+            torch.utils.data.IterableDataset[dict[str, torch.Tensor]]
+        ):
             def __init__(self, items: list[dict[str, torch.Tensor]]) -> None:
                 super().__init__()
                 self._items = items
@@ -124,7 +128,9 @@ def test_output_probability_attribution_and_resume(
                         handler = signal.getsignal(signal.SIGINT)
                         assert callable(handler)
                         assert not isinstance(handler, int)
-                        cast("Callable[[int, FrameType | None], object]", handler)(signal.SIGINT, None)
+                        cast("Callable[[int, FrameType | None], object]", handler)(
+                            signal.SIGINT, None
+                        )
                     yield item
 
         resume_cfg = eval_cfg.model_copy(update={"save_path": tmp_path / "resume"})
@@ -187,6 +193,7 @@ def test_load_causal_lm_and_wrapped_dataset_offline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Verify load_causal_lm options and load_wrapped_dataset offline with mocked HF calls."""
+
     class _StubTokenizer:
         eos_token = "<eos>"
         pad_token: str | None = None
@@ -242,7 +249,9 @@ def test_load_causal_lm_and_wrapped_dataset_offline(
     assert loaded_model.config.use_cache is False
     assert model_calls[-1]["dtype"] is torch.bfloat16
     assert model_calls[-1]["attn_implementation"] == "eager"
-    assert isinstance(cast("Any", loaded_model).model.layers[0].self_attn, Qwen2AttentionWrapper)
+    assert isinstance(
+        cast("Any", loaded_model).model.layers[0].self_attn, Qwen2AttentionWrapper
+    )
 
     wrapped = load_wrapped_dataset(cfg, tokenizer=loaded_tok)
     item = next(iter(wrapped))

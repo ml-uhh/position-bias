@@ -44,8 +44,22 @@ unsound-assignment = "ignore"
 unsound-return = "ignore"
 
 [tool.pytest.ini_options]
-pythonpath = ["."]
-addopts = "-p no:cacheprovider"
+testpaths = ["tests"]
+pythonpath = [".", "src"]
+python_files = "*_test.py"
+python_classes = "Test*"
+python_functions = "test_*"
+addopts = [
+    "-v",
+    "--strict-markers",
+    "-p",
+    "no:cacheprovider",
+    "-m",
+    "not slow",
+]
+markers = [
+    "slow: tests that take minutes and run only on request, with -m slow, or together with everything else with -m ''",
+]
 
 [tool.ruff.lint]
 select = ["ALL"]
@@ -81,7 +95,7 @@ allow-magic-value-types = ["str", "bytes", "int"]
 
 [tool.ruff.lint.per-file-ignores]
 "*.ipynb" = ["T201"]
-"tests/*" = ["INP001", "PLR2004", "S105"]
+"tests/**" = ["ARG005", "D", "INP001", "PLR2004", "S105", "SLF001"]
 
 [tool.ruff.lint.isort]
 known-third-party = [

@@ -31,10 +31,13 @@ def _write_rollout_archive(rollout_dir: Path, *, scale: float) -> None:
         rollout_dir / "rollout_results.npz",
         allow_pickle=False,
         measured=np.array([0.04, 0.01, 0.01, 0.04], dtype=np.float64) * scale,
-        profile_attention_only=np.array([0.97, 0.01, 0.01, 0.01], dtype=np.float64) * scale,
+        profile_attention_only=np.array([0.97, 0.01, 0.01, 0.01], dtype=np.float64)
+        * scale,
         profile_fixed_half=np.array([0.60, 0.20, 0.10, 0.10], dtype=np.float64) * scale,
-        profile_relative_norm=np.array([0.30, 0.20, 0.20, 0.30], dtype=np.float64) * scale,
-        profile_norm_shapley=np.array([0.05, 0.01, 0.01, 0.03], dtype=np.float64) * scale,
+        profile_relative_norm=np.array([0.30, 0.20, 0.20, 0.30], dtype=np.float64)
+        * scale,
+        profile_norm_shapley=np.array([0.05, 0.01, 0.01, 0.03], dtype=np.float64)
+        * scale,
         lambda_norm_shapley=np.array([0.12, 0.24, 0.08], dtype=np.float64),
         lambda_ci95_norm_shapley=np.array([0.01, 0.02, 0.005], dtype=np.float64),
     )
@@ -68,7 +71,9 @@ def _build_test_render_config(
 
 def test_render_config_resolves_representative_alibi_and_rope_models() -> None:
     """Verify that config/render.yaml identifies Falcon-RW-7B and Qwen3-8B-Base on FineWeb-Edu."""
-    config = load_config(Path("config/render.yaml"), render_paper_outputs.PaperRenderConfig)
+    config = load_config(
+        Path("config/render.yaml"), render_paper_outputs.PaperRenderConfig
+    )
     assert config.resolved_figure_1_models == ("falcon-rw-7b", "qwen3-8b-base")
     assert [config.models[name].family for name in config.resolved_figure_1_models] == [
         "alibi",
@@ -146,7 +151,9 @@ def test_build_readme_profile_figure_geometry_and_validation() -> None:
         )
 
 
-def test_render_readme_figures_writes_eight_panels_and_skips_missing(tmp_path: Path) -> None:
+def test_render_readme_figures_writes_eight_panels_and_skips_missing(
+    tmp_path: Path,
+) -> None:
     """Verify that render_readme_figures exports available family panels and returns empty when datasets are empty."""
     results_dir = tmp_path / "results"
     output_dir = tmp_path / "readme_out"
@@ -163,7 +170,9 @@ def test_render_readme_figures_writes_eight_panels_and_skips_missing(tmp_path: P
         results_dir=results_dir,
         output_dir=output_dir,
     )
-    assert [path.name for path in partial_written] == list(EXPECTED_README_FILENAMES[:4])
+    assert [path.name for path in partial_written] == list(
+        EXPECTED_README_FILENAMES[:4]
+    )
 
     _write_rollout_archive(
         results_dir / "fineweb-edu" / "256" / "qwen3-8b-base" / "rollout", scale=2.0
@@ -177,7 +186,9 @@ def test_render_readme_figures_writes_eight_panels_and_skips_missing(tmp_path: P
     for path in all_written:
         assert path.read_bytes()[: len(PNG_SIGNATURE)] == PNG_SIGNATURE
 
-    empty_config = _build_test_render_config(main_datasets=[], logging_config=LoggingConfig())
+    empty_config = _build_test_render_config(
+        main_datasets=[], logging_config=LoggingConfig()
+    )
     assert (
         render_paper_outputs.render_readme_figures(
             config=empty_config,
@@ -220,11 +231,17 @@ def test_render_readme_figures_cli_entrypoint(tmp_path: Path) -> None:
     LoggerWrapper.reset()
 
     for filename in EXPECTED_README_FILENAMES:
-        assert (output_dir / filename).read_bytes()[: len(PNG_SIGNATURE)] == PNG_SIGNATURE
+        assert (output_dir / filename).read_bytes()[
+            : len(PNG_SIGNATURE)
+        ] == PNG_SIGNATURE
 
-    records = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
+    records = [
+        json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()
+    ]
     matching = [
-        record for record in records if record["event"] == "Rendered README profile figures"
+        record
+        for record in records
+        if record["event"] == "Rendered README profile figures"
     ]
     assert matching
     assert matching[0]["count"] == 8

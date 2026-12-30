@@ -86,7 +86,9 @@ def _tiny_models() -> list[tuple[str, Callable[[], torch.nn.Module]]]:
     ]
 
 
-def _make_qwen2_factory() -> tuple[Callable[[], Qwen2ForCausalLM], dict[str, torch.Tensor]]:
+def _make_qwen2_factory() -> tuple[
+    Callable[[], Qwen2ForCausalLM], dict[str, torch.Tensor]
+]:
     torch.manual_seed(11)
     cfg = Qwen2Config(
         vocab_size=32,
@@ -132,7 +134,9 @@ def test_wrap_attention_layers_preserves_logits() -> None:
                 input_ids=input_ids, attention_mask=attention_mask, use_cache=False
             ).logits
 
-        torch.testing.assert_close(wrapped_logits, expected_logits, atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(
+            wrapped_logits, expected_logits, atol=1e-5, rtol=1e-5
+        )
 
         _blocks, wrappers = source_attention_wrappers(model)
         assert len(wrappers) == 2
@@ -152,7 +156,9 @@ def test_rope_two_stage_forward_resume_and_cpu_rollout(  # noqa: C901, PLR0915
         sequence_length=seq_len,
         save_path=tmp_path / "paper_run",
         hf_model_config=HFModelConfig(model_id="tiny/qwen2"),
-        forward_config=ForwardMeasurementConfig(mode="rope_transport", query_chunk_size=2),
+        forward_config=ForwardMeasurementConfig(
+            mode="rope_transport", query_chunk_size=2
+        ),
     )
     measured_path = tmp_path / "measured.npy"
     np.save(measured_path, np.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], dtype=np.float64))
@@ -223,7 +229,12 @@ def test_rope_two_stage_forward_resume_and_cpu_rollout(  # noqa: C901, PLR0915
             paper_arrays = {key: paper_npz[key].copy() for key in paper_npz.files}
         assert int(paper_arrays["sample_count"]) == 3
         for agg in ("joint", "input_average", "mean_field"):
-            for variant in ("attention_only", "fixed_half", "relative_norm", "norm_shapley"):
+            for variant in (
+                "attention_only",
+                "fixed_half",
+                "relative_norm",
+                "norm_shapley",
+            ):
                 profile = paper_arrays[f"profile_{agg}_{variant}"]
                 assert np.all(np.isfinite(profile))
                 assert np.all(profile >= 0.0)
@@ -239,7 +250,9 @@ def test_rope_two_stage_forward_resume_and_cpu_rollout(  # noqa: C901, PLR0915
             np.asarray(fwd_arrays["mean_transport_kernel"], dtype=np.float64),
             lambdas=np.asarray(paper_arrays["lambda_norm_shapley"], dtype=np.float64),
         )
-        assert np.allclose(paper_arrays["profile_norm_shapley"], expected_sep_adaptive, atol=1e-12)
+        assert np.allclose(
+            paper_arrays["profile_norm_shapley"], expected_sep_adaptive, atol=1e-12
+        )
 
         with (paper_dir / "metrics.csv").open(encoding="utf-8", newline="") as stream:
             assert len(list(csv.DictReader(stream))) == 12
@@ -249,7 +262,9 @@ def test_rope_two_stage_forward_resume_and_cpu_rollout(  # noqa: C901, PLR0915
         assert not (paper_dir / "profile_comparison.png").exists()
         assert not (paper_dir / "lambda_schedule.png").exists()
 
-        with (paper_dir / "approximation_metrics.csv").open(encoding="utf-8", newline="") as stream:
+        with (paper_dir / "approximation_metrics.csv").open(
+            encoding="utf-8", newline=""
+        ) as stream:
             approx_rows = list(csv.DictReader(stream))
         assert len(approx_rows) == 4
         mono_csv = tmp_path / "monotonicity.csv"
@@ -271,7 +286,9 @@ def test_rope_two_stage_forward_resume_and_cpu_rollout(  # noqa: C901, PLR0915
         assert len(blankout_rows) == 5
 
         # 3. Checkpoint resume parity: interrupt after batch 1, then resume
-        class InterruptAfterFirst(torch.utils.data.IterableDataset[dict[str, torch.Tensor]]):
+        class InterruptAfterFirst(
+            torch.utils.data.IterableDataset[dict[str, torch.Tensor]]
+        ):
             def __init__(self, items: list[dict[str, torch.Tensor]]) -> None:
                 super().__init__()
                 self._items = items
@@ -283,7 +300,9 @@ def test_rope_two_stage_forward_resume_and_cpu_rollout(  # noqa: C901, PLR0915
                         handler = signal.getsignal(signal.SIGINT)
                         assert callable(handler)
                         assert not isinstance(handler, int)
-                        cast("Callable[[int, FrameType | None], object]", handler)(signal.SIGINT, None)
+                        cast("Callable[[int, FrameType | None], object]", handler)(
+                            signal.SIGINT, None
+                        )
                     yield item
 
         resume_cfg = paper_cfg.model_copy(update={"save_path": tmp_path / "resume_run"})
@@ -356,7 +375,9 @@ def test_rope_two_stage_forward_resume_and_cpu_rollout(  # noqa: C901, PLR0915
             arch_model.config.use_cache = False
             wrap_attention_layers(arch_model)
             monkeypatch.setattr(
-                empirical_main, "load_causal_lm", lambda _cfg, m=arch_model, **_kw: (m, object())
+                empirical_main,
+                "load_causal_lm",
+                lambda _cfg, m=arch_model, **_kw: (m, object()),
             )
             arch_cfg = paper_cfg.model_copy(
                 update={
@@ -426,12 +447,16 @@ def test_gqa_wrappers_and_source_removal_scores() -> None:
         torch.manual_seed(19)
         model: Any = builder().eval()
         with torch.inference_mode():
-            ref = model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False).logits
+            ref = model(
+                input_ids=input_ids, attention_mask=attention_mask, use_cache=False
+            ).logits
         wrap_attention_layers(model)
         for layer in model.model.layers:
             layer.self_attn.capture_source_projection_state = True
         with torch.inference_mode():
-            got = model(input_ids=input_ids, attention_mask=attention_mask, use_cache=False).logits
+            got = model(
+                input_ids=input_ids, attention_mask=attention_mask, use_cache=False
+            ).logits
             wrapper = model.model.layers[0].self_attn
             (scores,) = wrapper.value_source_removal_scores(
                 [(None, torch.randn(1, seq_len, 32))],
@@ -466,9 +491,12 @@ def test_row_normalize_with_identity_and_load_eager_model(
         return Qwen2ForCausalLM(factory().config).eval()
 
     monkeypatch.setattr(
-        "src.models.architecture.AutoTokenizer.from_pretrained", lambda *_a, **_k: _StubTokenizer()
+        "src.models.architecture.AutoTokenizer.from_pretrained",
+        lambda *_a, **_k: _StubTokenizer(),
     )
-    monkeypatch.setattr("src.models.architecture.AutoModelForCausalLM.from_pretrained", fake_model)
+    monkeypatch.setattr(
+        "src.models.architecture.AutoModelForCausalLM.from_pretrained", fake_model
+    )
     cfg = EvalConfig(
         batch_size=1,
         num_batches=1,
@@ -485,7 +513,9 @@ def test_row_normalize_with_identity_and_load_eager_model(
     assert captured["attn_implementation"] == "eager"
     assert captured["dtype"] is torch.bfloat16
     assert model.config.use_cache is False
-    assert hasattr(cast("Any", model).model.layers[0].self_attn, "capture_source_projection_state")
+    assert hasattr(
+        cast("Any", model).model.layers[0].self_attn, "capture_source_projection_state"
+    )
 
 
 def test_rope_rollout_config_and_mismatch_guards(
@@ -502,7 +532,9 @@ def test_rope_rollout_config_and_mismatch_guards(
         sequence_length=seq_len,
         save_path=run_dir,
         hf_model_config=HFModelConfig(model_id="tiny/qwen2"),
-        forward_config=ForwardMeasurementConfig(mode="rope_transport", query_chunk_size=2),
+        forward_config=ForwardMeasurementConfig(
+            mode="rope_transport", query_chunk_size=2
+        ),
     )
     eval_path = tmp_path / "eval.yaml"
     measured_path = run_dir / "attribution" / "output_prob_input_grad_l2_mean.npy"
@@ -563,7 +595,9 @@ def test_rope_rollout_config_and_mismatch_guards(
         rollout_cli.evaluate_command(rollout_config=bad_len_path, run_dir=run_dir)
 
     bad_model_path = tmp_path / "bad_model.yaml"
-    save_config(bad_model_path, rollout_cfg.model_copy(update={"model_id": "other/model"}))
+    save_config(
+        bad_model_path, rollout_cfg.model_copy(update={"model_id": "other/model"})
+    )
     with pytest.raises(ValueError, match="model IDs differ"):
         rollout_cli.evaluate_command(rollout_config=bad_model_path, run_dir=run_dir)
 

@@ -68,7 +68,10 @@ class DatasetWrapper(IterableDataset[dict[str, Int[torch.Tensor, " sequence_leng
                         return_tensors="pt",
                     )
                     if tokenized["input_ids"].shape[-1] == self.seq_length:
-                        yield {k: rearrange(v, "1 ... -> ...") for k, v in tokenized.items()}
+                        yield {
+                            k: rearrange(v, "1 ... -> ...")
+                            for k, v in tokenized.items()
+                        }
 
                 except StopIteration:
                     break

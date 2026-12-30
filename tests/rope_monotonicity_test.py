@@ -169,7 +169,9 @@ def test_rope_kernel_only_matches_transport_and_monotonicity(
     items = _sample_items()
     run_dir = tmp_path / "results" / "fineweb-edu" / "256" / arch_name
 
-    monkeypatch.setattr(empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object()))
+    monkeypatch.setattr(
+        empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object())
+    )
     monkeypatch.setattr(
         "src.util.execution.load_wrapped_dataset",
         lambda _cfg, **_kw: list(items),
@@ -181,7 +183,9 @@ def test_rope_kernel_only_matches_transport_and_monotonicity(
         sequence_length=6,
         save_path=run_dir,
         hf_model_config=HFModelConfig(model_id=f"tiny/{arch_name}"),
-        forward_config=ForwardMeasurementConfig(mode="rope_transport", query_chunk_size=2),
+        forward_config=ForwardMeasurementConfig(
+            mode="rope_transport", query_chunk_size=2
+        ),
     )
     kernel_cfg = EvalConfig(
         batch_size=1,
@@ -189,11 +193,17 @@ def test_rope_kernel_only_matches_transport_and_monotonicity(
         sequence_length=6,
         save_path=run_dir / "monotonicity",
         hf_model_config=HFModelConfig(model_id=f"tiny/{arch_name}"),
-        forward_config=ForwardMeasurementConfig(mode="rope_kernel_only", query_chunk_size=2),
+        forward_config=ForwardMeasurementConfig(
+            mode="rope_kernel_only", query_chunk_size=2
+        ),
     )
 
-    assert empirical_main.run_empirical(transport_cfg, seed=42, checkpoint_every=0, no_resume=True)
-    assert empirical_main.run_empirical(kernel_cfg, seed=42, checkpoint_every=0, no_resume=True)
+    assert empirical_main.run_empirical(
+        transport_cfg, seed=42, checkpoint_every=0, no_resume=True
+    )
+    assert empirical_main.run_empirical(
+        kernel_cfg, seed=42, checkpoint_every=0, no_resume=True
+    )
 
     kernel_forward_dir = run_dir / "monotonicity" / "forward"
     kernel_stats_path = kernel_forward_dir / "forward_stats.npz"
@@ -204,7 +214,9 @@ def test_rope_kernel_only_matches_transport_and_monotonicity(
     assert meta.details["mode"] == "rope_kernel_only"
 
     with (
-        np.load(run_dir / "forward" / "forward_stats.npz", allow_pickle=False) as transport_npz,
+        np.load(
+            run_dir / "forward" / "forward_stats.npz", allow_pickle=False
+        ) as transport_npz,
         np.load(kernel_stats_path, allow_pickle=False) as kernel_npz,
     ):
         assert set(kernel_npz.files) == EXPECTED_KERNEL_ONLY_KEYS
@@ -234,7 +246,9 @@ def test_rope_kernel_only_matches_transport_and_monotonicity(
         "threshold_unconditional_mean",
         "max_gap",
     ):
-        assert np.isclose(float(aggregate[key]), float(expected[key]), atol=1e-12, rtol=0.0)
+        assert np.isclose(
+            float(aggregate[key]), float(expected[key]), atol=1e-12, rtol=0.0
+        )
 
 
 def test_rope_kernel_only_checkpoint_resume_parity(
@@ -250,11 +264,17 @@ def test_rope_kernel_only_checkpoint_resume_parity(
         sequence_length=6,
         save_path=tmp_path / "full" / "monotonicity",
         hf_model_config=HFModelConfig(model_id="tiny/qwen2"),
-        forward_config=ForwardMeasurementConfig(mode="rope_kernel_only", query_chunk_size=2),
+        forward_config=ForwardMeasurementConfig(
+            mode="rope_kernel_only", query_chunk_size=2
+        ),
     )
-    resume_cfg = full_cfg.model_copy(update={"save_path": tmp_path / "resume" / "monotonicity"})
+    resume_cfg = full_cfg.model_copy(
+        update={"save_path": tmp_path / "resume" / "monotonicity"}
+    )
 
-    class _InterruptAfterFirst(torch.utils.data.IterableDataset[dict[str, torch.Tensor]]):
+    class _InterruptAfterFirst(
+        torch.utils.data.IterableDataset[dict[str, torch.Tensor]]
+    ):
         def __init__(self, dataset_items: list[dict[str, torch.Tensor]]) -> None:
             super().__init__()
             self._items = dataset_items
@@ -266,18 +286,24 @@ def test_rope_kernel_only_checkpoint_resume_parity(
                     handler = signal.getsignal(signal.SIGINT)
                     assert callable(handler)
                     assert not isinstance(handler, int)
-                    cast("Callable[[int, FrameType | None], object]", handler)(signal.SIGINT, None)
+                    cast("Callable[[int, FrameType | None], object]", handler)(
+                        signal.SIGINT, None
+                    )
                 yield item
 
     orig_sigint = signal.getsignal(signal.SIGINT)
     orig_sigterm = signal.getsignal(signal.SIGTERM)
     try:
-        monkeypatch.setattr(empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object()))
+        monkeypatch.setattr(
+            empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object())
+        )
         monkeypatch.setattr(
             "src.util.execution.load_wrapped_dataset",
             lambda _cfg, **_kw: list(items),
         )
-        assert empirical_main.run_empirical(full_cfg, seed=42, checkpoint_every=1, no_resume=True)
+        assert empirical_main.run_empirical(
+            full_cfg, seed=42, checkpoint_every=1, no_resume=True
+        )
 
         monkeypatch.setattr(
             "src.util.execution.load_wrapped_dataset",
@@ -307,7 +333,9 @@ def test_rope_kernel_only_checkpoint_resume_parity(
         assert signal.getsignal(signal.SIGTERM) is orig_sigterm
 
     with (
-        np.load(full_cfg.save_path / "forward" / "forward_stats.npz", allow_pickle=False) as full_npz,
+        np.load(
+            full_cfg.save_path / "forward" / "forward_stats.npz", allow_pickle=False
+        ) as full_npz,
         np.load(
             resume_cfg.save_path / "forward" / "forward_stats.npz",
             allow_pickle=False,
@@ -330,7 +358,12 @@ def test_render_monotonicity_table_reads_canonical_path(tmp_path: Path) -> None:
         ("qwen2.5-7b", 0.0042, 8.3e-5, 3.5e-7),
     ):
         atomic_write_csv(
-            results_dir / "fineweb-edu" / "256" / model / "monotonicity" / "monotonicity.csv",
+            results_dir
+            / "fineweb-edu"
+            / "256"
+            / model
+            / "monotonicity"
+            / "monotonicity.csv",
             [
                 {
                     "layer": "all",
@@ -360,7 +393,9 @@ def test_render_monotonicity_table_reads_canonical_path(tmp_path: Path) -> None:
 
     render_cfg = PaperRenderConfig(
         models={
-            "falcon-rw-7b": PaperModelMetadata(family="alibi", parameters="7B", depth=36),
+            "falcon-rw-7b": PaperModelMetadata(
+                family="alibi", parameters="7B", depth=36
+            ),
             "qwen2.5-7b": PaperModelMetadata(family="rope", parameters="7B", depth=28),
         },
         main_datasets=["fineweb-edu"],
@@ -368,15 +403,27 @@ def test_render_monotonicity_table_reads_canonical_path(tmp_path: Path) -> None:
         intervention_models=[],
         intervention_betas=(),
     )
-    render_monotonicity_table(render_cfg, results_dir=results_dir, output_dir=output_dir)
+    render_monotonicity_table(
+        render_cfg, results_dir=results_dir, output_dir=output_dir
+    )
 
-    with (output_dir / "tables" / "monotonicity.csv").open(encoding="utf-8", newline="") as stream:
+    with (output_dir / "tables" / "monotonicity.csv").open(
+        encoding="utf-8", newline=""
+    ) as stream:
         rows = {row["model"]: row for row in csv.DictReader(stream)}
     assert set(rows) == {"falcon-rw-7b", "qwen2.5-7b"}
-    assert float(rows["falcon-rw-7b"]["violation_rate"]) == pytest.approx(0.0, abs=1e-12)
-    assert float(rows["qwen2.5-7b"]["violation_rate"]) == pytest.approx(0.0042, abs=1e-12)
-    assert float(rows["qwen2.5-7b"]["conditional_shortfall"]) == pytest.approx(8.3e-5, abs=1e-12)
-    assert float(rows["qwen2.5-7b"]["unconditional_shortfall"]) == pytest.approx(3.5e-7, abs=1e-12)
+    assert float(rows["falcon-rw-7b"]["violation_rate"]) == pytest.approx(
+        0.0, abs=1e-12
+    )
+    assert float(rows["qwen2.5-7b"]["violation_rate"]) == pytest.approx(
+        0.0042, abs=1e-12
+    )
+    assert float(rows["qwen2.5-7b"]["conditional_shortfall"]) == pytest.approx(
+        8.3e-5, abs=1e-12
+    )
+    assert float(rows["qwen2.5-7b"]["unconditional_shortfall"]) == pytest.approx(
+        3.5e-7, abs=1e-12
+    )
 
 
 def test_rope_monotonicity_configs_match_paired_main_configs() -> None:
@@ -386,12 +433,17 @@ def test_rope_monotonicity_configs_match_paired_main_configs() -> None:
     for mono_path in mono_paths:
         dataset = mono_path.parts[3]
         model_name = mono_path.stem
-        main_path = Path("config/empirical/rope") / dataset / "256" / f"{model_name}.yaml"
+        main_path = (
+            Path("config/empirical/rope") / dataset / "256" / f"{model_name}.yaml"
+        )
         assert main_path.is_file()
         mono_cfg = load_config(mono_path, EvalConfig)
         main_cfg = load_config(main_path, EvalConfig)
         assert mono_cfg.num_batches == 10000
-        assert mono_cfg.save_path == Path("results") / dataset / "256" / model_name / "monotonicity"
+        assert (
+            mono_cfg.save_path
+            == Path("results") / dataset / "256" / model_name / "monotonicity"
+        )
         assert mono_cfg.hf_model_config == main_cfg.hf_model_config
         assert mono_cfg.dataset_config == main_cfg.dataset_config
         assert mono_cfg.sequence_length == main_cfg.sequence_length == 256

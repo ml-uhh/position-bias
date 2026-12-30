@@ -35,7 +35,9 @@ def _tiny_config(lambdas: list[float]) -> RolloutConfig:
         num_layers=len(lambdas),
         kernel_config=AlibiKernelConfig(
             attention_config=AttentionConfig(num_heads=1, alibi_slopes=[[0.5]]),
-            content_config=ScalarContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+            content_config=ScalarContentPriorConfig(
+                diagonal_scores=[[0.0]], base_scores=[[0.0]]
+            ),
         ),
         lambda_schedule_config=CustomLambdaScheduleConfig(lambdas_custom=lambdas),
     )
@@ -63,11 +65,15 @@ def test_prefix_and_recency_mass_pick_correct_positions() -> None:
     expected_recency = float(np.sum(np.arange(256 - width, 256)))
 
     assert prefix_mass(profile, tail_fraction=DEFAULT_TAIL_FRACTION) == expected_prefix
-    assert recency_mass(profile, tail_fraction=DEFAULT_TAIL_FRACTION) == expected_recency
+    assert (
+        recency_mass(profile, tail_fraction=DEFAULT_TAIL_FRACTION) == expected_recency
+    )
 
     custom_width = tail_width(256, tail_fraction=0.2)
     assert custom_width == 52
-    assert prefix_mass(profile, tail_fraction=0.2) == float(np.sum(np.arange(custom_width)))
+    assert prefix_mass(profile, tail_fraction=0.2) == float(
+        np.sum(np.arange(custom_width))
+    )
     assert recency_mass(profile, tail_fraction=0.2) == float(
         np.sum(np.arange(256 - custom_width, 256))
     )
@@ -81,12 +87,18 @@ def test_paired_bootstrap_ci_is_deterministic_and_pairs_indices() -> None:
     raw_one = rng.uniform(size=(n, 256))
 
     prefix_fn = partial(prefix_mass, tail_fraction=DEFAULT_TAIL_FRACTION)
-    ci_a = paired_bootstrap_ci(raw_beta, raw_one, stat_fn=prefix_fn, n_resamples=200, seed=42)
-    ci_b = paired_bootstrap_ci(raw_beta, raw_one, stat_fn=prefix_fn, n_resamples=200, seed=42)
+    ci_a = paired_bootstrap_ci(
+        raw_beta, raw_one, stat_fn=prefix_fn, n_resamples=200, seed=42
+    )
+    ci_b = paired_bootstrap_ci(
+        raw_beta, raw_one, stat_fn=prefix_fn, n_resamples=200, seed=42
+    )
     assert ci_a == ci_b
 
     # Identical raw_beta and raw_one matrices produce an exact zero difference on every paired resample.
-    ci_zero = paired_bootstrap_ci(raw_beta, raw_beta, stat_fn=prefix_fn, n_resamples=200, seed=1)
+    ci_zero = paired_bootstrap_ci(
+        raw_beta, raw_beta, stat_fn=prefix_fn, n_resamples=200, seed=1
+    )
     assert ci_zero == (0.0, 0.0)
 
 
@@ -97,12 +109,16 @@ def test_results_table_reports_only_same_beta_w1() -> None:
     kernels = compute_attention_kernels(config, archive=None)
     betas = (0.8, 1.0, 1.2)
 
-    w1_keys = {beta: predict_beta_profile(kernels, schedule=lambdas).shape for beta in betas}
+    w1_keys = {
+        beta: predict_beta_profile(kernels, schedule=lambdas).shape for beta in betas
+    }
     assert set(w1_keys.keys()) == set(betas)
     assert len(w1_keys) == len(betas)
 
 
-def test_intervention_config_validates_beta_ordering_uniqueness_and_reference_point() -> None:
+def test_intervention_config_validates_beta_ordering_uniqueness_and_reference_point() -> (
+    None
+):
     """InterventionConfig accepts sorted unique beta tuples containing 1.0 and rejects invalid tuples."""
     standard = InterventionConfig(betas=(0.8, 1.0, 1.2))
     assert standard.betas == (0.8, 1.0, 1.2)
@@ -120,7 +136,9 @@ def test_intervention_config_validates_beta_ordering_uniqueness_and_reference_po
         InterventionConfig(betas=(0.8, 1.2))
 
 
-def _profile_with_prefix_recency_mass(target_prefix: float, target_recency: float) -> np.ndarray:
+def _profile_with_prefix_recency_mass(
+    target_prefix: float, target_recency: float
+) -> np.ndarray:
     """Length-256 profile with an exact prefix mass and recency mass, uniform in between."""
     width = tail_width(256, tail_fraction=DEFAULT_TAIL_FRACTION)
     profile = np.zeros(256)

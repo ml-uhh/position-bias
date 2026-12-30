@@ -68,7 +68,9 @@ def peak_gpu_memory_bytes() -> int:
     return int(torch.cuda.max_memory_allocated()) if torch.cuda.is_available() else 0
 
 
-def _make_checkpointed_forward(original_forward: Callable[..., object]) -> Callable[..., object]:
+def _make_checkpointed_forward(
+    original_forward: Callable[..., object],
+) -> Callable[..., object]:
     return checkpoint(use_reentrant=False)(original_forward)
 
 
@@ -123,10 +125,14 @@ class GradientMemoryScope:
                 self._save_on_cpu_context = None
                 context.__exit__(None, None, None)
         finally:
-            if self._enabled_hf_checkpointing and isinstance(self._model, PreTrainedModel):
+            if self._enabled_hf_checkpointing and isinstance(
+                self._model, PreTrainedModel
+            ):
                 self._model.gradient_checkpointing_disable()
                 self._enabled_hf_checkpointing = False
-            for block, had_instance_forward, previous_entry in reversed(self._saved_block_forwards):
+            for block, had_instance_forward, previous_entry in reversed(
+                self._saved_block_forwards
+            ):
                 if had_instance_forward:
                     block.__dict__["forward"] = previous_entry
                 else:
@@ -222,8 +228,12 @@ class CachedPromptStream:
             list(saved["batches"]) if saved is not None else []
         )
         self._dirty = False
-        self._dataloader: DataLoader[dict[str, Int[Tensor, "batch sequence_length"]]] | None = None
-        self._iterator: Iterator[dict[str, Int[Tensor, "batch sequence_length"]]] | None = None
+        self._dataloader: (
+            DataLoader[dict[str, Int[Tensor, "batch sequence_length"]]] | None
+        ) = None
+        self._iterator: (
+            Iterator[dict[str, Int[Tensor, "batch sequence_length"]]] | None
+        ) = None
         self._exhausted = False
 
     @property
@@ -231,16 +241,20 @@ class CachedPromptStream:
         """Return the number of tokenized batches currently cached."""
         return len(self._cached_batches)
 
-    def _ensure_iterator(self) -> Iterator[dict[str, Int[Tensor, "batch sequence_length"]]] | None:
+    def _ensure_iterator(
+        self,
+    ) -> Iterator[dict[str, Int[Tensor, "batch sequence_length"]]] | None:
         if self._exhausted:
             return None
         if self._iterator is None:
             wrapped = load_wrapped_dataset(self._eval_config, tokenizer=self._tokenizer)
             # Single-process iteration avoids duplicating streaming dataset shards.
-            dataloader: DataLoader[dict[str, Int[Tensor, "batch sequence_length"]]] = DataLoader(
-                wrapped,
-                batch_size=self._eval_config.batch_size,
-                num_workers=0,
+            dataloader: DataLoader[dict[str, Int[Tensor, "batch sequence_length"]]] = (
+                DataLoader(
+                    wrapped,
+                    batch_size=self._eval_config.batch_size,
+                    num_workers=0,
+                )
             )
             iterator = iter(dataloader)
             source_skip = self._skip_batches + len(self._cached_batches)
@@ -255,7 +269,9 @@ class CachedPromptStream:
             self._iterator = iterator
         return self._iterator
 
-    def get_batch(self, index: int) -> dict[str, Int[Tensor, "batch sequence_length"]] | None:
+    def get_batch(
+        self, index: int
+    ) -> dict[str, Int[Tensor, "batch sequence_length"]] | None:
         """Return tokenized batch `index`, streaming and caching new batches on demand."""
         if index < 0:
             raise ValueError(f"Batch index must be nonnegative, got {index}.")
@@ -264,7 +280,9 @@ class CachedPromptStream:
             if iterator is None:
                 return None
             try:
-                raw_batch: dict[str, Int[Tensor, "batch sequence_length"]] = next(iterator)
+                raw_batch: dict[str, Int[Tensor, "batch sequence_length"]] = next(
+                    iterator
+                )
             except StopIteration:
                 self._exhausted = True
                 self.close()

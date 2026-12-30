@@ -280,7 +280,12 @@ EXPECTED_ANALYTIC_ALIBI_ROLLOUT_PROFILES: dict[str, list[float]] = {
 }
 
 EXPECTED_ANALYTIC_ALIBI_APPROXIMATION_W1: list[dict[str, float | str]] = [
-    {"variant": "attention_only", "cross_layer": 0.0, "within_layer": 0.0, "combined": 0.0},
+    {
+        "variant": "attention_only",
+        "cross_layer": 0.0,
+        "within_layer": 0.0,
+        "combined": 0.0,
+    },
     {"variant": "fixed_half", "cross_layer": 0.0, "within_layer": 0.0, "combined": 0.0},
     {
         "variant": "relative_norm",
@@ -394,7 +399,9 @@ def test_alibi_branch_only_forward_statistics(arch_name: str, tmp_path: Path) ->
             stop_context=stop_context,
         )
     assert completed
-    with np.load(run_dir / "forward" / "forward_stats.npz", allow_pickle=False) as archive:
+    with np.load(
+        run_dir / "forward" / "forward_stats.npz", allow_pickle=False
+    ) as archive:
         assert "mean_transport_kernel" not in archive.files
         assert np.allclose(
             archive["branch_inner_products"],
@@ -417,7 +424,9 @@ def test_alibi_branch_only_forward_statistics(arch_name: str, tmp_path: Path) ->
 
 
 @pytest.mark.parametrize("arch_name", ALIBI_ARCH_NAMES)
-def test_alibi_output_attentions_reference_kernels_and_monotonicity(arch_name: str) -> None:
+def test_alibi_output_attentions_reference_kernels_and_monotonicity(
+    arch_name: str,
+) -> None:
     """Verify reference head-averaged float64-normalized ALiBi kernels and monotonicity rows."""
     model = _build_alibi_model(arch_name)
     batches = _sample_batches()
@@ -448,13 +457,17 @@ def test_alibi_output_attentions_reference_kernels_and_monotonicity(arch_name: s
                 for attn in outputs.attentions
             ]
             stacked = torch.stack(layer_kernels, dim=1)
-            kernel_sum += einops.reduce(stacked, "batch layers query key -> layers query key", "sum")
+            kernel_sum += einops.reduce(
+                stacked, "batch layers query key -> layers query key", "sum"
+            )
             if arch_name == "falcon":
                 eager_inner_products.append(capture.branch_inner_products())
                 rel_layers: list[torch.Tensor] = []
                 ns_layers: list[torch.Tensor] = []
                 for residual, attention_output in capture.layer_pairs():
-                    rel_val, ns_val = compute_lambda_variants(residual, attention_output)
+                    rel_val, ns_val = compute_lambda_variants(
+                        residual, attention_output
+                    )
                     rel_layers.append(rel_val.detach().cpu().double())
                     ns_layers.append(ns_val.detach().cpu().double())
                 eager_rel.append(torch.stack(rel_layers, dim=1))
@@ -504,7 +517,9 @@ def test_alibi_output_attentions_reference_kernels_and_monotonicity(arch_name: s
         "threshold_unconditional_mean",
         "max_gap",
     ):
-        assert np.isclose(float(aggregate[key]), float(expected[key]), atol=1e-12, rtol=0.0)
+        assert np.isclose(
+            float(aggregate[key]), float(expected[key]), atol=1e-12, rtol=0.0
+        )
 
 
 def test_analytic_alibi_rollout_evaluation_outputs(tmp_path: Path) -> None:
@@ -551,14 +566,18 @@ def test_analytic_alibi_rollout_evaluation_outputs(tmp_path: Path) -> None:
                 num_heads=4,
                 alibi_slopes=[[0.5, 0.25, 0.125, 0.0625]],
             ),
-            content_config=ScalarContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+            content_config=ScalarContentPriorConfig(
+                diagonal_scores=[[0.0]], base_scores=[[0.0]]
+            ),
         ),
     )
     rollout_path = tmp_path / "bloom_rollout.yaml"
     save_config(rollout_path, rollout_cfg)
     evaluate_command(rollout_config=rollout_path, run_dir=run_dir)
 
-    with np.load(run_dir / "rollout" / "rollout_results.npz", allow_pickle=False) as archive:
+    with np.load(
+        run_dir / "rollout" / "rollout_results.npz", allow_pickle=False
+    ) as archive:
         for key, expected_values in EXPECTED_ANALYTIC_ALIBI_ROLLOUT_PROFILES.items():
             assert np.allclose(archive[key], expected_values, atol=1e-12, rtol=0.0)
 
@@ -608,7 +627,9 @@ def _reference_attention_mean(
                 for attn in outputs.attentions
             ]
             stacked = torch.stack(layer_kernels, dim=1)
-            kernel_sum += einops.reduce(stacked, "batch layers query key -> layers query key", "sum")
+            kernel_sum += einops.reduce(
+                stacked, "batch layers query key -> layers query key", "sum"
+            )
     return (kernel_sum / len(batches)).float().numpy()
 
 
@@ -665,13 +686,17 @@ def test_alibi_attention_capture_streams_exact_mean_kernels_and_releases_4d_tens
         )
     assert completed
 
-    with np.load(run_dir / "forward" / "forward_stats.npz", allow_pickle=False) as archive:
+    with np.load(
+        run_dir / "forward" / "forward_stats.npz", allow_pickle=False
+    ) as archive:
         assert "mean_transport_kernel" in archive.files
         assert "mixed_kernel_relative_norm" not in archive.files
         assert "mixed_kernel_norm_shapley" not in archive.files
         assert "input_profile_norm_shapley" not in archive.files
         assert archive["mean_transport_kernel"].dtype == np.float32
-        assert np.allclose(archive["mean_transport_kernel"], reference_kernel, atol=1e-6, rtol=0.0)
+        assert np.allclose(
+            archive["mean_transport_kernel"], reference_kernel, atol=1e-6, rtol=0.0
+        )
         assert np.allclose(
             archive["mean_transport_kernel"][:, -1, :],
             EXPECTED_MEAN_ATTENTION_LAST_ROW[arch_name],
@@ -693,9 +718,15 @@ def test_alibi_attention_capture_streams_exact_mean_kernels_and_releases_4d_tens
             if arch_name == "falcon"
             else EXPECTED_LAMBDAS_NORM_SHAPLEY[arch_name]
         )
-        assert np.allclose(archive["branch_inner_products"], expected_bip, atol=1e-7, rtol=0.0)
-        assert np.allclose(archive["lambdas_relative_norm"], expected_rel, atol=1e-7, rtol=0.0)
-        assert np.allclose(archive["lambdas_norm_shapley"], expected_ns, atol=1e-7, rtol=0.0)
+        assert np.allclose(
+            archive["branch_inner_products"], expected_bip, atol=1e-7, rtol=0.0
+        )
+        assert np.allclose(
+            archive["lambdas_relative_norm"], expected_rel, atol=1e-7, rtol=0.0
+        )
+        assert np.allclose(
+            archive["lambdas_norm_shapley"], expected_ns, atol=1e-7, rtol=0.0
+        )
 
     # Confirm hooks are removed after closing the capture context.
     with torch.inference_mode():
@@ -766,12 +797,12 @@ def test_alibi_attention_capture_cleans_up_hooks_on_exception() -> None:
         _enter_and_fail()
 
     for layer in decoder_layers:
-        assert not layer._forward_pre_hooks  # noqa: SLF001
+        assert not layer._forward_pre_hooks
     for module in branch_modules:
-        assert not module._forward_hooks  # noqa: SLF001
+        assert not module._forward_hooks
     for module in attention_modules:
-        assert not module._forward_pre_hooks  # noqa: SLF001
-        assert not module._forward_hooks  # noqa: SLF001
+        assert not module._forward_pre_hooks
+        assert not module._forward_hooks
 
     with torch.inference_mode():
         outputs = model(
@@ -807,7 +838,9 @@ def test_alibi_attention_checkpoint_resume_parity(
     )
     resume_cfg = full_cfg.model_copy(update={"save_path": tmp_path / "resume"})
 
-    class _InterruptAfterFirst(torch.utils.data.IterableDataset[dict[str, torch.Tensor]]):
+    class _InterruptAfterFirst(
+        torch.utils.data.IterableDataset[dict[str, torch.Tensor]]
+    ):
         def __init__(self, items: list[dict[str, torch.Tensor]]) -> None:
             super().__init__()
             self._items = items
@@ -819,18 +852,24 @@ def test_alibi_attention_checkpoint_resume_parity(
                     handler = signal.getsignal(signal.SIGINT)
                     assert callable(handler)
                     assert not isinstance(handler, int)
-                    cast("Callable[[int, FrameType | None], object]", handler)(signal.SIGINT, None)
+                    cast("Callable[[int, FrameType | None], object]", handler)(
+                        signal.SIGINT, None
+                    )
                 yield item
 
     orig_sigint = signal.getsignal(signal.SIGINT)
     orig_sigterm = signal.getsignal(signal.SIGTERM)
     try:
-        monkeypatch.setattr(empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object()))
+        monkeypatch.setattr(
+            empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object())
+        )
         monkeypatch.setattr(
             "src.util.execution.load_wrapped_dataset",
             lambda _cfg, **_kw: list(dataset_items),
         )
-        assert empirical_main.run_empirical(full_cfg, seed=42, checkpoint_every=1, no_resume=True)
+        assert empirical_main.run_empirical(
+            full_cfg, seed=42, checkpoint_every=1, no_resume=True
+        )
 
         monkeypatch.setattr(
             "src.util.execution.load_wrapped_dataset",
@@ -860,7 +899,9 @@ def test_alibi_attention_checkpoint_resume_parity(
         assert signal.getsignal(signal.SIGTERM) is orig_sigterm
 
     with (
-        np.load(full_cfg.save_path / "forward" / "forward_stats.npz", allow_pickle=False) as full_npz,
+        np.load(
+            full_cfg.save_path / "forward" / "forward_stats.npz", allow_pickle=False
+        ) as full_npz,
         np.load(
             resume_cfg.save_path / "forward" / "forward_stats.npz",
             allow_pickle=False,
@@ -874,7 +915,9 @@ def test_alibi_attention_checkpoint_resume_parity(
                 assert np.array_equal(full_npz[key], resume_npz[key])
 
 
-def test_alibi_attention_rollout_invariance_and_monotonicity_render(tmp_path: Path) -> None:
+def test_alibi_attention_rollout_invariance_and_monotonicity_render(
+    tmp_path: Path,
+) -> None:
     """Verify analytic ALiBi rollout parity and corpus-averaged ALiBi monotonicity rendering."""
     model = _build_alibi_model("bloom")
     batches = _sample_batches()
@@ -919,14 +962,18 @@ def test_alibi_attention_rollout_invariance_and_monotonicity_render(tmp_path: Pa
                 num_heads=4,
                 alibi_slopes=[[0.5, 0.25, 0.125, 0.0625]],
             ),
-            content_config=ScalarContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+            content_config=ScalarContentPriorConfig(
+                diagonal_scores=[[0.0]], base_scores=[[0.0]]
+            ),
         ),
     )
     rollout_path = tmp_path / "bloom_rollout.yaml"
     save_config(rollout_path, rollout_cfg)
 
     evaluate_command(rollout_config=rollout_path, run_dir=run_dir)
-    with np.load(run_dir / "rollout" / "rollout_results.npz", allow_pickle=False) as archive:
+    with np.load(
+        run_dir / "rollout" / "rollout_results.npz", allow_pickle=False
+    ) as archive:
         for key, expected_values in EXPECTED_ANALYTIC_ALIBI_ROLLOUT_PROFILES.items():
             assert np.allclose(archive[key], expected_values, atol=1e-12, rtol=0.0)
     with (run_dir / "rollout" / "approximation_metrics.csv").open(
@@ -976,14 +1023,20 @@ def test_alibi_attention_rollout_invariance_and_monotonicity_render(tmp_path: Pa
 
     output_dir = tmp_path / "paper_outputs"
     render_cfg = PaperRenderConfig(
-        models={"tiny-bloom": PaperModelMetadata(family="alibi", parameters="7B", depth=2)},
+        models={
+            "tiny-bloom": PaperModelMetadata(family="alibi", parameters="7B", depth=2)
+        },
         main_datasets=["fineweb-edu"],
         context_datasets=[],
         intervention_models=[],
         intervention_betas=(),
     )
-    render_monotonicity_table(render_cfg, results_dir=results_dir, output_dir=output_dir)
-    with (output_dir / "tables" / "monotonicity.csv").open(encoding="utf-8", newline="") as stream:
+    render_monotonicity_table(
+        render_cfg, results_dir=results_dir, output_dir=output_dir
+    )
+    with (output_dir / "tables" / "monotonicity.csv").open(
+        encoding="utf-8", newline=""
+    ) as stream:
         table_rows = list(csv.DictReader(stream))
     assert len(table_rows) == 1
     assert table_rows[0]["model"] == "tiny-bloom"

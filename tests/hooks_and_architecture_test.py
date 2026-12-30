@@ -378,8 +378,8 @@ def _sample_batches() -> list[dict[str, torch.Tensor]]:
 
 def _assert_no_hooks_registered(model: nn.Module) -> None:
     for submodule in model.modules():
-        assert len(submodule._forward_hooks) == 0  # noqa: SLF001
-        assert len(submodule._forward_pre_hooks) == 0  # noqa: SLF001
+        assert len(submodule._forward_hooks) == 0
+        assert len(submodule._forward_pre_hooks) == 0
 
 
 def _assert_expected_attention_modules(
@@ -510,7 +510,9 @@ def test_branch_statistics_and_alibi_forward_match_all_architectures(
     _assert_no_hooks_registered(model)
 
     if arch_name in EXPECTED_BRANCH_STATS:
-        expected_stats = torch.tensor(EXPECTED_BRANCH_STATS[arch_name], dtype=torch.float64)
+        expected_stats = torch.tensor(
+            EXPECTED_BRANCH_STATS[arch_name], dtype=torch.float64
+        )
         torch.testing.assert_close(stats, expected_stats, atol=1e-12, rtol=0.0)
 
     eval_cfg = EvalConfig(
@@ -528,7 +530,9 @@ def test_branch_statistics_and_alibi_forward_match_all_architectures(
     orig_sigint = signal.getsignal(signal.SIGINT)
     orig_sigterm = signal.getsignal(signal.SIGTERM)
     try:
-        monkeypatch.setattr(empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object()))
+        monkeypatch.setattr(
+            empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object())
+        )
         monkeypatch.setattr(
             "src.util.execution.load_wrapped_dataset",
             lambda _cfg, **_kw: [{k: v[0] for k, v in b.items()} for b in batches],
@@ -571,7 +575,9 @@ def test_rope_forward_transport_capture_values_and_cleanup(
         sequence_length=6,
         save_path=tmp_path / f"{arch_name}_rope_run",
         hf_model_config=HFModelConfig(model_id=f"tiny/{arch_name}"),
-        forward_config=ForwardMeasurementConfig(mode="rope_transport", query_chunk_size=2),
+        forward_config=ForwardMeasurementConfig(
+            mode="rope_transport", query_chunk_size=2
+        ),
     )
     eval_path = tmp_path / f"{arch_name}_eval.yaml"
     save_config(eval_path, eval_cfg)
@@ -580,7 +586,9 @@ def test_rope_forward_transport_capture_values_and_cleanup(
     orig_sigint = signal.getsignal(signal.SIGINT)
     orig_sigterm = signal.getsignal(signal.SIGTERM)
     try:
-        monkeypatch.setattr(empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object()))
+        monkeypatch.setattr(
+            empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object())
+        )
         monkeypatch.setattr(
             "src.util.execution.load_wrapped_dataset",
             lambda _cfg, **_kw: [{k: v[0] for k, v in b.items()} for b in batches],
@@ -604,9 +612,15 @@ def test_rope_forward_transport_capture_values_and_cleanup(
 
     expected = EXPECTED_ROPE_TRANSPORT[arch_name]
     with np.load(out_dir / "forward_stats.npz") as archive:
-        assert np.allclose(archive["mean_transport_kernel"][:, -1, :], expected["tk_last"], atol=1e-6)
-        assert np.allclose(archive["lambdas_relative_norm"], expected["relative_norm"], atol=1e-12)
-        assert np.allclose(archive["lambdas_norm_shapley"], expected["norm_shapley"], atol=1e-12)
+        assert np.allclose(
+            archive["mean_transport_kernel"][:, -1, :], expected["tk_last"], atol=1e-6
+        )
+        assert np.allclose(
+            archive["lambdas_relative_norm"], expected["relative_norm"], atol=1e-12
+        )
+        assert np.allclose(
+            archive["lambdas_norm_shapley"], expected["norm_shapley"], atol=1e-12
+        )
         assert np.allclose(
             archive["mixed_kernel_norm_shapley"][:, -1, :],
             expected["mk_last"],
@@ -717,12 +731,16 @@ def test_capture_and_scale_context_managers() -> None:
     branch_capture.close()
     _assert_no_hooks_registered(bloom)
 
-    transport_capture = TransportActivationCapture.from_model(wrapped_qwen2, query_chunk_size=2)
+    transport_capture = TransportActivationCapture.from_model(
+        wrapped_qwen2, query_chunk_size=2
+    )
     with transport_capture:
         with pytest.raises(RuntimeError, match="already registered"):
             transport_capture.open()
         with torch.inference_mode():
-            wrapped_qwen2(input_ids=input_ids, attention_mask=attention_mask, use_cache=False)
+            wrapped_qwen2(
+                input_ids=input_ids, attention_mask=attention_mask, use_cache=False
+            )
         assert transport_capture.transport_kernels().shape == (1, 2, 6, 6)
         assert len(transport_capture.layer_pairs()) == 2
     transport_capture.close()

@@ -281,7 +281,12 @@ EXPECTED_SCALAR_LAYER0_KERNEL = np.array(
         [1.0, 0.0, 0.0, 0.0],
         [0.4130602469245159, 0.5869397530754841, 0.0, 0.0],
         [0.21163907722763348, 0.30298583744587626, 0.4853750853264902, 0.0],
-        [0.12480655767901257, 0.17800340714415838, 0.25586766442505215, 0.4413223707517768],
+        [
+            0.12480655767901257,
+            0.17800340714415838,
+            0.25586766442505215,
+            0.4413223707517768,
+        ],
     ],
     dtype=np.float64,
 )
@@ -351,10 +356,22 @@ def _synthetic_fixtures() -> dict[str, Any]:
     measured = measured / measured.sum()
 
     causal = np.tril(np.ones((seq_len, seq_len), dtype=bool))
-    raw_k = np.where(causal[None, :, :], rng.uniform(0.1, 1.0, size=(num_layers, seq_len, seq_len)), 0.0)
+    raw_k = np.where(
+        causal[None, :, :],
+        rng.uniform(0.1, 1.0, size=(num_layers, seq_len, seq_len)),
+        0.0,
+    )
     mean_k = _row_normalize(raw_k).astype(np.float32)
-    raw_mr = np.where(causal[None, :, :], rng.uniform(0.1, 1.0, size=(num_layers, seq_len, seq_len)), 0.0)
-    raw_mn = np.where(causal[None, :, :], rng.uniform(0.1, 1.0, size=(num_layers, seq_len, seq_len)), 0.0)
+    raw_mr = np.where(
+        causal[None, :, :],
+        rng.uniform(0.1, 1.0, size=(num_layers, seq_len, seq_len)),
+        0.0,
+    )
+    raw_mn = np.where(
+        causal[None, :, :],
+        rng.uniform(0.1, 1.0, size=(num_layers, seq_len, seq_len)),
+        0.0,
+    )
     mixed_rel = _row_normalize(raw_mr).astype(np.float32)
     mixed_ns = _row_normalize(raw_mn).astype(np.float32)
     input_profiles = {
@@ -383,7 +400,9 @@ def test_archived_data_js_trajectory_and_w1_parity() -> None:
     measured = np.asarray(data["measured"], dtype=np.float64)
     adaptive_schedule = [float(value) for value in data["schedule"]]
 
-    base_cfg = load_config(Path("config/rollout/alibi/256/falcon-rw-7b.yaml"), RolloutConfig)
+    base_cfg = load_config(
+        Path("config/rollout/alibi/256/falcon-rw-7b.yaml"), RolloutConfig
+    )
     schedules = {
         "attention": [1.0] * base_cfg.num_layers,
         "fixed": [0.5] * base_cfg.num_layers,
@@ -391,12 +410,18 @@ def test_archived_data_js_trajectory_and_w1_parity() -> None:
     }
     for key, schedule in schedules.items():
         cfg = base_cfg.model_copy(
-            update={"lambda_schedule_config": CustomLambdaScheduleConfig(lambdas_custom=schedule)},
+            update={
+                "lambda_schedule_config": CustomLambdaScheduleConfig(
+                    lambdas_custom=schedule
+                )
+            },
         )
         results = compute_model_results(cfg)
         initial_row = np.zeros((1, cfg.sequence_length), dtype=np.float64)
         initial_row[0, -1] = 1.0
-        frames = np.concatenate([initial_row, rollout_per_layer_last_rows(results.layer_operators)], axis=0)
+        frames = np.concatenate(
+            [initial_row, rollout_per_layer_last_rows(results.layer_operators)], axis=0
+        )
         expected_frames = np.asarray(data["frames"][key], dtype=np.float64)
         assert np.allclose(frames, expected_frames, atol=1e-14, rtol=0.0)
         computed_w1 = normalized_wasserstein_1(measured, frames[-1])
@@ -413,21 +438,34 @@ def test_archived_data_js_trajectory_and_w1_parity() -> None:
 def test_committed_alibi_256_and_2048_rollout_invariants() -> None:
     """Verify exact float64 invariants for all committed ALiBi rollout YAML configs."""
     for model_name, expected in EXPECTED_ALIBI_256.items():
-        cfg = load_config(Path(f"config/rollout/alibi/256/{model_name}.yaml"), RolloutConfig)
+        cfg = load_config(
+            Path(f"config/rollout/alibi/256/{model_name}.yaml"), RolloutConfig
+        )
         results = compute_model_results(cfg)
         last_row = results.scores_product[-1]
-        deltas = np.array([max_offdiag_mass(kernel) for kernel in results.attention_kernels], dtype=float)
+        deltas = np.array(
+            [max_offdiag_mass(kernel) for kernel in results.attention_kernels],
+            dtype=float,
+        )
         assert last_row[0] == pytest.approx(expected["p0"], abs=1e-14)
         assert last_row[-1] == pytest.approx(expected["plast"], abs=1e-14)
         assert last_row[:64].sum() == pytest.approx(expected["q1"], abs=1e-14)
         assert last_row[64:192].sum() == pytest.approx(expected["mid"], abs=1e-14)
-        assert float(row_entropy(results.scores_product, eps=1e-12)[-1]) == pytest.approx(expected["entropy"], abs=1e-14)
-        assert float(np.sum(results.lambdas * deltas)) == pytest.approx(expected["lambda_delta"], abs=1e-14)
+        assert float(
+            row_entropy(results.scores_product, eps=1e-12)[-1]
+        ) == pytest.approx(expected["entropy"], abs=1e-14)
+        assert float(np.sum(results.lambdas * deltas)) == pytest.approx(
+            expected["lambda_delta"], abs=1e-14
+        )
 
     for model_name, expected in EXPECTED_ALIBI_2048_LAYER0.items():
-        cfg = load_config(Path(f"config/rollout/alibi/2048/{model_name}.yaml"), RolloutConfig)
+        cfg = load_config(
+            Path(f"config/rollout/alibi/2048/{model_name}.yaml"), RolloutConfig
+        )
         assert isinstance(cfg.kernel_config, AlibiKernelConfig)
-        mask = make_mask(cfg.kernel_config.mask_config, sequence_length=cfg.sequence_length)
+        mask = make_mask(
+            cfg.kernel_config.mask_config, sequence_length=cfg.sequence_length
+        )
         content = make_content_priors(
             cfg.kernel_config.content_config,
             sequence_length=cfg.sequence_length,
@@ -465,13 +503,17 @@ def test_synthetic_alibi_and_rope_corpus_rollout(tmp_path: Path) -> None:
         lambdas_relative_norm=fx["lam_rel"],
         lambdas_norm_shapley=fx["lam_ns"],
     )
-    np.save(alibi_run / "attribution" / "output_prob_input_grad_l2_mean.npy", fx["measured"])
+    np.save(
+        alibi_run / "attribution" / "output_prob_input_grad_l2_mean.npy", fx["measured"]
+    )
     alibi_cfg = RolloutConfig(
         sequence_length=seq_len,
         num_layers=num_layers,
         kernel_config=AlibiKernelConfig(
             attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25]]),
-            content_config=ScalarContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+            content_config=ScalarContentPriorConfig(
+                diagonal_scores=[[0.0]], base_scores=[[0.0]]
+            ),
         ),
         lambda_schedule_config=ConstantLambdaScheduleConfig(lambda_const=0.5),
     )
@@ -482,9 +524,13 @@ def test_synthetic_alibi_and_rope_corpus_rollout(tmp_path: Path) -> None:
     with np.load(alibi_run / "rollout" / "rollout_results.npz") as archive:
         for key, expected in EXPECTED_ALIBI_CORPUS.items():
             assert np.allclose(archive[key], np.asarray(expected), atol=1e-14, rtol=0.0)
-    with (alibi_run / "rollout" / "approximation_metrics.csv").open(encoding="utf-8", newline="") as stream:
+    with (alibi_run / "rollout" / "approximation_metrics.csv").open(
+        encoding="utf-8", newline=""
+    ) as stream:
         approx_rows = {row["variant"]: row for row in csv.DictReader(stream)}
-    assert float(approx_rows["norm_shapley"]["within_layer"]) == pytest.approx(0.0, abs=1e-15)
+    assert float(approx_rows["norm_shapley"]["within_layer"]) == pytest.approx(
+        0.0, abs=1e-15
+    )
     assert float(approx_rows["norm_shapley"]["cross_layer"]) == pytest.approx(
         float(approx_rows["norm_shapley"]["combined"]),
         abs=1e-15,
@@ -512,11 +558,18 @@ def test_synthetic_alibi_and_rope_corpus_rollout(tmp_path: Path) -> None:
         input_profile_relative_norm=fx["input_profiles"]["relative_norm"],
         input_profile_norm_shapley=fx["input_profiles"]["norm_shapley"],
     )
-    np.save(rope_run / "attribution" / "output_prob_input_grad_l2_mean.npy", fx["measured"])
+    np.save(
+        rope_run / "attribution" / "output_prob_input_grad_l2_mean.npy", fx["measured"]
+    )
     rollout_cli.evaluate_command(run_dir=rope_run)
 
     with np.load(rope_run / "rollout" / "rollout_results.npz") as archive:
-        for variant in ("attention_only", "fixed_half", "relative_norm", "norm_shapley"):
+        for variant in (
+            "attention_only",
+            "fixed_half",
+            "relative_norm",
+            "norm_shapley",
+        ):
             joint_key = f"profile_joint_{variant}"
             assert np.allclose(
                 archive[joint_key],
@@ -532,10 +585,14 @@ def test_synthetic_alibi_and_rope_corpus_rollout(tmp_path: Path) -> None:
                 rtol=0.0,
             )
             in_key = f"profile_input_average_{variant}"
-            assert np.allclose(archive[in_key], fx["input_profiles"][variant], atol=1e-14, rtol=0.0)
+            assert np.allclose(
+                archive[in_key], fx["input_profiles"][variant], atol=1e-14, rtol=0.0
+            )
 
 
-def test_content_priors_measured_heads_monotonicity_and_beta_predictions(tmp_path: Path) -> None:
+def test_content_priors_measured_heads_monotonicity_and_beta_predictions(
+    tmp_path: Path,
+) -> None:
     """Verify scalar/heatmap/measured-head kernels, monotonicity counts, and beta predictions."""
     attention_cfg = AttentionConfig(
         num_heads=2,
@@ -556,24 +613,39 @@ def test_content_priors_measured_heads_monotonicity_and_beta_predictions(tmp_pat
         lambda_schedule_config=CustomLambdaScheduleConfig(lambdas_custom=[0.3, 0.7]),
     )
     results = compute_model_results(scalar_cfg)
-    assert np.allclose(results.attention_kernels[0], EXPECTED_SCALAR_LAYER0_KERNEL, atol=1e-14, rtol=0.0)
-    assert np.allclose(results.scores_product[-1], EXPECTED_SCALAR_FINAL_ROW, atol=1e-14, rtol=0.0)
+    assert np.allclose(
+        results.attention_kernels[0],
+        EXPECTED_SCALAR_LAYER0_KERNEL,
+        atol=1e-14,
+        rtol=0.0,
+    )
+    assert np.allclose(
+        results.scores_product[-1], EXPECTED_SCALAR_FINAL_ROW, atol=1e-14, rtol=0.0
+    )
 
     heatmap_dir = tmp_path / "heatmaps"
     (heatmap_dir / "4").mkdir(parents=True)
     qk = np.linspace(-0.3, 0.4, num=2 * 2 * 4 * 4, dtype=np.float64).reshape(2, 2, 4, 4)
     np.save(heatmap_dir / "4" / "qk_mean.npy", qk)
     hm_cfg = HeatmapContentPriorConfig(attention_heatmap_path=heatmap_dir)
-    hm_priors = make_content_priors(hm_cfg, sequence_length=4, num_layers=2, num_heads=2)
+    hm_priors = make_content_priors(
+        hm_cfg, sequence_length=4, num_layers=2, num_heads=2
+    )
     assert np.allclose(hm_priors[1], qk[1], atol=1e-14, rtol=0.0)
 
     causal = make_mask(CausalMaskConfig(), sequence_length=4)
-    raw = np.where(causal[None, None, :, :], np.arange(1, 2 * 2 * 4 * 4 + 1, dtype=np.float64).reshape(2, 2, 4, 4), 0.0)
+    raw = np.where(
+        causal[None, None, :, :],
+        np.arange(1, 2 * 2 * 4 * 4 + 1, dtype=np.float64).reshape(2, 2, 4, 4),
+        0.0,
+    )
     probs = _row_normalize(raw)
     aggregated = aggregate_measured_attention(
         head_attention=probs[0],
         mask=causal,
-        head_weights=normalize_head_weights(attention_cfg.head_weights, num_heads=2, layer_index=0),
+        head_weights=normalize_head_weights(
+            attention_cfg.head_weights, num_heads=2, layer_index=0
+        ),
     )
     expected_agg = 0.3 * probs[0, 0] + 0.7 * probs[0, 1]
     assert np.allclose(aggregated, expected_agg, atol=1e-14, rtol=0.0)
@@ -588,9 +660,15 @@ def test_content_priors_measured_heads_monotonicity_and_beta_predictions(tmp_pat
     raw_layer1 = monotonicity.measure_kernel(kernels[1], threshold=1e-6)
     final_layer1 = monotonicity.finalize_row(raw_layer1, layer=1)
     assert int(final_layer1["triple_count"]) == 9
-    assert float(final_layer1["literal_violation_rate"]) == pytest.approx(1.0 / 9.0, abs=1e-14)
-    assert float(final_layer1["threshold_conditional_mean"]) == pytest.approx(0.3, abs=1e-14)
-    assert float(final_layer1["threshold_unconditional_mean"]) == pytest.approx(0.3 / 9.0, abs=1e-14)
+    assert float(final_layer1["literal_violation_rate"]) == pytest.approx(
+        1.0 / 9.0, abs=1e-14
+    )
+    assert float(final_layer1["threshold_conditional_mean"]) == pytest.approx(
+        0.3, abs=1e-14
+    )
+    assert float(final_layer1["threshold_unconditional_mean"]) == pytest.approx(
+        0.3 / 9.0, abs=1e-14
+    )
     assert float(final_layer1["max_gap"]) == pytest.approx(0.3, abs=1e-14)
 
     alibi_cfg = RolloutConfig(
@@ -598,7 +676,9 @@ def test_content_priors_measured_heads_monotonicity_and_beta_predictions(tmp_pat
         num_layers=3,
         kernel_config=AlibiKernelConfig(
             attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25]]),
-            content_config=ScalarContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+            content_config=ScalarContentPriorConfig(
+                diagonal_scores=[[0.0]], base_scores=[[0.0]]
+            ),
         ),
         lambda_schedule_config=ConstantLambdaScheduleConfig(lambda_const=0.5),
     )
@@ -606,8 +686,12 @@ def test_content_priors_measured_heads_monotonicity_and_beta_predictions(tmp_pat
     schedules = {0.8: [0.2, 0.4, 0.6], 1.0: [0.3, 0.5, 0.7], 1.2: [0.4, 0.6, 0.8]}
     for beta, schedule in schedules.items():
         predicted = beta_report.predict_beta_profile(alibi_kernels, schedule=schedule)
-        assert np.allclose(predicted, np.asarray(EXPECTED_BETA_PROFILES[beta]), atol=1e-14, rtol=0.0)
+        assert np.allclose(
+            predicted, np.asarray(EXPECTED_BETA_PROFILES[beta]), atol=1e-14, rtol=0.0
+        )
         operator_product = np.eye(8, dtype=np.float64)
         for kernel, weight in zip(alibi_kernels, schedule, strict=True):
-            operator_product = add_residual(kernel, attention_weight=weight) @ operator_product
+            operator_product = (
+                add_residual(kernel, attention_weight=weight) @ operator_product
+            )
         assert np.allclose(predicted, operator_product[-1], atol=1e-14, rtol=0.0)

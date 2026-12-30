@@ -137,7 +137,10 @@ def test_empirical_configs_pin_exact_model_and_dataset_revisions() -> None:
     assert DCLM_BASELINE_REVISION == "a3b142c183aebe5af344955ae20836eb34dcf69b"
     assert WIKIPEDIA_REVISION == "b04c8d1ceb2f5cd4588862100d08de323dccfbaa"
     assert FineWebEduConfig(dataset_name="fineweb-edu").revision == FINEWEB_EDU_REVISION
-    assert DCLMBaselineConfig(dataset_name="dclm-baseline").revision == DCLM_BASELINE_REVISION
+    assert (
+        DCLMBaselineConfig(dataset_name="dclm-baseline").revision
+        == DCLM_BASELINE_REVISION
+    )
     assert WikipediaConfig(dataset_name="wikipedia").revision == WIKIPEDIA_REVISION
 
     seen_models: set[str] = set()
@@ -153,7 +156,9 @@ def test_empirical_configs_pin_exact_model_and_dataset_revisions() -> None:
 
         dataset_dir = path.parts[3]
         assert dataset_dir in EXPECTED_DATASET_SPECS
-        expected_repo, expected_sample, expected_rev = EXPECTED_DATASET_SPECS[dataset_dir]
+        expected_repo, expected_sample, expected_rev = EXPECTED_DATASET_SPECS[
+            dataset_dir
+        ]
         assert cfg.dataset_config.dataset_name == dataset_dir
         assert cfg.dataset_config.repo_id == expected_repo
         assert cfg.dataset_config.sample == expected_sample
@@ -163,7 +168,9 @@ def test_empirical_configs_pin_exact_model_and_dataset_revisions() -> None:
     assert seen_models == set(EXPECTED_MODEL_REVISIONS)
 
 
-def test_revision_validators_reject_empty_whitespace_and_null_dataset_revisions() -> None:
+def test_revision_validators_reject_empty_whitespace_and_null_dataset_revisions() -> (
+    None
+):
     """Verify model and dataset configs reject blank revisions and dataset configs require a string."""
     assert HFModelConfig(model_id="tiny/bloom").revision is None
     for bad_rev in ("", "   ", "\t\n"):
@@ -243,7 +250,9 @@ def test_load_causal_lm_forwards_revision_and_resolves_model_revision(
     tokenizer_calls: list[dict[str, object]] = []
     model_calls: list[dict[str, object]] = []
 
-    def fake_tokenizer_from_pretrained(model_id: str, **kwargs: object) -> _StubTokenizer:
+    def fake_tokenizer_from_pretrained(
+        model_id: str, **kwargs: object
+    ) -> _StubTokenizer:
         tokenizer_calls.append({"model_id": model_id, **kwargs})
         return _StubTokenizer()
 
@@ -295,7 +304,9 @@ def test_load_causal_lm_forwards_revision_and_resolves_model_revision(
     assert extract_model_revision(model, fallback=fallback) == fallback
     monkeypatch.setattr(model.config, "_commit_hash", "")
     assert extract_model_revision(model, fallback=fallback) == fallback
-    monkeypatch.setattr(model.config, "_commit_hash", "053d9cd9fbe814e091294f67fcfedb3397b954bb")
+    monkeypatch.setattr(
+        model.config, "_commit_hash", "053d9cd9fbe814e091294f67fcfedb3397b954bb"
+    )
     assert (
         extract_model_revision(model, fallback=fallback)
         == "053d9cd9fbe814e091294f67fcfedb3397b954bb"
@@ -334,10 +345,18 @@ def test_provenance_records_fallback_revision_and_resume_rejects_mismatch(
         forward_config=ForwardMeasurementConfig(mode="branch_only"),
         attribution_config=AttributionMeasurementConfig(),
     )
-    assert empirical_main.run_empirical(eval_cfg, seed=42, checkpoint_every=1, no_resume=True)
-    assert read_provenance_metadata(run_dir / "forward" / "run_meta.json").model_revision == rev_a
+    assert empirical_main.run_empirical(
+        eval_cfg, seed=42, checkpoint_every=1, no_resume=True
+    )
     assert (
-        read_provenance_metadata(run_dir / "attribution" / "run_meta.json").model_revision == rev_a
+        read_provenance_metadata(run_dir / "forward" / "run_meta.json").model_revision
+        == rev_a
+    )
+    assert (
+        read_provenance_metadata(
+            run_dir / "attribution" / "run_meta.json"
+        ).model_revision
+        == rev_a
     )
 
     # Verify blank-out resume rejects a different model revision.
@@ -382,7 +401,9 @@ def test_provenance_records_fallback_revision_and_resume_rejects_mismatch(
         empirical_blankout.run_blankout_measurement(
             model=model,
             eval_config=mismatched_cfg,
-            blankout_config=BlankoutMeasurementConfig(num_samples=2, position_batch_size=2),
+            blankout_config=BlankoutMeasurementConfig(
+                num_samples=2, position_batch_size=2
+            ),
             prompt_stream=_make_prompt_stream(tmp_path, mismatched_cfg),
             output_dir=blank_dir,
             seed=42,
@@ -424,7 +445,9 @@ def test_provenance_records_fallback_revision_and_resume_rejects_mismatch(
         no_resume=True,
         stop_context=GracefulStopContext(),
     )
-    assert read_provenance_metadata(forward_dir / "run_meta.json").model_revision == rev_a
+    assert (
+        read_provenance_metadata(forward_dir / "run_meta.json").model_revision == rev_a
+    )
 
     attribution_dir = tmp_path / "attribution_sig"
     assert empirical_attribution.run_attribution_measurement(
@@ -438,4 +461,7 @@ def test_provenance_records_fallback_revision_and_resume_rejects_mismatch(
         no_resume=True,
         stop_context=GracefulStopContext(),
     )
-    assert read_provenance_metadata(attribution_dir / "run_meta.json").model_revision == rev_a
+    assert (
+        read_provenance_metadata(attribution_dir / "run_meta.json").model_revision
+        == rev_a
+    )

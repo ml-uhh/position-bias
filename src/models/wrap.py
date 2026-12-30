@@ -56,7 +56,9 @@ def _wrap_smollm3_layers(model: SmolLM3ForCausalLM) -> None:
         assert isinstance(layer, SmolLM3DecoderLayer)
         layer.self_attn = _replace_attention_module(
             current=layer.self_attn,
-            replacement=SmolLM3AttentionWrapper(config=model.config, layer_idx=layer_idx),
+            replacement=SmolLM3AttentionWrapper(
+                config=model.config, layer_idx=layer_idx
+            ),
             reference_weight=layer.self_attn.q_proj.weight,
         )
 

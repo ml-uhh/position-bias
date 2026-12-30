@@ -46,10 +46,16 @@ class AttentionConfig(pydantic.BaseModel):
                 raise ValueError("All alibi_slopes lists must have the same length")
         if self.head_weights is not None:
             if len(self.head_weights) != len(self.alibi_slopes):
-                raise ValueError("head_weights must have the same outer length as alibi_slopes")
-            for weights, slopes in zip(self.head_weights, self.alibi_slopes, strict=True):
+                raise ValueError(
+                    "head_weights must have the same outer length as alibi_slopes"
+                )
+            for weights, slopes in zip(
+                self.head_weights, self.alibi_slopes, strict=True
+            ):
                 if len(weights) != len(slopes):
-                    raise ValueError("Each head_weights list must match the corresponding alibi_slopes length")
+                    raise ValueError(
+                        "Each head_weights list must match the corresponding alibi_slopes length"
+                    )
                 if not any(weight > 0 for weight in weights):
                     raise ValueError("At least one head weight must be positive")
         return self
@@ -76,7 +82,9 @@ def normalize_head_weights(
     if head_weights is None:
         return np.full(num_heads, 1.0 / num_heads, dtype=np.float64)
     selected_layer = min(layer_index, len(head_weights) - 1)
-    weights: Float[np.ndarray, " num_heads"] = np.asarray(head_weights[selected_layer], dtype=np.float64)
+    weights: Float[np.ndarray, " num_heads"] = np.asarray(
+        head_weights[selected_layer], dtype=np.float64
+    )
     total = float(weights.sum())
     if total <= 0.0:
         raise ValueError("Head weights must sum to a positive value")
@@ -101,20 +109,30 @@ def compute_row_softmax(
         Row-stochastic probability matrix on permitted entries.
 
     """
-    masked_scores: Float[np.ndarray, "sequence_length sequence_length"] = np.where(mask, scores, -np.inf)
+    masked_scores: Float[np.ndarray, "sequence_length sequence_length"] = np.where(
+        mask, scores, -np.inf
+    )
     row_max: Float[np.ndarray, "sequence_length 1"] = einops.reduce(
         masked_scores,
         "query key -> query 1",
         "max",
     )
-    shifted: Float[np.ndarray, "sequence_length sequence_length"] = masked_scores - row_max
-    exps: Float[np.ndarray, "sequence_length sequence_length"] = np.zeros_like(shifted, dtype=np.float64)
+    shifted: Float[np.ndarray, "sequence_length sequence_length"] = (
+        masked_scores - row_max
+    )
+    exps: Float[np.ndarray, "sequence_length sequence_length"] = np.zeros_like(
+        shifted, dtype=np.float64
+    )
     finite: Bool[np.ndarray, "sequence_length sequence_length"] = np.isfinite(shifted)
     exps[finite] = np.exp(shifted[finite])
-    denom: Float[np.ndarray, "sequence_length 1"] = einops.reduce(exps, "query key -> query 1", "sum")
-    softmax_scores: Float[np.ndarray, "sequence_length sequence_length"] = np.zeros_like(
-        exps,
-        dtype=np.float64,
+    denom: Float[np.ndarray, "sequence_length 1"] = einops.reduce(
+        exps, "query key -> query 1", "sum"
+    )
+    softmax_scores: Float[np.ndarray, "sequence_length sequence_length"] = (
+        np.zeros_like(
+            exps,
+            dtype=np.float64,
+        )
     )
     valid_rows: Bool[np.ndarray, " sequence_length"] = denom[:, 0] > 0.0
     softmax_scores[valid_rows] = exps[valid_rows] / denom[valid_rows]
@@ -141,9 +159,12 @@ def make_head_attention(
         Attention probability matrix for the head.
 
     """
-    scores: Float[np.ndarray, "sequence_length sequence_length"] = content_scores + compute_alibi_scores(
-        alpha=alibi_slope,
-        mask=mask,
+    scores: Float[np.ndarray, "sequence_length sequence_length"] = (
+        content_scores
+        + compute_alibi_scores(
+            alpha=alibi_slope,
+            mask=mask,
+        )
     )
     return compute_row_softmax(scores / config.softmax_temperature, mask=mask)
 
@@ -224,8 +245,12 @@ def aggregate_measured_attention(
     )
     if not np.allclose(row_sums, 1.0, atol=1e-5, rtol=1e-5):
         max_error = float(np.max(np.abs(row_sums - 1.0)))
-        raise ValueError(f"Measured attention rows are not normalized; max error={max_error:.3e}")
+        raise ValueError(
+            f"Measured attention rows are not normalized; max error={max_error:.3e}"
+        )
     return np.asarray(
-        einops.einsum(head_weights, head_attention, "heads, heads query key -> query key"),
+        einops.einsum(
+            head_weights, head_attention, "heads, heads query key -> query key"
+        ),
         dtype=np.float64,
     )

@@ -130,7 +130,19 @@ def _read_csv_rows(path: Path) -> list[dict[str, str]]:
 def _populate_synthetic_render_results(results_dir: Path) -> None:
     model_metrics = {
         "falcon-rw-7b": (0.61, 0.59, 0.22, 0.08, 0.01, 0.0, 0.01, 0.1, 0.2, 0.01, 0.02),
-        "qwen2.5-7b": (0.63, 0.58, 0.19, 0.09, 0.02, 0.03, 0.04, 0.15, 0.25, 0.02, 0.03),
+        "qwen2.5-7b": (
+            0.63,
+            0.58,
+            0.19,
+            0.09,
+            0.02,
+            0.03,
+            0.04,
+            0.15,
+            0.25,
+            0.02,
+            0.03,
+        ),
     }
     for model, values in model_metrics.items():
         attn, fixed, rel, shap, cross, within, comb, lam0, lam1, ci0, ci1 = values
@@ -186,7 +198,9 @@ def _populate_synthetic_render_results(results_dir: Path) -> None:
 
         attr_dir = results_dir / "wikipedia" / "2048" / model / "attribution"
         attr_dir.mkdir(parents=True, exist_ok=True)
-        np.save(attr_dir / "output_prob_input_grad_l2_mean.npy", np.array([0.3, 0.2, 0.5]))
+        np.save(
+            attr_dir / "output_prob_input_grad_l2_mean.npy", np.array([0.3, 0.2, 0.5])
+        )
 
         atomic_write_csv(
             results_dir / "fineweb-edu" / "256" / model / "blankout" / "metrics.csv",
@@ -205,7 +219,12 @@ def _populate_synthetic_render_results(results_dir: Path) -> None:
             "threshold_unconditional_mean": 0.0002,
         }
         mono_path = (
-            results_dir / "fineweb-edu" / "256" / model / "monotonicity" / "monotonicity.csv"
+            results_dir
+            / "fineweb-edu"
+            / "256"
+            / model
+            / "monotonicity"
+            / "monotonicity.csv"
         )
         atomic_write_csv(mono_path, [mono_row])
 
@@ -245,7 +264,8 @@ def _assert_expected_render_tables(output_dir: Path) -> None:
     assert model_rows == expected_model_rows
 
     main_w256 = {
-        row["model"]: row for row in _read_csv_rows(output_dir / "tables" / "main_wasserstein_256.csv")
+        row["model"]: row
+        for row in _read_csv_rows(output_dir / "tables" / "main_wasserstein_256.csv")
     }
     assert float(main_w256["falcon-rw-7b"]["attention_only"]) == pytest.approx(0.61)
     assert float(main_w256["falcon-rw-7b"]["fixed_half"]) == pytest.approx(0.59)
@@ -254,39 +274,71 @@ def _assert_expected_render_tables(output_dir: Path) -> None:
     assert float(main_w256["qwen2.5-7b"]["fixed_half"]) == pytest.approx(0.58)
     assert float(main_w256["qwen2.5-7b"]["norm_shapley"]) == pytest.approx(0.09)
 
-    w256 = {row["model"]: row for row in _read_csv_rows(output_dir / "tables" / "wasserstein_256.csv")}
-    assert float(w256["falcon-rw-7b"]["fineweb-edu_attention_only"]) == pytest.approx(0.61)
+    w256 = {
+        row["model"]: row
+        for row in _read_csv_rows(output_dir / "tables" / "wasserstein_256.csv")
+    }
+    assert float(w256["falcon-rw-7b"]["fineweb-edu_attention_only"]) == pytest.approx(
+        0.61
+    )
     assert float(w256["falcon-rw-7b"]["fineweb-edu_fixed_half"]) == pytest.approx(0.59)
-    assert float(w256["falcon-rw-7b"]["fineweb-edu_norm_shapley"]) == pytest.approx(0.08)
-    assert float(w256["qwen2.5-7b"]["fineweb-edu_attention_only"]) == pytest.approx(0.63)
+    assert float(w256["falcon-rw-7b"]["fineweb-edu_norm_shapley"]) == pytest.approx(
+        0.08
+    )
+    assert float(w256["qwen2.5-7b"]["fineweb-edu_attention_only"]) == pytest.approx(
+        0.63
+    )
     assert float(w256["qwen2.5-7b"]["fineweb-edu_fixed_half"]) == pytest.approx(0.58)
     assert float(w256["qwen2.5-7b"]["fineweb-edu_norm_shapley"]) == pytest.approx(0.09)
 
     w2048_list = _read_csv_rows(output_dir / "tables" / "wasserstein_2048.csv")
-    assert list(w2048_list[0]) == ["model", "attention_only", "fixed_half", "norm_shapley"]
+    assert list(w2048_list[0]) == [
+        "model",
+        "attention_only",
+        "fixed_half",
+        "norm_shapley",
+    ]
     w2048 = {row["model"]: row for row in w2048_list}
     assert set(w2048) == {"falcon-rw-7b", "qwen2.5-7b"}
     assert float(w2048["qwen2.5-7b"]["norm_shapley"]) == pytest.approx(0.09)
 
-    blankout_rows = {row["model"]: row for row in _read_csv_rows(output_dir / "tables" / "blankout.csv")}
+    blankout_rows = {
+        row["model"]: row
+        for row in _read_csv_rows(output_dir / "tables" / "blankout.csv")
+    }
     assert float(blankout_rows["falcon-rw-7b"]["norm_shapley"]) == pytest.approx(0.1)
-    assert float(blankout_rows["qwen2.5-7b"]["blankout_vs_gradient"]) == pytest.approx(0.05)
+    assert float(blankout_rows["qwen2.5-7b"]["blankout_vs_gradient"]) == pytest.approx(
+        0.05
+    )
     assert float(blankout_rows["Mean"]["norm_shapley"]) == pytest.approx(0.1)
 
     approx_rows = {
-        row["model"]: row for row in _read_csv_rows(output_dir / "tables" / "approximation_errors.csv")
+        row["model"]: row
+        for row in _read_csv_rows(output_dir / "tables" / "approximation_errors.csv")
     }
-    assert float(approx_rows["falcon-rw-7b"]["fineweb-edu_cross_layer"]) == pytest.approx(10.0)
-    assert float(approx_rows["qwen2.5-7b"]["fineweb-edu_combined"]) == pytest.approx(40.0)
+    assert float(
+        approx_rows["falcon-rw-7b"]["fineweb-edu_cross_layer"]
+    ) == pytest.approx(10.0)
+    assert float(approx_rows["qwen2.5-7b"]["fineweb-edu_combined"]) == pytest.approx(
+        40.0
+    )
 
-    mixing_rows = {row["model"]: row for row in _read_csv_rows(output_dir / "tables" / "mixing_ablation.csv")}
+    mixing_rows = {
+        row["model"]: row
+        for row in _read_csv_rows(output_dir / "tables" / "mixing_ablation.csv")
+    }
     assert float(mixing_rows["falcon-rw-7b"]["relative_norm"]) == pytest.approx(0.22)
     assert float(mixing_rows["qwen2.5-7b"]["relative_norm"]) == pytest.approx(0.19)
     assert float(mixing_rows["Mean"]["relative_norm"]) == pytest.approx(0.205)
 
-    mono_rows = {row["model"]: row for row in _read_csv_rows(output_dir / "tables" / "monotonicity.csv")}
+    mono_rows = {
+        row["model"]: row
+        for row in _read_csv_rows(output_dir / "tables" / "monotonicity.csv")
+    }
     assert float(mono_rows["falcon-rw-7b"]["violation_rate"]) == pytest.approx(0.01)
-    assert float(mono_rows["qwen2.5-7b"]["unconditional_shortfall"]) == pytest.approx(0.0002)
+    assert float(mono_rows["qwen2.5-7b"]["unconditional_shortfall"]) == pytest.approx(
+        0.0002
+    )
 
     intv_deltas = _read_csv_rows(output_dir / "tables" / "intervention_deltas.csv")
     assert [(row["model"], float(row["beta"])) for row in intv_deltas] == [
@@ -298,9 +350,12 @@ def _assert_expected_render_tables(output_dir: Path) -> None:
     assert float(intv_deltas[0]["predicted_prefix"]) == pytest.approx(-2.0)
 
     intv_stability = {
-        row["model"]: row for row in _read_csv_rows(output_dir / "tables" / "intervention_stability.csv")
+        row["model"]: row
+        for row in _read_csv_rows(output_dir / "tables" / "intervention_stability.csv")
     }
-    assert float(intv_stability["qwen2.5-7b"]["beta_1.2_top1_pct"]) == pytest.approx(88.0)
+    assert float(intv_stability["qwen2.5-7b"]["beta_1.2_top1_pct"]) == pytest.approx(
+        88.0
+    )
 
     license_rows = _read_csv_rows(output_dir / "tables" / "licenses.csv")
     assert len(license_rows) == 10
@@ -333,7 +388,9 @@ def test_paper_render_outputs_match_expected(tmp_path: Path) -> None:
         assert fig_path.stat().st_size > 0
 
 
-def _assert_report_metrics_match(actual: dict[str, Any], expected: dict[str, Any]) -> None:
+def _assert_report_metrics_match(
+    actual: dict[str, Any], expected: dict[str, Any]
+) -> None:
     assert actual["betas"] == expected["betas"]
     for key in (
         "w1",
@@ -351,24 +408,40 @@ def _assert_report_metrics_match(actual: dict[str, Any], expected: dict[str, Any
         for subkey, target in expected[key].items():
             assert np.allclose(actual[key][subkey], target, atol=1e-12)
     for beta_key, target in expected["stability"].items():
-        assert actual["stability"][beta_key]["mean_kl"] == pytest.approx(target["mean_kl"], abs=1e-12)
-        assert actual["stability"][beta_key]["top1_unchanged_fraction"] == pytest.approx(
+        assert actual["stability"][beta_key]["mean_kl"] == pytest.approx(
+            target["mean_kl"], abs=1e-12
+        )
+        assert actual["stability"][beta_key][
+            "top1_unchanged_fraction"
+        ] == pytest.approx(
             target["top1_unchanged_fraction"],
             abs=1e-12,
         )
     for beta_key, target in expected["profile_trend"].items():
         entry = actual["profile_trend"][beta_key]
-        assert entry["sign_agreement"] == pytest.approx(target["sign_agreement"], abs=1e-12)
+        assert entry["sign_agreement"] == pytest.approx(
+            target["sign_agreement"], abs=1e-12
+        )
         assert entry["spearman"] == pytest.approx(target["spearman"], abs=1e-12)
-        assert np.allclose(entry["sign_agreement_ci"], target["sign_agreement_ci"], atol=1e-12)
+        assert np.allclose(
+            entry["sign_agreement_ci"], target["sign_agreement_ci"], atol=1e-12
+        )
         assert np.allclose(entry["spearman_ci"], target["spearman_ci"], atol=1e-12)
 
 
-def _assert_sweep_trend_matches(actual: dict[str, Any], expected: dict[str, Any]) -> None:
+def _assert_sweep_trend_matches(
+    actual: dict[str, Any], expected: dict[str, Any]
+) -> None:
     assert actual["prefix_trend"] == pytest.approx(expected["prefix_trend"], abs=1e-12)
-    assert actual["recency_trend"] == pytest.approx(expected["recency_trend"], abs=1e-12)
-    assert np.allclose(actual["prefix_trend_ci"], expected["prefix_trend_ci"], atol=1e-12)
-    assert np.allclose(actual["recency_trend_ci"], expected["recency_trend_ci"], atol=1e-12)
+    assert actual["recency_trend"] == pytest.approx(
+        expected["recency_trend"], abs=1e-12
+    )
+    assert np.allclose(
+        actual["prefix_trend_ci"], expected["prefix_trend_ci"], atol=1e-12
+    )
+    assert np.allclose(
+        actual["recency_trend_ci"], expected["recency_trend_ci"], atol=1e-12
+    )
 
 
 def test_beta_report_standard_and_sweep_metrics(tmp_path: Path) -> None:
@@ -410,7 +483,9 @@ def test_beta_report_standard_and_sweep_metrics(tmp_path: Path) -> None:
         num_layers=2,
         kernel_config=AlibiKernelConfig(
             attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25]]),
-            content_config=ScalarContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+            content_config=ScalarContentPriorConfig(
+                diagonal_scores=[[0.0]], base_scores=[[0.0]]
+            ),
         ),
         lambda_schedule_config=CustomLambdaScheduleConfig(lambdas_custom=[0.5, 0.5]),
     )
@@ -433,7 +508,9 @@ def test_beta_report_standard_and_sweep_metrics(tmp_path: Path) -> None:
         intervention_config=std_cfg_path,
         baseline_rollout_config=rollout_path,
     )
-    std_metrics = json.loads((root / "beta_results_metrics.json").read_text(encoding="utf-8"))
+    std_metrics = json.loads(
+        (root / "beta_results_metrics.json").read_text(encoding="utf-8")
+    )
     _assert_report_metrics_match(std_metrics, EXPECTED_STANDARD_REPORT)
     assert std_metrics["beta_sweep_trend"] is None
     assert std_metrics["bootstrap_samples"] == 25
@@ -443,7 +520,8 @@ def test_beta_report_standard_and_sweep_metrics(tmp_path: Path) -> None:
     kernels = compute_attention_kernels(rollout_cfg, archive=None)
     schedules = beta_report.load_shapley_schedules(branch_stats, betas=betas)
     predicted = {
-        beta: beta_report.predict_beta_profile(kernels, schedule=schedules[beta]) for beta in betas
+        beta: beta_report.predict_beta_profile(kernels, schedule=schedules[beta])
+        for beta in betas
     }
     dp_pred, dr_pred, dp_meas, dr_meas = beta_report.compute_deltas(
         predicted=predicted,
@@ -481,7 +559,9 @@ def test_beta_report_standard_and_sweep_metrics(tmp_path: Path) -> None:
         intervention_config=sweep_cfg_path,
         baseline_rollout_config=rollout_path,
     )
-    sweep_metrics = json.loads((root / "beta_sweep_results_metrics.json").read_text(encoding="utf-8"))
+    sweep_metrics = json.loads(
+        (root / "beta_sweep_results_metrics.json").read_text(encoding="utf-8")
+    )
     assert sweep_metrics["betas"] == list(betas)
     assert sweep_metrics["bootstrap_samples"] == 25
     assert sweep_metrics["tail_fraction"] == 0.25
@@ -492,7 +572,9 @@ def test_beta_report_standard_and_sweep_metrics(tmp_path: Path) -> None:
 def test_hf_model_config_validates_cache_dir_directory_path(tmp_path: Path) -> None:
     """HFModelConfig.cache_dir accepts None or an existing directory and rejects missing paths and files."""
     assert HFModelConfig(model_id="tiny/model", cache_dir=None).cache_dir is None
-    assert HFModelConfig(model_id="tiny/model", cache_dir=tmp_path).cache_dir == tmp_path
+    assert (
+        HFModelConfig(model_id="tiny/model", cache_dir=tmp_path).cache_dir == tmp_path
+    )
 
     with pytest.raises(pydantic.ValidationError):
         HFModelConfig(model_id="tiny/model", cache_dir=tmp_path / "missing_dir")
@@ -505,7 +587,9 @@ def test_hf_model_config_validates_cache_dir_directory_path(tmp_path: Path) -> N
 
 def test_paper_render_config_yaml_and_validation() -> None:
     """Verify that config/render.yaml matches the expected inventory and validates intervention model membership."""
-    config = load_config(Path("config/render.yaml"), render_paper_outputs.PaperRenderConfig)
+    config = load_config(
+        Path("config/render.yaml"), render_paper_outputs.PaperRenderConfig
+    )
     actual_models = {
         name: (spec.family, spec.parameters, spec.depth)
         for name, spec in config.models.items()
@@ -542,7 +626,9 @@ def test_paper_render_config_yaml_and_validation() -> None:
 
 def test_imports_have_no_environment_or_thread_side_effects() -> None:
     """Importing modules under src/ leaves MPLCONFIGDIR unset in the process environment."""
-    clean_env = {key: value for key, value in os.environ.items() if key != "MPLCONFIGDIR"}
+    clean_env = {
+        key: value for key, value in os.environ.items() if key != "MPLCONFIGDIR"
+    }
     clean_env["CUDA_VISIBLE_DEVICES"] = ""
     check_script = "import os, src.visualization.render, src.util.configs, src.empirical.main, src.rollout.main, src.intervention.beta_report; assert 'MPLCONFIGDIR' not in os.environ"
     result = subprocess.run(  # noqa: S603

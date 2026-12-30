@@ -60,7 +60,9 @@ def output_probability_attribution(
     assert isinstance(embed, nn.Embedding)
     embed_device = embed.weight.device
     device_mask: Int[Tensor, "batch sequence_length"] = attention_mask.to(embed_device)
-    inputs_embeds: Float[Tensor, "batch sequence_length hidden"] = embed(input_ids.to(embed_device)).detach()
+    inputs_embeds: Float[Tensor, "batch sequence_length hidden"] = embed(
+        input_ids.to(embed_device)
+    ).detach()
     inputs_embeds.requires_grad = True
 
     with GradientMemoryScope(model):
@@ -73,7 +75,9 @@ def output_probability_attribution(
             outputs.logits[:, -1, :].float(),
             dim=-1,
         )
-        predicted_probabilities: Float[Tensor, " batch"] = next_token_probabilities.max(dim=-1).values
+        predicted_probabilities: Float[Tensor, " batch"] = next_token_probabilities.max(
+            dim=-1
+        ).values
         gradients: Float[Tensor, "batch sequence_length hidden"] = torch.autograd.grad(
             predicted_probabilities.sum(),
             inputs_embeds,
@@ -107,10 +111,14 @@ def _compute_attribution_mean(
     attribution_sum: Float[Tensor, " sequence_length"] = raw_sum
     attribution_count: Int[Tensor, " sequence_length"] = raw_count
     if batches_done != batch_limit:
-        raise RuntimeError(f"Dataset ended after {batches_done} of {batch_limit} batches.")
+        raise RuntimeError(
+            f"Dataset ended after {batches_done} of {batch_limit} batches."
+        )
     if sample_count == 0 or bool(torch.any(attribution_count == 0).item()):
         raise RuntimeError("No valid samples were measured for one or more positions.")
-    attribution_mean: Float[np.ndarray, " sequence_length"] = (attribution_sum / attribution_count).numpy()
+    attribution_mean: Float[np.ndarray, " sequence_length"] = (
+        attribution_sum / attribution_count
+    ).numpy()
     mean_predicted_probability = float(state["confidence_sum"]) / sample_count
     return attribution_mean, batches_done, sample_count, mean_predicted_probability
 
@@ -129,7 +137,9 @@ def run_attribution_measurement(
 ) -> bool:
     """Measure and save the corpus-mean final-output attribution profile."""
     if attribution_is_complete(output_dir=output_dir) and not no_resume:
-        LoggerWrapper.info("Skipping completed attribution measurement", output_dir=str(output_dir))
+        LoggerWrapper.info(
+            "Skipping completed attribution measurement", output_dir=str(output_dir)
+        )
         return True
 
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -163,8 +173,12 @@ def run_attribution_measurement(
         )
     else:
         state = {
-            "attribution_sum": torch.zeros(eval_config.sequence_length, dtype=torch.float64),
-            "attribution_count": torch.zeros(eval_config.sequence_length, dtype=torch.int64),
+            "attribution_sum": torch.zeros(
+                eval_config.sequence_length, dtype=torch.float64
+            ),
+            "attribution_count": torch.zeros(
+                eval_config.sequence_length, dtype=torch.int64
+            ),
             "confidence_sum": 0.0,
             "sample_count": 0,
             "batches_processed": 0,
@@ -178,12 +192,12 @@ def run_attribution_measurement(
         desc="Output attribution",
     )
     for batch_index, batch in progress:
-        attribution_result: tuple[Float[Tensor, "batch sequence_length"], Float[Tensor, " batch"]] = (
-            output_probability_attribution(
-                model,
-                input_ids=batch["input_ids"],
-                attention_mask=batch["attention_mask"],
-            )
+        attribution_result: tuple[
+            Float[Tensor, "batch sequence_length"], Float[Tensor, " batch"]
+        ] = output_probability_attribution(
+            model,
+            input_ids=batch["input_ids"],
+            attention_mask=batch["attention_mask"],
         )
         attribution, confidence = attribution_result
         mask: Float[Tensor, "batch sequence_length"] = batch["attention_mask"].to(
@@ -191,12 +205,18 @@ def run_attribution_measurement(
             dtype=attribution.dtype,
         )
         state["attribution_sum"] += (
-            einops.reduce(attribution * mask, "batch seq -> seq", "sum").cpu().to(torch.float64)
+            einops.reduce(attribution * mask, "batch seq -> seq", "sum")
+            .cpu()
+            .to(torch.float64)
         )
         state["attribution_count"] += (
-            einops.reduce(batch["attention_mask"], "batch seq -> seq", "sum").cpu().to(torch.int64)
+            einops.reduce(batch["attention_mask"], "batch seq -> seq", "sum")
+            .cpu()
+            .to(torch.int64)
         )
-        state["confidence_sum"] = float(state["confidence_sum"]) + float(confidence.sum().item())
+        state["confidence_sum"] = float(state["confidence_sum"]) + float(
+            confidence.sum().item()
+        )
         state["sample_count"] = int(state["sample_count"]) + confidence.numel()
         state["batches_processed"] = batch_index + 1
         batches_done = int(state["batches_processed"])
@@ -225,7 +245,9 @@ def run_attribution_measurement(
     attribution_mean, batches_done, sample_count, mean_predicted_probability = (
         _compute_attribution_mean(state, batch_limit=batch_limit)
     )
-    atomic_write_npy(output_dir / "output_prob_input_grad_l2_mean.npy", attribution_mean)
+    atomic_write_npy(
+        output_dir / "output_prob_input_grad_l2_mean.npy", attribution_mean
+    )
     metadata = ProvenanceMetadata(
         stage="attribution",
         completed=True,

@@ -106,20 +106,26 @@ class Qwen2AttentionWrapper(Qwen2Attention):
             Attention output and attention weights.
 
         """
-        query_states: Float[torch.Tensor, "batch heads sequence_length head_dim"] = einops.rearrange(
-            self.q_proj(hidden_states),
-            "batch sequence_length (heads head_dim) -> batch heads sequence_length head_dim",
-            head_dim=self.head_dim,
+        query_states: Float[torch.Tensor, "batch heads sequence_length head_dim"] = (
+            einops.rearrange(
+                self.q_proj(hidden_states),
+                "batch sequence_length (heads head_dim) -> batch heads sequence_length head_dim",
+                head_dim=self.head_dim,
+            )
         )
-        key_states: Float[torch.Tensor, "batch kv_heads sequence_length head_dim"] = einops.rearrange(
-            self.k_proj(hidden_states),
-            "batch sequence_length (kv_heads head_dim) -> batch kv_heads sequence_length head_dim",
-            head_dim=self.head_dim,
+        key_states: Float[torch.Tensor, "batch kv_heads sequence_length head_dim"] = (
+            einops.rearrange(
+                self.k_proj(hidden_states),
+                "batch sequence_length (kv_heads head_dim) -> batch kv_heads sequence_length head_dim",
+                head_dim=self.head_dim,
+            )
         )
-        value_states: Float[torch.Tensor, "batch kv_heads sequence_length head_dim"] = einops.rearrange(
-            self.v_proj(hidden_states),
-            "batch sequence_length (kv_heads head_dim) -> batch kv_heads sequence_length head_dim",
-            head_dim=self.head_dim,
+        value_states: Float[torch.Tensor, "batch kv_heads sequence_length head_dim"] = (
+            einops.rearrange(
+                self.v_proj(hidden_states),
+                "batch sequence_length (kv_heads head_dim) -> batch kv_heads sequence_length head_dim",
+                head_dim=self.head_dim,
+            )
         )
 
         cos: Float[torch.Tensor, "batch sequence_length head_dim"]
@@ -145,7 +151,8 @@ class Qwen2AttentionWrapper(Qwen2Attention):
             ...,
             tuple[
                 Float[torch.Tensor, "batch sequence_length heads head_dim"],
-                Float[torch.Tensor, "batch heads sequence_length key_sequence_length"] | None,
+                Float[torch.Tensor, "batch heads sequence_length key_sequence_length"]
+                | None,
             ],
         ] = eager_attention_forward
         if self.config._attn_implementation != "eager":  # noqa: SLF001
@@ -154,7 +161,10 @@ class Qwen2AttentionWrapper(Qwen2Attention):
             ]
 
         attn_output: Float[torch.Tensor, "batch sequence_length heads head_dim"]
-        attn_weights: Float[torch.Tensor, "batch heads sequence_length key_sequence_length"] | None
+        attn_weights: (
+            Float[torch.Tensor, "batch heads sequence_length key_sequence_length"]
+            | None
+        )
         attn_output, attn_weights = attention_interface(
             self,
             query_states,
@@ -182,9 +192,13 @@ class Qwen2AttentionWrapper(Qwen2Attention):
                 ),
             )
 
-        attn_output_flat: Float[torch.Tensor, "batch sequence_length hidden"] = einops.rearrange(
-            attn_output,
-            "batch sequence_length heads head_dim -> batch sequence_length (heads head_dim)",
-        ).contiguous()
-        projected: Float[torch.Tensor, "batch sequence_length hidden"] = self.o_proj(attn_output_flat)
+        attn_output_flat: Float[torch.Tensor, "batch sequence_length hidden"] = (
+            einops.rearrange(
+                attn_output,
+                "batch sequence_length heads head_dim -> batch sequence_length (heads head_dim)",
+            ).contiguous()
+        )
+        projected: Float[torch.Tensor, "batch sequence_length hidden"] = self.o_proj(
+            attn_output_flat
+        )
         return projected, attn_weights

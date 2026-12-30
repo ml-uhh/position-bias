@@ -11,7 +11,9 @@ from src.util.logging import LoggingConfig
 DEFAULT_INTERVENTION_CONFIG_PATH = Path("config/intervention.yaml")
 DEFAULT_RENDER_CONFIG_PATH = Path("config/render.yaml")
 
-ForwardMode = Literal["branch_only", "alibi_attention", "rope_transport", "rope_kernel_only"]
+ForwardMode = Literal[
+    "branch_only", "alibi_attention", "rope_transport", "rope_kernel_only"
+]
 
 
 def _validate_beta_tuple(betas: tuple[float, ...]) -> tuple[float, ...]:
@@ -20,7 +22,9 @@ def _validate_beta_tuple(betas: tuple[float, ...]) -> tuple[float, ...]:
     if list(betas) != sorted(betas):
         raise ValueError(f"betas must be sorted ascending, got {betas}.")
     if 1.0 not in betas:
-        raise ValueError(f"betas must include 1.0 as the fixed reference point, got {betas}.")
+        raise ValueError(
+            f"betas must include 1.0 as the fixed reference point, got {betas}."
+        )
     return betas
 
 

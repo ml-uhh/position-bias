@@ -129,7 +129,9 @@ def _assert_expected_pipeline_outputs(
     for key, expected in EXPECTED_ROLLOUT_METRICS.items():
         assert rollout_rows[key] == pytest.approx(expected, abs=1e-12)
 
-    standalone_matrix = np.load(standalone_dir / "rollout_matrix.npy", allow_pickle=False)
+    standalone_matrix = np.load(
+        standalone_dir / "rollout_matrix.npy", allow_pickle=False
+    )
     assert float(np.max(np.abs(standalone_matrix.sum(axis=1) - 1.0))) == pytest.approx(
         EXPECTED_STANDALONE_SUMMARY["max_row_sum_err"],
         abs=1e-12,
@@ -157,7 +159,9 @@ def _assert_expected_pipeline_outputs(
         assert blankout_rows[key] == pytest.approx(expected, abs=1e-12)
 
     intv_metrics = json.loads(
-        (run_dir / "intervention" / "beta_results_metrics.json").read_text(encoding="utf-8"),
+        (run_dir / "intervention" / "beta_results_metrics.json").read_text(
+            encoding="utf-8"
+        ),
     )
     for key, expected in EXPECTED_INTERVENTION_W1.items():
         assert float(intv_metrics["w1"][key]) == pytest.approx(expected, abs=1e-12)
@@ -229,10 +233,16 @@ def test_all_entrypoints_produce_expected_outputs(
             sequence_length=6,
             save_path=run_dir,
             hf_model_config=HFModelConfig(model_id="tiny/bloom"),
-            forward_config=ForwardMeasurementConfig(mode="branch_only", query_chunk_size=2),
+            forward_config=ForwardMeasurementConfig(
+                mode="branch_only", query_chunk_size=2
+            ),
             attribution_config=AttributionMeasurementConfig(),
-            blankout_config=BlankoutMeasurementConfig(num_samples=2, position_batch_size=3),
-            intervention_config=InterventionMeasurementConfig(num_prompts=2, betas=(0.8, 1.0, 1.2)),
+            blankout_config=BlankoutMeasurementConfig(
+                num_samples=2, position_batch_size=3
+            ),
+            intervention_config=InterventionMeasurementConfig(
+                num_prompts=2, betas=(0.8, 1.0, 1.2)
+            ),
         ),
     )
     rollout_cfg_path = tmp_path / "rollout.yaml"
@@ -242,10 +252,16 @@ def test_all_entrypoints_produce_expected_outputs(
             sequence_length=6,
             num_layers=2,
             kernel_config=AlibiKernelConfig(
-                attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25]]),
-                content_config=ScalarContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+                attention_config=AttentionConfig(
+                    num_heads=2, alibi_slopes=[[0.5, 0.25]]
+                ),
+                content_config=ScalarContentPriorConfig(
+                    diagonal_scores=[[0.0]], base_scores=[[0.0]]
+                ),
             ),
-            lambda_schedule_config=CustomLambdaScheduleConfig(lambdas_custom=[0.5, 0.5]),
+            lambda_schedule_config=CustomLambdaScheduleConfig(
+                lambdas_custom=[0.5, 0.5]
+            ),
         ),
     )
     icfg_path = tmp_path / "intervention.yaml"
@@ -289,7 +305,9 @@ def test_all_entrypoints_produce_expected_outputs(
 
     empirical_main.main(eval_cfg_path, seed=42, checkpoint_every=1, no_resume=True)
     rollout_main.evaluate_command(rollout_config=rollout_cfg_path, run_dir=run_dir)
-    rollout_main.standalone_command(config_file=rollout_cfg_path, save_dir=standalone_dir)
+    rollout_main.standalone_command(
+        config_file=rollout_cfg_path, save_dir=standalone_dir
+    )
     rollout_main.monotonicity_command(
         rollout_config=rollout_cfg_path,
         output=run_dir / "monotonicity" / "monotonicity.csv",
@@ -394,7 +412,15 @@ def test_logger_wrapper_formats_and_exception_rendering(
         records = [json.loads(line) for line in file_text.splitlines()]
         assert len(records) == 3
         for record in records:
-            for key in ("timestamp", "level", "process_id", "filename", "lineno", "func_name", "event"):
+            for key in (
+                "timestamp",
+                "level",
+                "process_id",
+                "filename",
+                "lineno",
+                "func_name",
+                "event",
+            ):
                 assert key in record
             assert record["filename"] != "logging.py"
         assert records[0]["level"] == "debug"
@@ -427,7 +453,10 @@ def test_logger_wrapper_level_filtering_and_file_modes(
     assert "first debug" not in first_stdout
     assert "first info" not in first_stdout
     assert "first warning" in first_stdout
-    first_lines = [json.loads(line)["event"] for line in log_file.read_text(encoding="utf-8").splitlines()]
+    first_lines = [
+        json.loads(line)["event"]
+        for line in log_file.read_text(encoding="utf-8").splitlines()
+    ]
     assert first_lines == ["first debug", "first info", "first warning"]
 
     LoggerWrapper.reset()
@@ -444,8 +473,16 @@ def test_logger_wrapper_level_filtering_and_file_modes(
     )
     LoggerWrapper.debug("second debug")
     LoggerWrapper.info("second info")
-    appended_lines = [json.loads(line)["event"] for line in log_file.read_text(encoding="utf-8").splitlines()]
-    assert appended_lines == ["first debug", "first info", "first warning", "second info"]
+    appended_lines = [
+        json.loads(line)["event"]
+        for line in log_file.read_text(encoding="utf-8").splitlines()
+    ]
+    assert appended_lines == [
+        "first debug",
+        "first info",
+        "first warning",
+        "second info",
+    ]
 
     LoggerWrapper.reset()
     LoggerWrapper.initialize(
@@ -460,7 +497,10 @@ def test_logger_wrapper_level_filtering_and_file_modes(
         is_main_process=True,
     )
     LoggerWrapper.info("fresh entry")
-    overwritten_lines = [json.loads(line)["event"] for line in log_file.read_text(encoding="utf-8").splitlines()]
+    overwritten_lines = [
+        json.loads(line)["event"]
+        for line in log_file.read_text(encoding="utf-8").splitlines()
+    ]
     assert overwritten_lines == ["fresh entry"]
 
 
@@ -550,10 +590,16 @@ def test_declarative_yaml_logging_configs_write_structured_files(
                 log_format="json",
                 console_colors=False,
             ),
-            forward_config=ForwardMeasurementConfig(mode="branch_only", query_chunk_size=2),
+            forward_config=ForwardMeasurementConfig(
+                mode="branch_only", query_chunk_size=2
+            ),
             attribution_config=AttributionMeasurementConfig(),
-            blankout_config=BlankoutMeasurementConfig(num_samples=2, position_batch_size=3),
-            intervention_config=InterventionMeasurementConfig(num_prompts=2, betas=(0.8, 1.0, 1.2)),
+            blankout_config=BlankoutMeasurementConfig(
+                num_samples=2, position_batch_size=3
+            ),
+            intervention_config=InterventionMeasurementConfig(
+                num_prompts=2, betas=(0.8, 1.0, 1.2)
+            ),
         ),
     )
     rollout_cfg_path = tmp_path / "rollout.yaml"
@@ -563,10 +609,16 @@ def test_declarative_yaml_logging_configs_write_structured_files(
             sequence_length=6,
             num_layers=2,
             kernel_config=AlibiKernelConfig(
-                attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25]]),
-                content_config=ScalarContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+                attention_config=AttentionConfig(
+                    num_heads=2, alibi_slopes=[[0.5, 0.25]]
+                ),
+                content_config=ScalarContentPriorConfig(
+                    diagonal_scores=[[0.0]], base_scores=[[0.0]]
+                ),
             ),
-            lambda_schedule_config=CustomLambdaScheduleConfig(lambdas_custom=[0.5, 0.5]),
+            lambda_schedule_config=CustomLambdaScheduleConfig(
+                lambdas_custom=[0.5, 0.5]
+            ),
             logging_config=LoggingConfig(
                 log_file_path=rollout_log,
                 log_format="json",
@@ -627,7 +679,9 @@ def test_declarative_yaml_logging_configs_write_structured_files(
     LoggerWrapper.reset()
     rollout_main.evaluate_command(rollout_config=rollout_cfg_path, run_dir=run_dir)
     LoggerWrapper.reset()
-    rollout_main.standalone_command(config_file=rollout_cfg_path, save_dir=standalone_dir)
+    rollout_main.standalone_command(
+        config_file=rollout_cfg_path, save_dir=standalone_dir
+    )
     LoggerWrapper.reset()
     rollout_main.monotonicity_command(
         rollout_config=rollout_cfg_path,
@@ -659,7 +713,10 @@ def test_declarative_yaml_logging_configs_write_structured_files(
         (intv_log, "Wrote beta_results_metrics.json", "beta_report.py"),
         (render_log, "Rendered available tables and figures", "render.py"),
     ):
-        records = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
+        records = [
+            json.loads(line)
+            for line in log_path.read_text(encoding="utf-8").splitlines()
+        ]
         matching = [record for record in records if record["event"] == expected_event]
         assert matching, log_path
         assert matching[0]["filename"] == expected_filename

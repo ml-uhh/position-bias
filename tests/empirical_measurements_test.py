@@ -69,6 +69,7 @@ class _InterventionExpected(TypedDict):
     target_id: int
     betas: dict[str, _BetaExpected]
 
+
 ALL_ARCH_NAMES = ("bloom", "falcon", "mpt", "qwen2", "qwen3", "smollm3")
 ROPE_ARCH_NAMES = ("qwen2", "qwen3", "smollm3")
 
@@ -129,15 +130,50 @@ EXPECTED_LAMBDAS: dict[str, dict[str, list[float]]] = {
 EXPECTED_ROPE_TRANSPORT_LAST_ROW: dict[str, list[list[float]]] = {
     "qwen2": [
         [0.3419916033744812, 0.0, 0.0, 0.2743064761161804, 0.0, 0.3837019205093384],
-        [0.24046769738197327, 0.25609540939331055, 0.0, 0.1684633493423462, 0.0, 0.3349735736846924],
+        [
+            0.24046769738197327,
+            0.25609540939331055,
+            0.0,
+            0.1684633493423462,
+            0.0,
+            0.3349735736846924,
+        ],
     ],
     "qwen3": [
-        [0.2309878021478653, 0.09435531497001648, 0.17158038914203644, 0.5030764937400818, 0.0, 0.0],
-        [0.4895409941673279, 0.2862151861190796, 0.015040780417621136, 0.20790943503379822, 0.0012936062412336469, 0.0],
+        [
+            0.2309878021478653,
+            0.09435531497001648,
+            0.17158038914203644,
+            0.5030764937400818,
+            0.0,
+            0.0,
+        ],
+        [
+            0.4895409941673279,
+            0.2862151861190796,
+            0.015040780417621136,
+            0.20790943503379822,
+            0.0012936062412336469,
+            0.0,
+        ],
     ],
     "smollm3": [
-        [0.3616698384284973, 0.28522929549217224, 0.29600754380226135, 0.0, 0.057093337178230286, 0.0],
-        [0.3489024341106415, 0.194937065243721, 0.1536746472120285, 0.05823061615228653, 0.24425524473190308, 0.0],
+        [
+            0.3616698384284973,
+            0.28522929549217224,
+            0.29600754380226135,
+            0.0,
+            0.057093337178230286,
+            0.0,
+        ],
+        [
+            0.3489024341106415,
+            0.194937065243721,
+            0.1536746472120285,
+            0.05823061615228653,
+            0.24425524473190308,
+            0.0,
+        ],
     ],
 }
 
@@ -240,7 +276,12 @@ EXPECTED_INTERVENTION: dict[str, _InterventionExpected] = {
                     3.0385335776372813e-05,
                     0.029735976830124855,
                 ],
-                "logits_top4": [0.16120505332946777, 0.057780921459198, -0.0027213655412197113, -0.05720299482345581],
+                "logits_top4": [
+                    0.16120505332946777,
+                    0.057780921459198,
+                    -0.0027213655412197113,
+                    -0.05720299482345581,
+                ],
             },
             "1.0": {
                 "score": [
@@ -251,7 +292,12 @@ EXPECTED_INTERVENTION: dict[str, _InterventionExpected] = {
                     3.804229709203355e-05,
                     0.029746918007731438,
                 ],
-                "logits_top4": [0.16113802790641785, 0.057854507118463516, -0.0026801805943250656, -0.05720344930887222],
+                "logits_top4": [
+                    0.16113802790641785,
+                    0.057854507118463516,
+                    -0.0026801805943250656,
+                    -0.05720344930887222,
+                ],
             },
             "1.2": {
                 "score": [
@@ -262,7 +308,12 @@ EXPECTED_INTERVENTION: dict[str, _InterventionExpected] = {
                     4.572310717776418e-05,
                     0.029757896438241005,
                 ],
-                "logits_top4": [0.1610713005065918, 0.05792770907282829, -0.002638973295688629, -0.05720400810241699],
+                "logits_top4": [
+                    0.1610713005065918,
+                    0.05792770907282829,
+                    -0.002638973295688629,
+                    -0.05720400810241699,
+                ],
             },
         },
     },
@@ -278,7 +329,12 @@ EXPECTED_INTERVENTION: dict[str, _InterventionExpected] = {
                     0.007722965907305479,
                     0.11566003412008286,
                 ],
-                "logits_top4": [-0.0022787898778915405, 0.07475123554468155, -0.07593736052513123, -0.05381044000387192],
+                "logits_top4": [
+                    -0.0022787898778915405,
+                    0.07475123554468155,
+                    -0.07593736052513123,
+                    -0.05381044000387192,
+                ],
             },
             "1.0": {
                 "score": [
@@ -289,7 +345,12 @@ EXPECTED_INTERVENTION: dict[str, _InterventionExpected] = {
                     0.009665915742516518,
                     0.11667023599147797,
                 ],
-                "logits_top4": [-0.0022580884397029877, 0.07437026500701904, -0.07830677926540375, -0.055187832564115524],
+                "logits_top4": [
+                    -0.0022580884397029877,
+                    0.07437026500701904,
+                    -0.07830677926540375,
+                    -0.055187832564115524,
+                ],
             },
             "1.2": {
                 "score": [
@@ -300,7 +361,12 @@ EXPECTED_INTERVENTION: dict[str, _InterventionExpected] = {
                     0.011609560810029507,
                     0.11763111501932144,
                 ],
-                "logits_top4": [-0.002361088991165161, 0.07395853102207184, -0.08045119792222977, -0.05646032094955444],
+                "logits_top4": [
+                    -0.002361088991165161,
+                    0.07395853102207184,
+                    -0.08045119792222977,
+                    -0.05646032094955444,
+                ],
             },
         },
     },
@@ -430,7 +496,7 @@ def _make_prompt_stream(
         cache_path=eval_cfg.save_path / "tokenized_inputs.pt",
         skip_batches=skip_batches,
     )
-    stream._cached_batches = [  # noqa: SLF001
+    stream._cached_batches = [
         {key: value.clone() for key, value in batch.items()} for batch in batches
     ]
     return stream
@@ -458,15 +524,23 @@ def test_forward_branch_stats_and_lambdas(
     )
 
     with BranchActivationCapture.from_model(model) as capture, torch.inference_mode():
-        model(input_ids=batches[0]["input_ids"], attention_mask=batches[0]["attention_mask"], use_cache=False)
+        model(
+            input_ids=batches[0]["input_ids"],
+            attention_mask=batches[0]["attention_mask"],
+            use_cache=False,
+        )
         rel_values: list[float] = []
         ns_values: list[float] = []
         for residual, attention_output in capture.layer_pairs():
             rel_val, ns_val = compute_lambda_variants(residual, attention_output)
             rel_values.append(float(rel_val.item()))
             ns_values.append(float(ns_val.item()))
-    assert np.allclose(rel_values, EXPECTED_LAMBDAS[arch_name]["rel"], atol=1e-12, rtol=0.0)
-    assert np.allclose(ns_values, EXPECTED_LAMBDAS[arch_name]["ns"], atol=1e-12, rtol=0.0)
+    assert np.allclose(
+        rel_values, EXPECTED_LAMBDAS[arch_name]["rel"], atol=1e-12, rtol=0.0
+    )
+    assert np.allclose(
+        ns_values, EXPECTED_LAMBDAS[arch_name]["ns"], atol=1e-12, rtol=0.0
+    )
 
     eval_cfg = EvalConfig(
         batch_size=1,
@@ -492,9 +566,21 @@ def test_forward_branch_stats_and_lambdas(
         )
 
     with np.load(eval_cfg.save_path / "forward" / "forward_stats.npz") as archive:
-        assert np.allclose(archive["lambdas_relative_norm"][0], EXPECTED_LAMBDAS[arch_name]["rel"], atol=1e-12)
-        assert np.allclose(archive["lambdas_norm_shapley"][0], EXPECTED_LAMBDAS[arch_name]["ns"], atol=1e-12)
-        assert np.allclose(archive["branch_inner_products"][0], EXPECTED_BRANCH_STATS[arch_name], atol=1e-12)
+        assert np.allclose(
+            archive["lambdas_relative_norm"][0],
+            EXPECTED_LAMBDAS[arch_name]["rel"],
+            atol=1e-12,
+        )
+        assert np.allclose(
+            archive["lambdas_norm_shapley"][0],
+            EXPECTED_LAMBDAS[arch_name]["ns"],
+            atol=1e-12,
+        )
+        assert np.allclose(
+            archive["branch_inner_products"][0],
+            EXPECTED_BRANCH_STATS[arch_name],
+            atol=1e-12,
+        )
 
 
 @pytest.mark.parametrize("arch_name", ROPE_ARCH_NAMES)
@@ -543,7 +629,9 @@ def test_rope_forward_transport_and_kernel_only(
         assert empirical_forward.run_forward_measurement(
             model=model,
             eval_config=eval_cfg,
-            forward_config=ForwardMeasurementConfig(mode="rope_kernel_only", num_batches=1, query_chunk_size=2),
+            forward_config=ForwardMeasurementConfig(
+                mode="rope_kernel_only", num_batches=1, query_chunk_size=2
+            ),
             prompt_stream=stream,
             output_dir=tmp_path / f"{arch_name}_one",
             seed=42,
@@ -557,14 +645,34 @@ def test_rope_forward_transport_and_kernel_only(
         np.load(tmp_path / f"{arch_name}_kernel" / "forward_stats.npz") as kernel_npz,
         np.load(tmp_path / f"{arch_name}_one" / "forward_stats.npz") as one_npz,
     ):
-        assert np.allclose(full_npz["lambdas_relative_norm"][0], EXPECTED_LAMBDAS[arch_name]["rel"], atol=1e-12)
-        assert np.allclose(full_npz["lambdas_norm_shapley"][0], EXPECTED_LAMBDAS[arch_name]["ns"], atol=1e-12)
-        assert np.allclose(full_npz["branch_inner_products"][0], EXPECTED_BRANCH_STATS[arch_name], atol=1e-12)
-        assert np.allclose(full_npz["mean_transport_kernel"], kernel_npz["mean_transport_kernel"], atol=1e-6)
-        assert np.allclose(full_npz["mean_transport_kernel"].sum(axis=-1), 1.0, atol=1e-6)
+        assert np.allclose(
+            full_npz["lambdas_relative_norm"][0],
+            EXPECTED_LAMBDAS[arch_name]["rel"],
+            atol=1e-12,
+        )
+        assert np.allclose(
+            full_npz["lambdas_norm_shapley"][0],
+            EXPECTED_LAMBDAS[arch_name]["ns"],
+            atol=1e-12,
+        )
+        assert np.allclose(
+            full_npz["branch_inner_products"][0],
+            EXPECTED_BRANCH_STATS[arch_name],
+            atol=1e-12,
+        )
+        assert np.allclose(
+            full_npz["mean_transport_kernel"],
+            kernel_npz["mean_transport_kernel"],
+            atol=1e-6,
+        )
+        assert np.allclose(
+            full_npz["mean_transport_kernel"].sum(axis=-1), 1.0, atol=1e-6
+        )
         assert bool(kernel_npz["kernel_only"]) is True
         assert bool(full_npz["kernel_only"]) is False
-        assert np.allclose(full_npz["input_profile_norm_shapley"].sum(), 1.0, atol=1e-12)
+        assert np.allclose(
+            full_npz["input_profile_norm_shapley"].sum(), 1.0, atol=1e-12
+        )
         assert np.allclose(
             one_npz["mean_transport_kernel"][:, -1, :],
             EXPECTED_ROPE_TRANSPORT_LAST_ROW[arch_name],
@@ -612,7 +720,9 @@ def test_output_attribution_values_and_corpus_mean(
         input_ids=batches[1]["input_ids"],
         attention_mask=batches[1]["attention_mask"],
     )
-    expected_mean = 0.5 * (full_attr[0].double().numpy() + second_attr[0].double().numpy())
+    expected_mean = 0.5 * (
+        full_attr[0].double().numpy() + second_attr[0].double().numpy()
+    )
     stream = _make_prompt_stream(eval_cfg, batches, monkeypatch, skip_batches=0)
     with GracefulStopContext() as stop_context, stream:
         assert empirical_attribution.run_attribution_measurement(
@@ -626,7 +736,9 @@ def test_output_attribution_values_and_corpus_mean(
             no_resume=True,
             stop_context=stop_context,
         )
-    saved_mean = np.load(eval_cfg.save_path / "attribution" / "output_prob_input_grad_l2_mean.npy")
+    saved_mean = np.load(
+        eval_cfg.save_path / "attribution" / "output_prob_input_grad_l2_mean.npy"
+    )
     assert np.allclose(saved_mean, expected_mean, atol=1e-7, rtol=0.0)
 
 
@@ -679,7 +791,9 @@ def test_blankout_and_matched_gradient_values(
         assert empirical_blankout.run_blankout_measurement(
             model=model,
             eval_config=eval_cfg,
-            blankout_config=BlankoutMeasurementConfig(num_samples=2, position_batch_size=3),
+            blankout_config=BlankoutMeasurementConfig(
+                num_samples=2, position_batch_size=3
+            ),
             prompt_stream=stream,
             output_dir=out_dir,
             seed=42,
@@ -689,13 +803,17 @@ def test_blankout_and_matched_gradient_values(
         )
     with np.load(out_dir / "blankout_profiles.npz") as archive:
         assert np.allclose(archive["blankout_raw"][0], expected["scores"], atol=1e-6)
-        assert np.allclose(archive["probability_gradient_raw"][0], expected["grad"], atol=1e-7)
+        assert np.allclose(
+            archive["probability_gradient_raw"][0], expected["grad"], atol=1e-7
+        )
         assert int(archive["target_ids"][0]) == expected["target_id"]
         b_norm = archive["blankout"]
         g_norm = archive["matched_probability_gradient"]
     with (out_dir / "metrics.csv").open(encoding="utf-8", newline="") as stream_csv:
         rows = {row["profile"]: row for row in csv.DictReader(stream_csv)}
-    assert float(rows["matched_probability_gradient"]["w1_to_blankout"]) == pytest.approx(
+    assert float(
+        rows["matched_probability_gradient"]["w1_to_blankout"]
+    ) == pytest.approx(
         normalized_wasserstein_1(b_norm, g_norm),
         abs=1e-12,
     )
@@ -738,7 +856,9 @@ def test_intervention_manifest_branch_stats_and_beta_gradients(
         num_layers=2,
         kernel_config=AlibiKernelConfig(
             attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25]]),
-            content_config=ScalarContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+            content_config=ScalarContentPriorConfig(
+                diagonal_scores=[[0.0]], base_scores=[[0.0]]
+            ),
         ),
         lambda_schedule_config=CustomLambdaScheduleConfig(lambdas_custom=[0.5, 0.5]),
     )
@@ -751,7 +871,9 @@ def test_intervention_manifest_branch_stats_and_beta_gradients(
         assert empirical_intervention.run_intervention_measurement(
             model=model,
             eval_config=eval_cfg,
-            intervention_config=InterventionMeasurementConfig(num_prompts=2, betas=(0.8, 1.0, 1.2)),
+            intervention_config=InterventionMeasurementConfig(
+                num_prompts=2, betas=(0.8, 1.0, 1.2)
+            ),
             prompt_stream=stream,
             output_dir=intv_dir,
             seed=42,
@@ -763,12 +885,25 @@ def test_intervention_manifest_branch_stats_and_beta_gradients(
 
     with np.load(intv_dir / "prompt_manifest.npz", allow_pickle=False) as manifest_npz:
         assert int(manifest_npz["target_ids"][0]) == expected["target_id"]
-    with np.load(intv_dir / "baseline_branch_stats.npz", allow_pickle=False) as branch_npz:
-        assert np.allclose(branch_npz["statistics"][0], EXPECTED_BRANCH_STATS[arch_name], atol=1e-12, rtol=0.0)
+    with np.load(
+        intv_dir / "baseline_branch_stats.npz", allow_pickle=False
+    ) as branch_npz:
+        assert np.allclose(
+            branch_npz["statistics"][0],
+            EXPECTED_BRANCH_STATS[arch_name],
+            atol=1e-12,
+            rtol=0.0,
+        )
     for beta_str, beta_expected in expected["betas"].items():
-        with np.load(intv_dir / f"beta_{beta_str}" / "beta_outputs.npz", allow_pickle=False) as beta_npz:
-            assert np.allclose(beta_npz["raw_gradient_profiles"][0], beta_expected["score"], atol=1e-7)
-            assert np.allclose(beta_npz["final_logits"][0, :4], beta_expected["logits_top4"], atol=1e-6)
+        with np.load(
+            intv_dir / f"beta_{beta_str}" / "beta_outputs.npz", allow_pickle=False
+        ) as beta_npz:
+            assert np.allclose(
+                beta_npz["raw_gradient_profiles"][0], beta_expected["score"], atol=1e-7
+            )
+            assert np.allclose(
+                beta_npz["final_logits"][0, :4], beta_expected["logits_top4"], atol=1e-6
+            )
 
     icfg_path = tmp_path / "intervention.yaml"
     save_config(
@@ -783,7 +918,9 @@ def test_intervention_manifest_branch_stats_and_beta_gradients(
         intervention_config=icfg_path,
         baseline_rollout_config=rollout_path,
     )
-    report = json.loads((intv_dir / "beta_results_metrics.json").read_text(encoding="utf-8"))
+    report = json.loads(
+        (intv_dir / "beta_results_metrics.json").read_text(encoding="utf-8")
+    )
     assert set(report["w1"]) == {"0.8", "1.0", "1.2"}
     assert set(report["stability"]) == {"0.8", "1.2"}
     assert cast("Callable[[float], float]", lambda v: v)(report["w1"]["1.0"]) >= 0.0
@@ -799,7 +936,9 @@ def test_single_load_multitask_skip_and_rope_prerequisite(
     load_calls = 0
     dataset_calls = 0
 
-    def fake_load_model(_cfg: EvalConfig, **_kw: object) -> tuple[PreTrainedModel, object]:
+    def fake_load_model(
+        _cfg: EvalConfig, **_kw: object
+    ) -> tuple[PreTrainedModel, object]:
         nonlocal load_calls
         load_calls += 1
         return bloom, object()
@@ -821,31 +960,45 @@ def test_single_load_multitask_skip_and_rope_prerequisite(
         forward_config=ForwardMeasurementConfig(mode="branch_only"),
         attribution_config=AttributionMeasurementConfig(),
         blankout_config=BlankoutMeasurementConfig(num_samples=2, position_batch_size=3),
-        intervention_config=InterventionMeasurementConfig(num_prompts=2, betas=(0.8, 1.0, 1.2)),
+        intervention_config=InterventionMeasurementConfig(
+            num_prompts=2, betas=(0.8, 1.0, 1.2)
+        ),
     )
-    assert empirical_main.run_empirical(cfg, seed=42, checkpoint_every=1, no_resume=False)
+    assert empirical_main.run_empirical(
+        cfg, seed=42, checkpoint_every=1, no_resume=False
+    )
     assert load_calls == 1
     assert dataset_calls == 1
     assert (cfg.save_path / "forward" / "forward_stats.npz").exists()
-    assert (cfg.save_path / "attribution" / "output_prob_input_grad_l2_mean.npy").exists()
+    assert (
+        cfg.save_path / "attribution" / "output_prob_input_grad_l2_mean.npy"
+    ).exists()
     assert (cfg.save_path / "blankout" / "blankout_profiles.npz").exists()
     assert (cfg.save_path / "intervention" / "beta_1.2" / "beta_outputs.npz").exists()
 
-    assert empirical_main.run_empirical(cfg, seed=42, checkpoint_every=1, no_resume=False)
+    assert empirical_main.run_empirical(
+        cfg, seed=42, checkpoint_every=1, no_resume=False
+    )
     assert load_calls == 1
 
     qwen2 = _build_tiny_model("qwen2")
-    monkeypatch.setattr(empirical_main, "load_causal_lm", lambda _cfg, **_kw: (qwen2, object()))
+    monkeypatch.setattr(
+        empirical_main, "load_causal_lm", lambda _cfg, **_kw: (qwen2, object())
+    )
     rope_cfg = EvalConfig(
         batch_size=1,
         num_batches=2,
         sequence_length=6,
         save_path=tmp_path / "rope_missing_forward",
         hf_model_config=HFModelConfig(model_id="tiny/qwen2"),
-        intervention_config=InterventionMeasurementConfig(num_prompts=2, betas=(0.8, 1.0, 1.2)),
+        intervention_config=InterventionMeasurementConfig(
+            num_prompts=2, betas=(0.8, 1.0, 1.2)
+        ),
     )
     with pytest.raises(FileNotFoundError, match=r"forward_stats\.npz"):
-        empirical_main.run_empirical(rope_cfg, seed=42, checkpoint_every=1, no_resume=False)
+        empirical_main.run_empirical(
+            rope_cfg, seed=42, checkpoint_every=1, no_resume=False
+        )
 
 
 def test_graceful_stop_restores_handlers_and_resumes_all_tasks(
@@ -869,7 +1022,9 @@ def test_graceful_stop_restores_handlers_and_resumes_all_tasks(
     batches = _sample_batches()
 
     def _interrupt_after_first(items: list[dict[str, torch.Tensor]]) -> object:
-        class _InterruptDataset(torch.utils.data.IterableDataset[dict[str, torch.Tensor]]):
+        class _InterruptDataset(
+            torch.utils.data.IterableDataset[dict[str, torch.Tensor]]
+        ):
             @override
             def __iter__(self) -> Iterator[dict[str, torch.Tensor]]:
                 for idx, item in enumerate(items, start=1):
@@ -877,25 +1032,33 @@ def test_graceful_stop_restores_handlers_and_resumes_all_tasks(
                         active = signal.getsignal(signal.SIGINT)
                         assert callable(active)
                         assert not isinstance(active, int)
-                        cast("Callable[[int, FrameType | None], object]", active)(signal.SIGINT, None)
+                        cast("Callable[[int, FrameType | None], object]", active)(
+                            signal.SIGINT, None
+                        )
                     yield item
 
         return _InterruptDataset()
 
-    monkeypatch.setattr(empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object()))
+    monkeypatch.setattr(
+        empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object())
+    )
     cfg = EvalConfig(
         batch_size=1,
         num_batches=2,
         sequence_length=6,
         save_path=tmp_path / "resume_intv",
         hf_model_config=HFModelConfig(model_id="tiny/bloom"),
-        intervention_config=InterventionMeasurementConfig(num_prompts=2, betas=(0.8, 1.0, 1.2)),
+        intervention_config=InterventionMeasurementConfig(
+            num_prompts=2, betas=(0.8, 1.0, 1.2)
+        ),
     )
     monkeypatch.setattr(
         "src.util.execution.load_wrapped_dataset",
         lambda _c, **_kw: _interrupt_after_first(_unbatched(batches)),
     )
-    assert not empirical_main.run_empirical(cfg, seed=42, checkpoint_every=1, no_resume=False)
+    assert not empirical_main.run_empirical(
+        cfg, seed=42, checkpoint_every=1, no_resume=False
+    )
     assert (cfg.save_path / "intervention" / "baseline_checkpoint.pt").exists()
     assert signal.getsignal(signal.SIGINT) is orig_sigint
 
@@ -903,7 +1066,16 @@ def test_graceful_stop_restores_handlers_and_resumes_all_tasks(
         "src.util.execution.load_wrapped_dataset",
         lambda _c, **_kw: _unbatched(batches),
     )
-    assert empirical_main.run_empirical(cfg, seed=42, checkpoint_every=1, no_resume=False)
+    assert empirical_main.run_empirical(
+        cfg, seed=42, checkpoint_every=1, no_resume=False
+    )
     assert not (cfg.save_path / "intervention" / "baseline_checkpoint.pt").exists()
-    with np.load(cfg.save_path / "intervention" / "baseline_branch_stats.npz", allow_pickle=False) as branch_npz:
-        assert np.allclose(branch_npz["statistics"][0], EXPECTED_BRANCH_STATS["bloom"], atol=1e-12, rtol=0.0)
+    with np.load(
+        cfg.save_path / "intervention" / "baseline_branch_stats.npz", allow_pickle=False
+    ) as branch_npz:
+        assert np.allclose(
+            branch_npz["statistics"][0],
+            EXPECTED_BRANCH_STATS["bloom"],
+            atol=1e-12,
+            rtol=0.0,
+        )

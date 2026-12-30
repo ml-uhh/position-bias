@@ -35,7 +35,11 @@ DEFAULT_DATASET_LABELS: dict[str, str] = {
 }
 APPROXIMATION_ERROR_SCALE = 1e3
 PERCENT_SCALE = 100.0
-ROLLOUT_TABLE_VARIANTS: tuple[str, ...] = ("attention_only", "fixed_half", "norm_shapley")
+ROLLOUT_TABLE_VARIANTS: tuple[str, ...] = (
+    "attention_only",
+    "fixed_half",
+    "norm_shapley",
+)
 APPROXIMATION_COMPONENTS: tuple[str, ...] = ("cross_layer", "within_layer", "combined")
 BLANKOUT_COLUMNS: tuple[str, ...] = (
     "attention_only",
@@ -191,7 +195,9 @@ class PaperRenderConfig(pydantic.BaseModel):
         """Validate model membership and positional-encoding families across configured rosters."""
         if not self.models:
             raise ValueError("models must be non-empty.")
-        rosters: tuple[tuple[str, Sequence[str], Literal["alibi", "rope"] | None], ...] = (
+        rosters: tuple[
+            tuple[str, Sequence[str], Literal["alibi", "rope"] | None], ...
+        ] = (
             ("intervention_models", self.intervention_models, None),
             ("figure_1_models", self.figure_1_models, None),
             ("figure_2_models", self.figure_2_models, "alibi"),
@@ -202,10 +208,14 @@ class PaperRenderConfig(pydantic.BaseModel):
         for field_name, names, expected_family in rosters:
             missing = [name for name in names if name not in self.models]
             if missing:
-                raise ValueError(f"{field_name} contains unknown model names: {', '.join(missing)}.")
+                raise ValueError(
+                    f"{field_name} contains unknown model names: {', '.join(missing)}."
+                )
             if expected_family is not None:
                 mismatched = [
-                    name for name in names if self.models[name].family != expected_family
+                    name
+                    for name in names
+                    if self.models[name].family != expected_family
                 ]
                 if mismatched:
                     raise ValueError(
@@ -214,7 +224,9 @@ class PaperRenderConfig(pydantic.BaseModel):
         return self
 
     def _models_for_family(self, family: Literal["alibi", "rope"]) -> tuple[str, ...]:
-        return tuple(name for name, spec in self.models.items() if spec.family == family)
+        return tuple(
+            name for name, spec in self.models.items() if spec.family == family
+        )
 
     @property
     def resolved_figure_1_models(self) -> tuple[str, ...]:
@@ -231,7 +243,9 @@ class PaperRenderConfig(pydantic.BaseModel):
         if self.figure_2_models:
             return self.figure_2_models
         excluded = set(self.resolved_figure_1_models)
-        return tuple(name for name in self._models_for_family("alibi") if name not in excluded)
+        return tuple(
+            name for name in self._models_for_family("alibi") if name not in excluded
+        )
 
     @property
     def resolved_figure_3_models(self) -> tuple[str, ...]:
@@ -239,7 +253,9 @@ class PaperRenderConfig(pydantic.BaseModel):
         if self.figure_3_models:
             return self.figure_3_models
         excluded = set(self.resolved_figure_1_models)
-        return tuple(name for name in self._models_for_family("rope") if name not in excluded)
+        return tuple(
+            name for name in self._models_for_family("rope") if name not in excluded
+        )
 
     @property
     def resolved_figure_6_alibi_models(self) -> tuple[str, ...]:
@@ -269,7 +285,9 @@ def read_csv(path: Path) -> list[dict[str, str]]:
 def rollout_metrics(directory: Path) -> dict[str, float]:
     """Extract normalized W1 metrics for all four rollout schedules from metrics.csv."""
     rows = read_csv(directory / "metrics.csv")
-    by_name = {row["variant"]: row for row in rows if row["aggregation"] == "mean_field"}
+    by_name = {
+        row["variant"]: row for row in rows if row["aggregation"] == "mean_field"
+    }
     return {
         key: float(by_name[key]["wasserstein_normalized"])
         for key in ("attention_only", "fixed_half", "relative_norm", "norm_shapley")
@@ -454,10 +472,19 @@ def render_approximation_table(
     collected: dict[tuple[str, str], dict[str, float]] = {}
     for model in config.models:
         for dataset in config.main_datasets:
-            path = results_dir / dataset / "256" / model / "rollout" / "approximation_metrics.csv"
+            path = (
+                results_dir
+                / dataset
+                / "256"
+                / model
+                / "rollout"
+                / "approximation_metrics.csv"
+            )
             if not path.exists():
                 continue
-            target = next(item for item in read_csv(path) if item["variant"] == "norm_shapley")
+            target = next(
+                item for item in read_csv(path) if item["variant"] == "norm_shapley"
+            )
             collected[(model, dataset)] = {
                 component: float(target[component]) * APPROXIMATION_ERROR_SCALE
                 for component in APPROXIMATION_COMPONENTS
@@ -522,7 +549,14 @@ def render_monotonicity_table(
     rows: list[dict[str, Any]] = []
     for model in config.models:
         for dataset in config.main_datasets:
-            path = results_dir / dataset / "256" / model / "monotonicity" / "monotonicity.csv"
+            path = (
+                results_dir
+                / dataset
+                / "256"
+                / model
+                / "monotonicity"
+                / "monotonicity.csv"
+            )
             if not path.exists():
                 continue
             aggregate = read_csv(path)[-1]
@@ -531,8 +565,12 @@ def render_monotonicity_table(
                     "model": model,
                     "dataset": dataset,
                     "violation_rate": float(aggregate["threshold_violation_rate"]),
-                    "conditional_shortfall": float(aggregate["threshold_conditional_mean"]),
-                    "unconditional_shortfall": float(aggregate["threshold_unconditional_mean"]),
+                    "conditional_shortfall": float(
+                        aggregate["threshold_conditional_mean"]
+                    ),
+                    "unconditional_shortfall": float(
+                        aggregate["threshold_unconditional_mean"]
+                    ),
                 },
             )
     write_table(output_dir, stem="monotonicity", rows=rows)
@@ -571,12 +609,16 @@ def render_intervention_tables(
                 {
                     "model": model,
                     "beta": beta,
-                    "predicted_prefix": float(values["delta_prefix_predicted"][key]) * PERCENT_SCALE,
-                    "measured_prefix": float(values["delta_prefix_measured"][key]) * PERCENT_SCALE,
+                    "predicted_prefix": float(values["delta_prefix_predicted"][key])
+                    * PERCENT_SCALE,
+                    "measured_prefix": float(values["delta_prefix_measured"][key])
+                    * PERCENT_SCALE,
                     "prefix_ci_low": float(prefix_ci[0]) * PERCENT_SCALE,
                     "prefix_ci_high": float(prefix_ci[1]) * PERCENT_SCALE,
-                    "predicted_recency": float(values["delta_recency_predicted"][key]) * PERCENT_SCALE,
-                    "measured_recency": float(values["delta_recency_measured"][key]) * PERCENT_SCALE,
+                    "predicted_recency": float(values["delta_recency_predicted"][key])
+                    * PERCENT_SCALE,
+                    "measured_recency": float(values["delta_recency_measured"][key])
+                    * PERCENT_SCALE,
                     "recency_ci_low": float(recency_ci[0]) * PERCENT_SCALE,
                     "recency_ci_high": float(recency_ci[1]) * PERCENT_SCALE,
                 },
@@ -633,7 +675,11 @@ def _collect_profile_rows(
     *,
     dataset_profiles: Mapping[str, Mapping[str, Float[np.ndarray, " axis"]]],
 ) -> list[tuple[str, Mapping[str, Float[np.ndarray, " axis"]]]]:
-    return [(model, dataset_profiles[model]) for model in models if model in dataset_profiles]
+    return [
+        (model, dataset_profiles[model])
+        for model in models
+        if model in dataset_profiles
+    ]
 
 
 def _save_pdf(figure: Figure, output_path: Path) -> None:
@@ -666,7 +712,9 @@ def build_readme_profile_figure(
         Matplotlib figure styled to match the standalone README panel layout.
 
     """
-    values: Float[np.ndarray, " sequence_length"] = np.asarray(profile, dtype=np.float64)
+    values: Float[np.ndarray, " sequence_length"] = np.asarray(
+        profile, dtype=np.float64
+    )
     if values.ndim != 1 or values.size == 0:
         raise ValueError("profile must be a non-empty one-dimensional array.")
     _apply_paper_style()
@@ -756,7 +804,9 @@ def build_profile_grid_figure(
     header_pad = 0.42
     bottom_inches = 0.85 if include_column_captions else 0.48
     top_inches = 0.42
-    total_height = top_inches + bottom_inches + num_rows * row_height + (num_rows - 1) * header_pad
+    total_height = (
+        top_inches + bottom_inches + num_rows * row_height + (num_rows - 1) * header_pad
+    )
     fig, axes = plt.subplots(
         num_rows,
         num_cols,
@@ -776,7 +826,9 @@ def build_profile_grid_figure(
     for row_index, (model, profiles) in enumerate(rows):
         for col_index, (key, y_label, color, _caption) in enumerate(PROFILE_COLUMNS):
             axis = axes[row_index, col_index]
-            values: Float[np.ndarray, " sequence_length"] = np.asarray(profiles[key], dtype=np.float64)
+            values: Float[np.ndarray, " sequence_length"] = np.asarray(
+                profiles[key], dtype=np.float64
+            )
             positions: Int[np.ndarray, " sequence_length"] = np.arange(values.size)
             axis.plot(
                 positions,
@@ -826,7 +878,13 @@ def build_lambda_grid_figure(
     panels: Sequence[
         tuple[
             str,
-            Sequence[tuple[str, Float[np.ndarray, " num_layers"], Float[np.ndarray, " num_layers"]]],
+            Sequence[
+                tuple[
+                    str,
+                    Float[np.ndarray, " num_layers"],
+                    Float[np.ndarray, " num_layers"],
+                ]
+            ],
         ]
     ],
     model_colors: Mapping[str, str],
@@ -924,7 +982,12 @@ def build_context_grid_figure(
     caption_pad = 0.56
     top_inches = 0.25
     bottom_inches = 0.68
-    total_height = top_inches + bottom_inches + num_rows * row_height + (num_rows - 1) * caption_pad
+    total_height = (
+        top_inches
+        + bottom_inches
+        + num_rows * row_height
+        + (num_rows - 1) * caption_pad
+    )
     fig, axes = plt.subplots(
         num_rows,
         num_cols,
@@ -949,7 +1012,9 @@ def build_context_grid_figure(
                 axis.set_visible(False)
                 continue
             model, profile = row_entries[col_index]
-            values: Float[np.ndarray, " sequence_length"] = np.asarray(profile, dtype=np.float64)
+            values: Float[np.ndarray, " sequence_length"] = np.asarray(
+                profile, dtype=np.float64
+            )
             positions: Int[np.ndarray, " sequence_length"] = np.arange(values.size)
             axis.plot(
                 positions,
@@ -991,7 +1056,13 @@ def _render_composite_profile_and_lambda_figures(
         Sequence[
             tuple[
                 str,
-                Sequence[tuple[str, Float[np.ndarray, " num_layers"], Float[np.ndarray, " num_layers"]]],
+                Sequence[
+                    tuple[
+                        str,
+                        Float[np.ndarray, " num_layers"],
+                        Float[np.ndarray, " num_layers"],
+                    ]
+                ],
             ]
         ],
     ],
@@ -1038,7 +1109,13 @@ def render_profiles_and_lambdas(
         list[
             tuple[
                 str,
-                list[tuple[str, Float[np.ndarray, " num_layers"], Float[np.ndarray, " num_layers"]]],
+                list[
+                    tuple[
+                        str,
+                        Float[np.ndarray, " num_layers"],
+                        Float[np.ndarray, " num_layers"],
+                    ]
+                ],
             ]
         ],
     ] = {"alibi": [], "rope": []}
@@ -1046,7 +1123,13 @@ def render_profiles_and_lambdas(
     for dataset in config.main_datasets:
         schedules: dict[
             Literal["alibi", "rope"],
-            list[tuple[str, Float[np.ndarray, " num_layers"], Float[np.ndarray, " num_layers"]]],
+            list[
+                tuple[
+                    str,
+                    Float[np.ndarray, " num_layers"],
+                    Float[np.ndarray, " num_layers"],
+                ]
+            ],
         ] = {"alibi": [], "rope": []}
         for model, spec in config.models.items():
             directory = results_dir / dataset / "256" / model / "rollout"
@@ -1091,7 +1174,10 @@ def render_context_profiles(
     figure_root.mkdir(parents=True, exist_ok=True)
     for dataset in config.context_datasets:
         rows: list[list[tuple[str, Float[np.ndarray, " sequence_length"]]]] = []
-        for roster in (config.resolved_figure_6_alibi_models, config.resolved_figure_6_rope_models):
+        for roster in (
+            config.resolved_figure_6_alibi_models,
+            config.resolved_figure_6_rope_models,
+        ):
             row_entries: list[tuple[str, Float[np.ndarray, " sequence_length"]]] = []
             for model in roster:
                 path = (
@@ -1118,11 +1204,16 @@ def render_context_profiles(
 def main(
     results_dir: Annotated[
         Path,
-        typer.Option("--results-dir", help="Root directory containing experiment outputs."),
+        typer.Option(
+            "--results-dir", help="Root directory containing experiment outputs."
+        ),
     ] = DEFAULT_RESULTS,
     output_dir: Annotated[
         Path,
-        typer.Option("--output-dir", help="Destination directory for rendered tables and figures."),
+        typer.Option(
+            "--output-dir",
+            help="Destination directory for rendered tables and figures.",
+        ),
     ] = DEFAULT_OUTPUT,
     config_path: Annotated[
         Path,
@@ -1145,7 +1236,9 @@ def main(
     render_license_table(config, output_dir=output_dir)
     render_profiles_and_lambdas(config, results_dir=results_dir, output_dir=output_dir)
     render_context_profiles(config, results_dir=results_dir, output_dir=output_dir)
-    LoggerWrapper.info("Rendered available tables and figures", output_dir=str(output_dir))
+    LoggerWrapper.info(
+        "Rendered available tables and figures", output_dir=str(output_dir)
+    )
 
 
 if __name__ == "__main__":

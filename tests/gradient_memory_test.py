@@ -468,7 +468,9 @@ def test_blankout_probability_gradients_across_architectures(arch_name: str) -> 
         attention_mask=attention_mask,
         target=target_id,
     )
-    assert np.allclose(gradient.numpy(), EXPECTED_GRADIENT_BY_ARCH[arch_name], atol=1e-6, rtol=0.0)
+    assert np.allclose(
+        gradient.numpy(), EXPECTED_GRADIENT_BY_ARCH[arch_name], atol=1e-6, rtol=0.0
+    )
 
 
 @pytest.mark.parametrize("arch_name", ALL_ARCH_NAMES)
@@ -509,21 +511,29 @@ def _count_saved_tensors(model: PreTrainedModel, *, use_scope: bool) -> int:
 
     if use_scope:
         with GradientMemoryScope(model):
-            logits = model(
-                inputs_embeds=embeddings,
-                attention_mask=attention_mask,
-                use_cache=False,
-            ).logits[:, -1, :].float()
+            logits = (
+                model(
+                    inputs_embeds=embeddings,
+                    attention_mask=attention_mask,
+                    use_cache=False,
+                )
+                .logits[:, -1, :]
+                .float()
+            )
             probs = torch.softmax(logits, dim=-1)
             torch.autograd.grad(probs.max(dim=-1).values.sum(), embeddings)
         return saved_count
 
     with torch.autograd.graph.saved_tensors_hooks(pack, unpack):
-        logits = model(
-            inputs_embeds=embeddings,
-            attention_mask=attention_mask,
-            use_cache=False,
-        ).logits[:, -1, :].float()
+        logits = (
+            model(
+                inputs_embeds=embeddings,
+                attention_mask=attention_mask,
+                use_cache=False,
+            )
+            .logits[:, -1, :]
+            .float()
+        )
         probs = torch.softmax(logits, dim=-1)
         torch.autograd.grad(probs.max(dim=-1).values.sum(), embeddings)
     return saved_count
@@ -545,7 +555,9 @@ def test_gradient_checkpointing_reduces_saved_tensors_and_restores_blocks(
             super().__init__(pin_memory=pin_memory, device_type=device_type)
             real_pack = self.pack_hook
 
-            def counting_pack(tensor: torch.Tensor) -> tuple[torch.device, torch.Tensor]:
+            def counting_pack(
+                tensor: torch.Tensor,
+            ) -> tuple[torch.device, torch.Tensor]:
                 nonlocal scoped_saved
                 scoped_saved += 1
                 return real_pack(tensor)
@@ -582,7 +594,9 @@ def test_gradient_memory_scope_packs_to_cpu_and_restores_on_exception(
             super().__init__(pin_memory=False, device_type=device_type)
             real_pack = self.pack_hook
 
-            def recording_pack(tensor: torch.Tensor) -> tuple[torch.device, torch.Tensor]:
+            def recording_pack(
+                tensor: torch.Tensor,
+            ) -> tuple[torch.device, torch.Tensor]:
                 packed = real_pack(tensor)
                 packed_devices.append(packed[1].device.type)
                 return packed
@@ -602,11 +616,15 @@ def test_gradient_memory_scope_packs_to_cpu_and_restores_on_exception(
     monkeypatch.setattr("src.util.execution.save_on_cpu", _RecordingSaveOnCPU)
     scope = GradientMemoryScope(model)
     with scope:
-        logits = model(
-            inputs_embeds=embeddings,
-            attention_mask=attention_mask,
-            use_cache=False,
-        ).logits[:, -1, :].float()
+        logits = (
+            model(
+                inputs_embeds=embeddings,
+                attention_mask=attention_mask,
+                use_cache=False,
+            )
+            .logits[:, -1, :]
+            .float()
+        )
         torch.autograd.grad(logits.max(dim=-1).values.sum(), embeddings)
     assert events == ["init:pin=False", "enter", "exit"]
     assert packed_devices
@@ -615,11 +633,15 @@ def test_gradient_memory_scope_packs_to_cpu_and_restores_on_exception(
     events.clear()
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     with scope:
-        logits = model(
-            inputs_embeds=embeddings,
-            attention_mask=attention_mask,
-            use_cache=False,
-        ).logits[:, -1, :].float()
+        logits = (
+            model(
+                inputs_embeds=embeddings,
+                attention_mask=attention_mask,
+                use_cache=False,
+            )
+            .logits[:, -1, :]
+            .float()
+        )
         torch.autograd.grad(logits.max(dim=-1).values.sum(), embeddings)
     assert events == ["init:pin=True", "enter", "exit"]
 
@@ -638,7 +660,9 @@ def test_gradient_memory_scope_packs_to_cpu_and_restores_on_exception(
     assert not bool(getattr(model, "is_gradient_checkpointing", False))
 
 
-def test_gradient_memory_scope_preserves_accelerate_disk_offload(tmp_path: Path) -> None:
+def test_gradient_memory_scope_preserves_accelerate_disk_offload(
+    tmp_path: Path,
+) -> None:
     """Verify GradientMemoryScope preserves and restores accelerate AlignDevicesHook offload state."""
     model = _build_tiny_model("qwen2")
     device_map: dict[str, str | int | torch.device] = {
@@ -648,7 +672,9 @@ def test_gradient_memory_scope_preserves_accelerate_disk_offload(tmp_path: Path)
         "model.norm": "cpu",
         "lm_head": "cpu",
     }
-    dispatched = dispatch_model(model, device_map=device_map, offload_dir=tmp_path / "offload")
+    dispatched = dispatch_model(
+        model, device_map=device_map, offload_dir=tmp_path / "offload"
+    )
     input_ids = torch.tensor([[1, 2, 3, 4, 5, 6]])
     attention_mask = torch.ones(1, 6, dtype=torch.long)
     expected = EXPECTED_ATTRIBUTION_BY_ARCH["qwen2"]
@@ -704,7 +730,9 @@ def test_single_load_run_empirical_restores_model_state(
             "attention_mask": torch.ones(6, dtype=torch.long),
         },
     ]
-    monkeypatch.setattr(empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object()))
+    monkeypatch.setattr(
+        empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object())
+    )
     monkeypatch.setattr(
         "src.util.execution.load_wrapped_dataset",
         lambda _cfg, **_kw: list(samples),
@@ -718,9 +746,13 @@ def test_single_load_run_empirical_restores_model_state(
         forward_config=ForwardMeasurementConfig(mode="branch_only"),
         attribution_config=AttributionMeasurementConfig(),
         blankout_config=BlankoutMeasurementConfig(num_samples=2, position_batch_size=3),
-        intervention_config=InterventionMeasurementConfig(num_prompts=2, betas=(0.8, 1.0, 1.2)),
+        intervention_config=InterventionMeasurementConfig(
+            num_prompts=2, betas=(0.8, 1.0, 1.2)
+        ),
     )
-    assert empirical_main.run_empirical(cfg, seed=42, checkpoint_every=0, no_resume=True)
+    assert empirical_main.run_empirical(
+        cfg, seed=42, checkpoint_every=0, no_resume=True
+    )
 
     expected = EXPECTED_BETA_GRADIENTS_BY_ARCH["bloom"]
     with np.load(cfg.save_path / "blankout" / "blankout_profiles.npz") as blankout_npz:
@@ -730,7 +762,9 @@ def test_single_load_run_empirical_restores_model_state(
             atol=1e-6,
             rtol=0.0,
         )
-    with np.load(cfg.save_path / "intervention" / "beta_1.2" / "beta_outputs.npz") as beta_npz:
+    with np.load(
+        cfg.save_path / "intervention" / "beta_1.2" / "beta_outputs.npz"
+    ) as beta_npz:
         assert np.allclose(
             beta_npz["raw_gradient_profiles"][0],
             expected["betas"]["1.2"],

@@ -41,8 +41,12 @@ def test_compute_approximation_ladder_exact_values(tmp_path: Path) -> None:
     with output_path.open(encoding="utf-8", newline="") as stream:
         saved = {row["variant"]: row for row in csv.DictReader(stream)}
 
-    assert float(saved["relative_norm"]["cross_layer"]) == pytest.approx(1.0 / 3.0, abs=1e-12)
-    assert float(saved["relative_norm"]["within_layer"]) == pytest.approx(2.0 / 3.0, abs=1e-12)
+    assert float(saved["relative_norm"]["cross_layer"]) == pytest.approx(
+        1.0 / 3.0, abs=1e-12
+    )
+    assert float(saved["relative_norm"]["within_layer"]) == pytest.approx(
+        2.0 / 3.0, abs=1e-12
+    )
     assert float(saved["relative_norm"]["combined"]) == pytest.approx(1.0, abs=1e-12)
     assert float(saved["norm_shapley"]["cross_layer"]) == pytest.approx(0.0, abs=1e-12)
     assert float(saved["norm_shapley"]["within_layer"]) == pytest.approx(0.0, abs=1e-12)
@@ -77,7 +81,9 @@ def test_monotonicity_command_monotone_and_violating(tmp_path: Path) -> None:
         num_layers=2,
         kernel_config=AlibiKernelConfig(
             attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25]]),
-            content_config=ScalarContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+            content_config=ScalarContentPriorConfig(
+                diagonal_scores=[[0.0]], base_scores=[[0.0]]
+            ),
         ),
         lambda_schedule_config=ConstantLambdaScheduleConfig(lambda_const=0.5),
     )
@@ -124,14 +130,26 @@ def test_monotonicity_command_monotone_and_violating(tmp_path: Path) -> None:
     assert int(rows["0"]["triple_count"]) == 9
     assert float(rows["0"]["literal_violation_rate"]) == 0.0
     assert int(rows["1"]["triple_count"]) == 9
-    assert float(rows["1"]["literal_violation_rate"]) == pytest.approx(1.0 / 9.0, abs=1e-12)
+    assert float(rows["1"]["literal_violation_rate"]) == pytest.approx(
+        1.0 / 9.0, abs=1e-12
+    )
     assert float(rows["1"]["literal_conditional_mean"]) == pytest.approx(0.3, abs=1e-12)
-    assert float(rows["1"]["literal_unconditional_mean"]) == pytest.approx(0.3 / 9.0, abs=1e-12)
-    assert float(rows["1"]["threshold_violation_rate"]) == pytest.approx(1.0 / 9.0, abs=1e-12)
+    assert float(rows["1"]["literal_unconditional_mean"]) == pytest.approx(
+        0.3 / 9.0, abs=1e-12
+    )
+    assert float(rows["1"]["threshold_violation_rate"]) == pytest.approx(
+        1.0 / 9.0, abs=1e-12
+    )
     assert float(rows["1"]["max_gap"]) == pytest.approx(0.3, abs=1e-12)
 
     assert int(rows["all"]["triple_count"]) == 18
-    assert float(rows["all"]["literal_violation_rate"]) == pytest.approx(1.0 / 18.0, abs=1e-12)
-    assert float(rows["all"]["literal_conditional_mean"]) == pytest.approx(0.3, abs=1e-12)
-    assert float(rows["all"]["literal_unconditional_mean"]) == pytest.approx(0.3 / 18.0, abs=1e-12)
+    assert float(rows["all"]["literal_violation_rate"]) == pytest.approx(
+        1.0 / 18.0, abs=1e-12
+    )
+    assert float(rows["all"]["literal_conditional_mean"]) == pytest.approx(
+        0.3, abs=1e-12
+    )
+    assert float(rows["all"]["literal_unconditional_mean"]) == pytest.approx(
+        0.3 / 18.0, abs=1e-12
+    )
     assert float(rows["all"]["max_gap"]) == pytest.approx(0.3, abs=1e-12)

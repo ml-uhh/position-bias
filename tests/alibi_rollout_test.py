@@ -127,7 +127,9 @@ def _make_rollout_config(
         num_layers=num_layers,
         kernel_config=AlibiKernelConfig(
             attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25]]),
-            content_config=ScalarContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+            content_config=ScalarContentPriorConfig(
+                diagonal_scores=[[0.0]], base_scores=[[0.0]]
+            ),
         ),
         lambda_schedule_config=schedule,
         save_dir=save_dir,
@@ -170,7 +172,9 @@ def test_masks_and_alibi_scores() -> None:
 
 def test_lambda_schedules_content_priors_and_rollout_cli(tmp_path: Path) -> None:
     """Verify lambda schedules, all content prior modes, and rollout CLI outputs."""
-    const = make_lambda_schedule(ConstantLambdaScheduleConfig(lambda_const=0.3), num_layers=3)
+    const = make_lambda_schedule(
+        ConstantLambdaScheduleConfig(lambda_const=0.3), num_layers=3
+    )
     assert np.allclose(const, np.array([0.3, 0.3, 0.3]))
 
     decay = make_lambda_schedule(
@@ -187,7 +191,9 @@ def test_lambda_schedules_content_priors_and_rollout_cli(tmp_path: Path) -> None
 
     seq_len = 4
     num_heads = 2
-    scalar_cfg = ScalarContentPriorConfig(diagonal_scores=[[1.0, 2.0]], base_scores=[[0.5, 0.0]])
+    scalar_cfg = ScalarContentPriorConfig(
+        diagonal_scores=[[1.0, 2.0]], base_scores=[[0.5, 0.0]]
+    )
     scalar_prior = make_content_priors(
         scalar_cfg,
         sequence_length=seq_len,
@@ -270,7 +276,9 @@ def test_lambda_schedules_content_priors_and_rollout_cli(tmp_path: Path) -> None
 
 def test_real_alibi_config_produces_valid_rollout() -> None:
     """Load the committed Falcon-RW-7B ALiBi config and verify rollout invariants."""
-    config = load_config(Path("config/rollout/alibi/256/falcon-rw-7b.yaml"), RolloutConfig)
+    config = load_config(
+        Path("config/rollout/alibi/256/falcon-rw-7b.yaml"), RolloutConfig
+    )
     results = compute_model_results(config)
     assert results.attention_kernels.shape == (36, 256, 256)
     assert results.scores_product.shape == (256, 256)
@@ -290,7 +298,9 @@ def test_norm_shapley_lambda_formulas_and_last_row_rollout() -> None:
     a_frob = np.sqrt(25.0)
     c_frob = np.sqrt(9.0 + 16.0 + 9.0 + 16.0)
     assert relative_norm.item() == pytest.approx(a_frob / (r_frob + a_frob))
-    assert norm_shapley.item() == pytest.approx((c_frob + a_frob - r_frob) / (2.0 * c_frob))
+    assert norm_shapley.item() == pytest.approx(
+        (c_frob + a_frob - r_frob) / (2.0 * c_frob)
+    )
 
     zeros = torch.zeros(1, 2, 2)
     rel_z, ns_z = compute_lambda_variants(zeros, zeros)
@@ -344,7 +354,9 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
     save_config(eval_path, eval_cfg)
     save_config(
         rollout_path,
-        _make_rollout_config(sequence_length=seq_len, num_layers=3, lambdas=[0.2, 0.4, 0.6]),
+        _make_rollout_config(
+            sequence_length=seq_len, num_layers=3, lambdas=[0.2, 0.4, 0.6]
+        ),
     )
     measured_raw = np.array([1.0, 2.0, 3.0, 4.0, 5.0, 6.0], dtype=np.float64)
     np.save(measured_path, measured_raw)
@@ -371,7 +383,9 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
     orig_sigint = signal.getsignal(signal.SIGINT)
     orig_sigterm = signal.getsignal(signal.SIGTERM)
     try:
-        monkeypatch.setattr(empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object()))
+        monkeypatch.setattr(
+            empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object())
+        )
         monkeypatch.setattr(
             "src.util.execution.load_wrapped_dataset",
             lambda _cfg, **_kw: list(batches),
@@ -391,7 +405,9 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
         assert int(stats_arrays["sample_count"]) == 3
         assert stats_arrays["lambdas_norm_shapley"].shape == (3, 3)
 
-        class InterruptAfterFirst(torch.utils.data.IterableDataset[dict[str, torch.Tensor]]):
+        class InterruptAfterFirst(
+            torch.utils.data.IterableDataset[dict[str, torch.Tensor]]
+        ):
             def __init__(self, items: list[dict[str, torch.Tensor]]) -> None:
                 super().__init__()
                 self._items = items
@@ -403,7 +419,9 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
                         handler = signal.getsignal(signal.SIGINT)
                         assert callable(handler)
                         assert not isinstance(handler, int)
-                        cast("Callable[[int, FrameType | None], object]", handler)(signal.SIGINT, None)
+                        cast("Callable[[int, FrameType | None], object]", handler)(
+                            signal.SIGINT, None
+                        )
                     yield item
 
         resume_cfg = eval_cfg.model_copy(update={"save_path": tmp_path / "resume_run"})
@@ -455,13 +473,22 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
     with (full_dir / "metrics.csv").open(encoding="utf-8", newline="") as stream:
         all_rows = list(csv.DictReader(stream))
     assert len(all_rows) == 12
-    rows = {row["variant"]: row for row in all_rows if row["aggregation"] == "mean_field"}
-    assert set(rows) == {"attention_only", "fixed_half", "relative_norm", "norm_shapley"}
+    rows = {
+        row["variant"]: row for row in all_rows if row["aggregation"] == "mean_field"
+    }
+    assert set(rows) == {
+        "attention_only",
+        "fixed_half",
+        "relative_norm",
+        "norm_shapley",
+    }
     assert float(rows["norm_shapley"]["wasserstein_normalized"]) == pytest.approx(
         normalized_wasserstein_1(measured, adaptive),
         abs=1e-12,
     )
-    with (full_dir / "approximation_metrics.csv").open(encoding="utf-8", newline="") as stream:
+    with (full_dir / "approximation_metrics.csv").open(
+        encoding="utf-8", newline=""
+    ) as stream:
         approx = {row["variant"]: row for row in csv.DictReader(stream)}
     assert len(approx) == 4
     assert float(approx["norm_shapley"]["within_layer"]) == pytest.approx(0.0)
@@ -489,7 +516,9 @@ def test_alibi_two_stage_empirical_resume_and_cpu_rollout(  # noqa: PLR0915
     assert (approx_dir / "approximation_metrics.csv").exists()
     assert not (approx_dir / "approximation_summary.json").exists()
 
-    loaded_mpt = load_config(Path("config/rollout/alibi/256/mpt-7b.yaml"), RolloutConfig)
+    loaded_mpt = load_config(
+        Path("config/rollout/alibi/256/mpt-7b.yaml"), RolloutConfig
+    )
     assert loaded_mpt.num_layers == 32
 
 
@@ -531,7 +560,9 @@ def test_compute_model_results_with_measured_probs_head_weights_and_temperature(
                 head_weights=[[0.25, 0.75]],
                 softmax_temperature=0.5,
             ),
-            content_config=ScalarContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+            content_config=ScalarContentPriorConfig(
+                diagonal_scores=[[0.0]], base_scores=[[0.0]]
+            ),
         ),
         lambda_schedule_config=ConstantLambdaScheduleConfig(lambda_const=0.5),
     )
@@ -576,12 +607,16 @@ def test_alibi_rollout_attention_kernel_npy(
             "attention_mask": torch.ones(seq_len, dtype=torch.long),
         },
     ]
-    monkeypatch.setattr(empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object()))
+    monkeypatch.setattr(
+        empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object())
+    )
     monkeypatch.setattr(
         "src.util.execution.load_wrapped_dataset",
         lambda _cfg, **_kw: list(batches),
     )
-    assert empirical_main.run_empirical(eval_cfg, seed=42, checkpoint_every=0, no_resume=False)
+    assert empirical_main.run_empirical(
+        eval_cfg, seed=42, checkpoint_every=0, no_resume=False
+    )
 
     out_dir = tmp_path / "kernel_npy_out"
     rollout_cli.evaluate_command(

@@ -75,7 +75,10 @@ def _validate_empirical_configs(
         elif "monotonicity" in path.parts:
             assert family == "rope"
             assert expected_len == 256
-            assert cfg.save_path == Path("results") / dataset / length_str / model_name / "monotonicity"
+            assert (
+                cfg.save_path
+                == Path("results") / dataset / length_str / model_name / "monotonicity"
+            )
             assert cfg.num_batches == 10000
             assert cfg.forward_config is not None
             assert cfg.forward_config.mode == "rope_kernel_only"
@@ -88,7 +91,9 @@ def _validate_empirical_configs(
             assert cfg.forward_config is not None
             assert cfg.attribution_config is not None
             if family == "alibi":
-                expected_mode = "alibi_attention" if expected_len == 256 else "branch_only"
+                expected_mode = (
+                    "alibi_attention" if expected_len == 256 else "branch_only"
+                )
             else:
                 expected_mode = "rope_transport"
             assert cfg.forward_config.mode == expected_mode
@@ -132,7 +137,9 @@ def test_all_committed_configs_load_and_validate() -> None:  # noqa: PLR0915
         assert paper_models[model_name].family == "alibi"
         assert cfg.sequence_length == expected_len
         assert cfg.num_layers == paper_models[model_name].depth
-        lambdas = make_lambda_schedule(cfg.lambda_schedule_config, num_layers=cfg.num_layers)
+        lambdas = make_lambda_schedule(
+            cfg.lambda_schedule_config, num_layers=cfg.num_layers
+        )
         assert lambdas.shape == (cfg.num_layers,)
         assert np.all((lambdas >= 0.0) & (lambdas <= 1.0))
 
@@ -145,7 +152,9 @@ def test_all_committed_configs_load_and_validate() -> None:  # noqa: PLR0915
             results = compute_model_results(sliced)
             _assert_causal_row_stochastic(results.scores_product)
         else:
-            mask = make_mask(cfg.kernel_config.mask_config, sequence_length=expected_len)
+            mask = make_mask(
+                cfg.kernel_config.mask_config, sequence_length=expected_len
+            )
             content = make_content_priors(
                 cfg.kernel_config.content_config,
                 sequence_length=expected_len,
@@ -203,10 +212,14 @@ def test_shell_runner_scripts_syntax_and_referenced_configs() -> None:
     assert bash is not None
     yaml_ref = re.compile(r"config/[A-Za-z0-9_./-]+\.yaml")
     emp_expected = {
-        p.as_posix() for p in Path("config/empirical").rglob("*.yaml") if "intervention" not in p.parts
+        p.as_posix()
+        for p in Path("config/empirical").rglob("*.yaml")
+        if "intervention" not in p.parts
     }
     intv_expected = {
-        p.as_posix() for p in Path("config/empirical").rglob("*.yaml") if "intervention" in p.parts
+        p.as_posix()
+        for p in Path("config/empirical").rglob("*.yaml")
+        if "intervention" in p.parts
     }
     rollout_expected = {p.as_posix() for p in Path("config/rollout").rglob("*.yaml")}
     for script_name in ("empirical.sh", "rollout.sh", "intervention.sh"):
@@ -219,7 +232,9 @@ def test_shell_runner_scripts_syntax_and_referenced_configs() -> None:
             capture_output=True,
             text=True,
         )
-        assert result.returncode == 0, f"bash -n failed for {script_name}: {result.stderr}"
+        assert result.returncode == 0, (
+            f"bash -n failed for {script_name}: {result.stderr}"
+        )
         refs = set(yaml_ref.findall(script.read_text(encoding="utf-8")))
         assert refs, f"No config YAML references found in {script_name}"
         for ref in refs:
@@ -255,7 +270,9 @@ def test_pydantic_yaml_and_rollout_config_validators(tmp_path: Path) -> None:
         num_layers=2,
         kernel_config=AlibiKernelConfig(
             attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25]]),
-            content_config=ScalarContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+            content_config=ScalarContentPriorConfig(
+                diagonal_scores=[[0.0]], base_scores=[[0.0]]
+            ),
         ),
         lambda_schedule_config=CustomLambdaScheduleConfig(lambdas_custom=[0.5, 0.5]),
     )
@@ -269,7 +286,11 @@ def test_pydantic_yaml_and_rollout_config_validators(tmp_path: Path) -> None:
         {"num_heads": 2, "alibi_slopes": []},
         {"num_heads": 3, "alibi_slopes": [[0.5, 0.25]]},
         {"num_heads": 2, "alibi_slopes": [[0.5], [0.5, 0.25]]},
-        {"num_heads": 2, "alibi_slopes": [[0.5, 0.25]], "head_weights": [[1.0, 0.0], [0.5, 0.5]]},
+        {
+            "num_heads": 2,
+            "alibi_slopes": [[0.5, 0.25]],
+            "head_weights": [[1.0, 0.0], [0.5, 0.5]],
+        },
         {"num_heads": 2, "alibi_slopes": [[0.5, 0.25]], "head_weights": [[1.0]]},
         {"num_heads": 2, "alibi_slopes": [[0.5, 0.25]], "head_weights": [[0.0, 0.0]]},
     )
@@ -316,11 +337,15 @@ def test_pydantic_yaml_and_rollout_config_validators(tmp_path: Path) -> None:
                     base_scores=[[0.0]],
                 ),
             ),
-            lambda_schedule_config=CustomLambdaScheduleConfig(lambdas_custom=[0.5, 0.5, 0.5]),
+            lambda_schedule_config=CustomLambdaScheduleConfig(
+                lambdas_custom=[0.5, 0.5, 0.5]
+            ),
         )
 
     with pytest.raises(ValueError, match="length num_layers"):
-        make_lambda_schedule(CustomLambdaScheduleConfig(lambdas_custom=[0.5]), num_layers=2)
+        make_lambda_schedule(
+            CustomLambdaScheduleConfig(lambdas_custom=[0.5]), num_layers=2
+        )
 
     for bad_betas in ((1.2, 1.0, 0.8), (0.8, 0.8, 1.0), (0.8, 1.2)):
         with pytest.raises(pydantic.ValidationError):
@@ -355,8 +380,12 @@ def test_metrics_and_profiles_edge_cases(tmp_path: Path) -> None:
         dtype=np.float64,
     )
     np.save(npy_2d, array_2d)
-    assert np.allclose(load_measured_profile(npy_2d, layer=1), np.array([0.0, 0.5, 0.5, 0.0, 0.0]))
-    assert np.allclose(load_measured_profile(npy_2d, layer=-1), np.array([0.0, 0.0, 0.0, 0.25, 0.75]))
+    assert np.allclose(
+        load_measured_profile(npy_2d, layer=1), np.array([0.0, 0.5, 0.5, 0.0, 0.0])
+    )
+    assert np.allclose(
+        load_measured_profile(npy_2d, layer=-1), np.array([0.0, 0.0, 0.0, 0.25, 0.75])
+    )
 
     npy_3d = tmp_path / "profile_3d.npy"
     np.save(npy_3d, np.ones((2, 2, 3), dtype=np.float64))
@@ -380,8 +409,12 @@ def test_alibi_rollout_configs_follow_uniform_geometric_slope_convention() -> No
         assert attn.head_weights is None
         assert attn.softmax_temperature == 1.0
         assert len(attn.alibi_slopes) == 1
-        expected = 2.0 ** (-8.0 * np.arange(1, num_heads + 1, dtype=np.float64) / num_heads)
-        assert np.array_equal(np.asarray(attn.alibi_slopes[0], dtype=np.float64), expected)
+        expected = 2.0 ** (
+            -8.0 * np.arange(1, num_heads + 1, dtype=np.float64) / num_heads
+        )
+        assert np.array_equal(
+            np.asarray(attn.alibi_slopes[0], dtype=np.float64), expected
+        )
 
 
 @pytest.mark.parametrize(

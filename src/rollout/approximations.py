@@ -47,7 +47,9 @@ def compute_approximation_rows(
     for variant in common_variants:
         row: dict[str, str | float] = {"variant": variant}
         for left, right, label in APPROXIMATION_PAIRS:
-            row[label] = normalized_wasserstein_1(profiles[left][variant], profiles[right][variant])
+            row[label] = normalized_wasserstein_1(
+                profiles[left][variant], profiles[right][variant]
+            )
         rows.append(row)
     return rows
 

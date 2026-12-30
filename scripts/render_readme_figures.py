@@ -19,11 +19,15 @@ from src.visualization.render import (
 def main(
     results_dir: Annotated[
         Path,
-        typer.Option("--results-dir", help="Root directory containing experiment outputs."),
+        typer.Option(
+            "--results-dir", help="Root directory containing experiment outputs."
+        ),
     ] = DEFAULT_RESULTS,
     output_dir: Annotated[
         Path,
-        typer.Option("--output-dir", help="Destination directory for README profile PNGs."),
+        typer.Option(
+            "--output-dir", help="Destination directory for README profile PNGs."
+        ),
     ] = DEFAULT_README_FIGURES_DIR,
     config_path: Annotated[
         Path,

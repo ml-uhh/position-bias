@@ -38,7 +38,9 @@ class _StubTokenizer:
         return {"input_ids": ids, "attention_mask": mask}
 
 
-def test_dataset_wrapper_filters_char_and_token_lengths_on_map_and_iterable_datasets() -> None:
+def test_dataset_wrapper_filters_char_and_token_lengths_on_map_and_iterable_datasets() -> (
+    None
+):
     """Verify char prefilter, exact token-length filter, and tensor squeezing."""
     ds = datasets.Dataset.from_dict(
         {"text": ["tiny", "a     ", "w1 w2 w3 w4 w5 w6 w7 w8"]},
@@ -78,7 +80,9 @@ def test_dataset_wrapper_character_prefilter_precedes_tokenization() -> None:
             return {"input_ids": ids, "attention_mask": mask}
 
     ds = datasets.Dataset.from_dict({"text": ["abcd", "abcdef"]})
-    items = list(DatasetWrapper(dataset=ds, tokenizer=_SubCharacterTokenizer(), seq_length=6))
+    items = list(
+        DatasetWrapper(dataset=ds, tokenizer=_SubCharacterTokenizer(), seq_length=6)
+    )
     assert len(items) == 1
     assert items[0]["input_ids"].shape == (6,)
     assert items[0]["attention_mask"].shape == (6,)

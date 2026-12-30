@@ -8,7 +8,9 @@ from scipy.stats import wasserstein_distance
 import torch
 
 LambdaVariant = Literal["relative_norm", "norm_shapley"]
-RolloutVariant = Literal["attention_only", "fixed_half", "relative_norm", "norm_shapley"]
+RolloutVariant = Literal[
+    "attention_only", "fixed_half", "relative_norm", "norm_shapley"
+]
 AggregationLevel = Literal["joint", "input_average", "mean_field"]
 NORM_EPS = 1e-30
 
@@ -25,8 +27,12 @@ def normalized_wasserstein_1(
             f"profiles must be same-length vectors, got {left_arr.shape} and {right_arr.shape}"
         )
     if left_arr.size < 2 or left_arr.sum() <= 0 or right_arr.sum() <= 0:
-        raise ValueError("profiles must contain at least two positions and positive total mass")
-    positions: Float[np.ndarray, " sequence_length"] = np.arange(left_arr.size, dtype=float)
+        raise ValueError(
+            "profiles must contain at least two positions and positive total mass"
+        )
+    positions: Float[np.ndarray, " sequence_length"] = np.arange(
+        left_arr.size, dtype=float
+    )
     return float(
         wasserstein_distance(
             positions,
@@ -43,9 +49,15 @@ def profile_distance_metrics(
     profile: Float[np.ndarray, " sequence_length"],
 ) -> dict[str, float]:
     """Return unnormalized/normalized Wasserstein-1 and endpoint masses."""
-    measured_arr: Float[np.ndarray, " sequence_length"] = np.asarray(measured, dtype=np.float64)
-    profile_arr: Float[np.ndarray, " sequence_length"] = np.asarray(profile, dtype=np.float64)
-    positions: Float[np.ndarray, " sequence_length"] = np.arange(measured_arr.size, dtype=np.float64)
+    measured_arr: Float[np.ndarray, " sequence_length"] = np.asarray(
+        measured, dtype=np.float64
+    )
+    profile_arr: Float[np.ndarray, " sequence_length"] = np.asarray(
+        profile, dtype=np.float64
+    )
+    positions: Float[np.ndarray, " sequence_length"] = np.arange(
+        measured_arr.size, dtype=np.float64
+    )
     distance = float(
         wasserstein_distance(
             positions,
@@ -68,12 +80,22 @@ def compute_lambda_variants(
 ) -> tuple[Float[torch.Tensor, " batch"], Float[torch.Tensor, " batch"]]:
     """Return sequence-level Frobenius relative-norm and norm-Shapley mixing weights."""
     residual_f: Float[torch.Tensor, "batch sequence_length hidden"] = residual.float()
-    attention_f: Float[torch.Tensor, "batch sequence_length hidden"] = attention_output.to(residual_f.device).float()
-    combined: Float[torch.Tensor, "batch sequence_length hidden"] = residual_f + attention_f
+    attention_f: Float[torch.Tensor, "batch sequence_length hidden"] = (
+        attention_output.to(residual_f.device).float()
+    )
+    combined: Float[torch.Tensor, "batch sequence_length hidden"] = (
+        residual_f + attention_f
+    )
 
-    residual_frobenius: Float[torch.Tensor, " batch"] = torch.linalg.vector_norm(residual_f, dim=(-2, -1))
-    attention_frobenius: Float[torch.Tensor, " batch"] = torch.linalg.vector_norm(attention_f, dim=(-2, -1))
-    combined_frobenius: Float[torch.Tensor, " batch"] = torch.linalg.vector_norm(combined, dim=(-2, -1))
+    residual_frobenius: Float[torch.Tensor, " batch"] = torch.linalg.vector_norm(
+        residual_f, dim=(-2, -1)
+    )
+    attention_frobenius: Float[torch.Tensor, " batch"] = torch.linalg.vector_norm(
+        attention_f, dim=(-2, -1)
+    )
+    combined_frobenius: Float[torch.Tensor, " batch"] = torch.linalg.vector_norm(
+        combined, dim=(-2, -1)
+    )
 
     relative_norm: Float[torch.Tensor, " batch"] = attention_frobenius / (
         residual_frobenius + attention_frobenius

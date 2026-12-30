@@ -43,7 +43,9 @@ def _assert_rendered_tables(output: Path) -> None:
         assert not (output / "tables" / f"{stem}.tex").exists()
     assert not (output / "tables" / "intervention.csv").exists()
 
-    with (output / "tables" / "models.csv").open(encoding="utf-8", newline="") as stream:
+    with (output / "tables" / "models.csv").open(
+        encoding="utf-8", newline=""
+    ) as stream:
         models_rows = {row["model"]: row for row in csv.DictReader(stream)}
     assert models_rows["falcon-rw-7b"]["encoding"] == "ALiBi"
     assert models_rows["qwen2.5-7b"]["encoding"] == "RoPE"
@@ -53,13 +55,23 @@ def _assert_rendered_tables(output: Path) -> None:
         newline="",
     ) as stream:
         main_w256 = {row["model"]: row for row in csv.DictReader(stream)}
-    assert float(main_w256["falcon-rw-7b"]["norm_shapley"]) == pytest.approx(0.08, abs=1e-4)
-    assert float(main_w256["qwen2.5-7b"]["norm_shapley"]) == pytest.approx(0.09, abs=1e-4)
+    assert float(main_w256["falcon-rw-7b"]["norm_shapley"]) == pytest.approx(
+        0.08, abs=1e-4
+    )
+    assert float(main_w256["qwen2.5-7b"]["norm_shapley"]) == pytest.approx(
+        0.09, abs=1e-4
+    )
 
-    with (output / "tables" / "wasserstein_256.csv").open(encoding="utf-8", newline="") as stream:
+    with (output / "tables" / "wasserstein_256.csv").open(
+        encoding="utf-8", newline=""
+    ) as stream:
         w256 = {row["model"]: row for row in csv.DictReader(stream)}
-    assert float(w256["falcon-rw-7b"]["fineweb-edu_norm_shapley"]) == pytest.approx(0.08, abs=1e-4)
-    assert float(w256["qwen2.5-7b"]["fineweb-edu_norm_shapley"]) == pytest.approx(0.09, abs=1e-4)
+    assert float(w256["falcon-rw-7b"]["fineweb-edu_norm_shapley"]) == pytest.approx(
+        0.08, abs=1e-4
+    )
+    assert float(w256["qwen2.5-7b"]["fineweb-edu_norm_shapley"]) == pytest.approx(
+        0.09, abs=1e-4
+    )
 
     with (output / "tables" / "approximation_errors.csv").open(
         encoding="utf-8",
@@ -70,15 +82,23 @@ def _assert_rendered_tables(output: Path) -> None:
         10.0,
         abs=1e-4,
     )
-    assert float(approx["qwen2.5-7b"]["fineweb-edu_combined"]) == pytest.approx(40.0, abs=1e-4)
+    assert float(approx["qwen2.5-7b"]["fineweb-edu_combined"]) == pytest.approx(
+        40.0, abs=1e-4
+    )
 
-    with (output / "tables" / "blankout.csv").open(encoding="utf-8", newline="") as stream:
+    with (output / "tables" / "blankout.csv").open(
+        encoding="utf-8", newline=""
+    ) as stream:
         blankout = {row["model"]: row for row in csv.DictReader(stream)}
     assert float(blankout["Mean"]["norm_shapley"]) == pytest.approx(0.1, abs=1e-4)
 
-    with (output / "tables" / "mixing_ablation.csv").open(encoding="utf-8", newline="") as stream:
+    with (output / "tables" / "mixing_ablation.csv").open(
+        encoding="utf-8", newline=""
+    ) as stream:
         mixing = {row["model"]: row for row in csv.DictReader(stream)}
-    assert float(mixing["falcon-rw-7b"]["relative_norm"]) == pytest.approx(0.22, abs=1e-4)
+    assert float(mixing["falcon-rw-7b"]["relative_norm"]) == pytest.approx(
+        0.22, abs=1e-4
+    )
     assert float(mixing["qwen2.5-7b"]["relative_norm"]) == pytest.approx(0.19, abs=1e-4)
     assert float(mixing["Mean"]["relative_norm"]) == pytest.approx(0.205, abs=1e-4)
 
@@ -94,7 +114,9 @@ def _assert_rendered_tables(output: Path) -> None:
         newline="",
     ) as stream:
         stability = {row["model"]: row for row in csv.DictReader(stream)}
-    assert float(stability["qwen2.5-7b"]["beta_1.2_top1_pct"]) == pytest.approx(88.0, abs=1e-4)
+    assert float(stability["qwen2.5-7b"]["beta_1.2_top1_pct"]) == pytest.approx(
+        88.0, abs=1e-4
+    )
 
 
 def test_render_paper_outputs_tables_and_figures(tmp_path: Path) -> None:
@@ -225,7 +247,9 @@ def test_render_paper_outputs_tables_and_figures(tmp_path: Path) -> None:
     for model in ("falcon-rw-7b", "qwen2.5-7b"):
         attr_path = results / "wikipedia" / "2048" / model / "attribution"
         attr_path.mkdir(parents=True)
-        np.save(attr_path / "output_prob_input_grad_l2_mean.npy", np.array([0.3, 0.2, 0.5]))
+        np.save(
+            attr_path / "output_prob_input_grad_l2_mean.npy", np.array([0.3, 0.2, 0.5])
+        )
 
     # Blankout metrics
     for model in ("falcon-rw-7b", "qwen2.5-7b"):
@@ -247,11 +271,21 @@ def test_render_paper_outputs_tables_and_figures(tmp_path: Path) -> None:
         "threshold_unconditional_mean": 0.0002,
     }
     _write_csv(
-        results / "fineweb-edu" / "256" / "falcon-rw-7b" / "monotonicity" / "monotonicity.csv",
+        results
+        / "fineweb-edu"
+        / "256"
+        / "falcon-rw-7b"
+        / "monotonicity"
+        / "monotonicity.csv",
         [mono_row],
     )
     _write_csv(
-        results / "fineweb-edu" / "256" / "qwen2.5-7b" / "monotonicity" / "monotonicity.csv",
+        results
+        / "fineweb-edu"
+        / "256"
+        / "qwen2.5-7b"
+        / "monotonicity"
+        / "monotonicity.csv",
         [mono_row],
     )
 
@@ -289,7 +323,9 @@ def test_render_paper_outputs_tables_and_figures(tmp_path: Path) -> None:
 
     config_path = tmp_path / "render.yaml"
     save_config(config_path, render_cfg)
-    render_paper_outputs.main(results_dir=results, output_dir=output, config_path=config_path)
+    render_paper_outputs.main(
+        results_dir=results, output_dir=output, config_path=config_path
+    )
     plt.close("all")
 
     _assert_rendered_tables(output)
@@ -343,5 +379,7 @@ def test_render_paper_outputs_dotted_model_profile_filename(tmp_path: Path) -> N
     plt.close("all")
 
     assert (output / "figures" / "profiles" / "qwen2.5-7b_fineweb-edu_256.pdf").exists()
-    assert not (output / "figures" / "profiles" / "qwen2.5-7b_fineweb-edu_256.png").exists()
+    assert not (
+        output / "figures" / "profiles" / "qwen2.5-7b_fineweb-edu_256.png"
+    ).exists()
     assert not (output / "figures" / "profiles" / "qwen2.pdf").exists()

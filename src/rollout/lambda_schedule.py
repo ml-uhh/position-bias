@@ -55,7 +55,9 @@ class CustomLambdaScheduleConfig(BaseLambdaScheduleConfig):
 
 
 LambdaScheduleConfig = Annotated[
-    ConstantLambdaScheduleConfig | PowerDecayLambdaScheduleConfig | CustomLambdaScheduleConfig,
+    ConstantLambdaScheduleConfig
+    | PowerDecayLambdaScheduleConfig
+    | CustomLambdaScheduleConfig,
     pydantic.Field(discriminator="schedule_type"),
 ]
 
@@ -84,7 +86,9 @@ def make_lambda_schedule(
                 dtype=np.float64,
             )
         case PowerDecayLambdaScheduleConfig():
-            layer_indices: Float[np.ndarray, " num_layers"] = np.arange(num_layers, dtype=np.float64)
+            layer_indices: Float[np.ndarray, " num_layers"] = np.arange(
+                num_layers, dtype=np.float64
+            )
             lambdas = config.lambda_0 / (layer_indices + 1.0) ** config.beta
         case CustomLambdaScheduleConfig():
             if len(config.lambdas_custom) != num_layers:

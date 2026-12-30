@@ -39,7 +39,9 @@ from src.util.provenance import (
 
 def blankout_is_complete(*, output_dir: Path) -> bool:
     """Return whether `output_dir` holds a completed blank-out run."""
-    return (output_dir / "blankout_profiles.npz").exists() and stage_provenance_is_complete(
+    return (
+        output_dir / "blankout_profiles.npz"
+    ).exists() and stage_provenance_is_complete(
         output_dir,
         stage="blankout",
     )
@@ -72,15 +74,21 @@ def blankout_profile(
     embed = model.get_input_embeddings()
     assert isinstance(embed, nn.Embedding)
     device = embed.weight.device
-    flat_ids: Int[Tensor, " sequence_length"] = einops.rearrange(input_ids.to(device), "... -> (...)")
-    flat_mask: Int[Tensor, " sequence_length"] = einops.rearrange(attention_mask.to(device), "... -> (...)")
+    flat_ids: Int[Tensor, " sequence_length"] = einops.rearrange(
+        input_ids.to(device), "... -> (...)"
+    )
+    flat_mask: Int[Tensor, " sequence_length"] = einops.rearrange(
+        attention_mask.to(device), "... -> (...)"
+    )
     seq_len = int(flat_ids.shape[0])
 
     base_embeds: Float[Tensor, "1 sequence_length hidden"] = einops.rearrange(
         embed(flat_ids),
         "seq hidden -> 1 seq hidden",
     )
-    mask_row: Int[Tensor, "1 sequence_length"] = einops.rearrange(flat_mask, "seq -> 1 seq")
+    mask_row: Int[Tensor, "1 sequence_length"] = einops.rearrange(
+        flat_mask, "seq -> 1 seq"
+    )
     base_logits: Float[Tensor, " vocab"] = (
         model(inputs_embeds=base_embeds, attention_mask=mask_row, use_cache=False)
         .logits[0, -1]
@@ -89,14 +97,18 @@ def blankout_profile(
     target_id = int(base_logits.argmax().item())
     z0 = float(base_logits[target_id].item())
 
-    scores: Float[Tensor, " sequence_length"] = torch.zeros(seq_len, dtype=torch.float64)
+    scores: Float[Tensor, " sequence_length"] = torch.zeros(
+        seq_len, dtype=torch.float64
+    )
     for start in range(0, seq_len, position_batch_size):
         positions: Int[Tensor, " batch"] = torch.arange(
             start,
             min(start + position_batch_size, seq_len),
             device=device,
         )
-        perturbed: Float[Tensor, "batch sequence_length hidden"] = blank_positions(base_embeds, positions)
+        perturbed: Float[Tensor, "batch sequence_length hidden"] = blank_positions(
+            base_embeds, positions
+        )
         mask: Int[Tensor, "batch sequence_length"] = einops.repeat(
             flat_mask,
             "seq -> batch seq",
@@ -107,7 +119,9 @@ def blankout_profile(
             .logits[:, -1, target_id]
             .float()
         )
-        scores[start : start + int(positions.shape[0])] = (z0 - logits).abs().double().cpu()
+        scores[start : start + int(positions.shape[0])] = (
+            (z0 - logits).abs().double().cpu()
+        )
 
     return scores, target_id, z0
 
@@ -123,7 +137,9 @@ def probability_gradient(
     embed = model.get_input_embeddings()
     assert isinstance(embed, nn.Embedding)
     device = embed.weight.device
-    embeddings: Float[Tensor, "1 sequence_length hidden"] = embed(input_ids.to(device)).detach()
+    embeddings: Float[Tensor, "1 sequence_length hidden"] = embed(
+        input_ids.to(device)
+    ).detach()
     embeddings.requires_grad = True
     with GradientMemoryScope(model):
         logits: Float[Tensor, "1 vocab"] = (
@@ -137,7 +153,9 @@ def probability_gradient(
         )
         probabilities: Float[Tensor, "1 vocab"] = logits.softmax(-1)
         if int(probabilities.argmax(-1).item()) != target:
-            raise RuntimeError("Unperturbed target changed between blank-out and gradient forwards.")
+            raise RuntimeError(
+                "Unperturbed target changed between blank-out and gradient forwards."
+            )
         gradient: Float[Tensor, "1 sequence_length hidden"] = torch.autograd.grad(
             probabilities[:, target].sum(),
             embeddings,
@@ -186,7 +204,9 @@ def save_blankout_results(
         "target_ids": np.asarray(targets),
         **profiles,
     }
-    atomic_write_npz(output_dir / "blankout_profiles.npz", compressed=True, arrays=arrays)
+    atomic_write_npz(
+        output_dir / "blankout_profiles.npz", compressed=True, arrays=arrays
+    )
     atomic_write_csv(output_dir / "metrics.csv", rows)
     write_provenance_metadata(
         output_dir / "run_meta.json",
@@ -203,14 +223,18 @@ def _check_blankout_metadata_matches(
     seed: int,
 ) -> None:
     if previous_meta.stage != "blankout":
-        raise ValueError(f"Expected blankout provenance in {meta_path}, got {previous_meta.stage}.")
+        raise ValueError(
+            f"Expected blankout provenance in {meta_path}, got {previous_meta.stage}."
+        )
     if (
         previous_meta.model_id != eval_config.hf_model_config.model_id
         or previous_meta.model_revision != expected_model_revision
         or previous_meta.dataset != eval_config.dataset_config.model_dump(mode="json")
         or previous_meta.sequence_length != eval_config.sequence_length
     ):
-        raise ValueError("Existing checkpoint uses a different model, revision, corpus, or sequence length.")
+        raise ValueError(
+            "Existing checkpoint uses a different model, revision, corpus, or sequence length."
+        )
     if previous_meta.seed != seed:
         raise ValueError("Existing checkpoint uses a different seed.")
 
@@ -277,7 +301,9 @@ def _validate_blankout_state(
         return [], [], [], [], metadata, [], details
 
     if not result_path.exists() or not meta_path.exists():
-        raise ValueError("Output directory is non-empty and lacks a complete resumable checkpoint.")
+        raise ValueError(
+            "Output directory is non-empty and lacks a complete resumable checkpoint."
+        )
     previous_meta = read_provenance_metadata(meta_path)
     _check_blankout_metadata_matches(
         previous_meta=previous_meta,
@@ -293,7 +319,9 @@ def _validate_blankout_state(
         targets = [int(value) for value in saved["target_ids"]]
     if len(blanks) > blankout_config.num_samples:
         raise ValueError("Existing checkpoint has more samples than requested.")
-    prompt_hashes = [str(value) for value in previous_meta.details.get("prompt_sha256", [])]
+    prompt_hashes = [
+        str(value) for value in previous_meta.details.get("prompt_sha256", [])
+    ]
     details["prompt_sha256"] = prompt_hashes
     details["resumed_from_samples"] = len(blanks)
     LoggerWrapper.info("Resuming blank-out measurement", completed_samples=len(blanks))
@@ -314,16 +342,20 @@ def run_blankout_measurement(
 ) -> bool:
     """Run matched-prompt token blank-out and probability-gradient validation."""
     if blankout_is_complete(output_dir=output_dir) and not no_resume:
-        LoggerWrapper.info("Skipping completed blank-out measurement", output_dir=str(output_dir))
+        LoggerWrapper.info(
+            "Skipping completed blank-out measurement", output_dir=str(output_dir)
+        )
         return True
 
-    blanks, gradients, ids, targets, metadata, prompt_hashes, details = _validate_blankout_state(
-        model=model,
-        output_dir=output_dir,
-        eval_config=eval_config,
-        blankout_config=blankout_config,
-        seed=seed,
-        no_resume=no_resume,
+    blanks, gradients, ids, targets, metadata, prompt_hashes, details = (
+        _validate_blankout_state(
+            model=model,
+            output_dir=output_dir,
+            eval_config=eval_config,
+            blankout_config=blankout_config,
+            seed=seed,
+            no_resume=no_resume,
+        )
     )
     output_dir.mkdir(parents=True, exist_ok=True)
     reset_peak_gpu_memory()
@@ -345,7 +377,9 @@ def run_blankout_measurement(
             token_ids: Int[Tensor, "1 sequence_length"] = sample["input_ids"]
             mask: Int[Tensor, "1 sequence_length"] = sample["attention_mask"]
             if not bool(mask.all()):
-                raise ValueError("Blank-out validation requires full-length unpadded prompts.")
+                raise ValueError(
+                    "Blank-out validation requires full-length unpadded prompts."
+                )
             b_scores: Float[Tensor, " sequence_length"]
             b_scores, target, _ = blankout_profile(
                 model,
@@ -396,7 +430,9 @@ def run_blankout_measurement(
                 break
         if not stopped:
             if len(blanks) != blankout_config.num_samples:
-                raise RuntimeError("Dataset ended before the requested blank-out sample count.")
+                raise RuntimeError(
+                    "Dataset ended before the requested blank-out sample count."
+                )
             completed = True
     finally:
         if blanks:
@@ -421,5 +457,9 @@ def run_blankout_measurement(
 
     if stopped:
         return False
-    LoggerWrapper.info("Saved blank-out validation results", samples=len(blanks), output_dir=str(output_dir))
+    LoggerWrapper.info(
+        "Saved blank-out validation results",
+        samples=len(blanks),
+        output_dir=str(output_dir),
+    )
     return True

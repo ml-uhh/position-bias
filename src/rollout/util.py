@@ -109,7 +109,9 @@ def plot_last_row_distribution(
     fig.tight_layout()
     if save_dir is not None:
         save_dir.mkdir(parents=True, exist_ok=True)
-        fig.savefig(save_dir / "last_row_distribution.pdf", bbox_inches="tight", dpi=400)
+        fig.savefig(
+            save_dir / "last_row_distribution.pdf", bbox_inches="tight", dpi=400
+        )
         plt.close(fig)
     else:
         plt.show()
@@ -133,11 +135,15 @@ def plot_corpus_profile_comparison(
     aggregation_levels: tuple[str, ...] = get_args(AggregationLevel)
     rollout_variants: tuple[str, ...] = get_args(RolloutVariant)
     positions: Int[np.ndarray, " sequence_length"] = np.arange(measured.size)
-    fig, axes = plt.subplots(1, len(aggregation_levels), figsize=(17.25, 4.1), dpi=200, sharey=True)
+    fig, axes = plt.subplots(
+        1, len(aggregation_levels), figsize=(17.25, 4.1), dpi=200, sharey=True
+    )
     for ax, aggregation in zip(axes, aggregation_levels, strict=True):
         ax.plot(positions, measured, color="black", linewidth=2.3, label="Measured")
         for color, variant in zip(VARIANT_COLORS, rollout_variants, strict=True):
-            profile: Float[np.ndarray, " sequence_length"] = profiles[aggregation][variant]
+            profile: Float[np.ndarray, " sequence_length"] = profiles[aggregation][
+                variant
+            ]
             w1 = profile_distance_metrics(measured, profile)["wasserstein_normalized"]
             ax.plot(
                 positions,
@@ -183,7 +189,9 @@ def plot_corpus_lambda_schedules(
         schedule: Float[np.ndarray, " num_layers"] = schedules[name]
         ci95: Float[np.ndarray, " num_layers"] = confidence_intervals[name]
         ax.plot(layers, schedule, color=color, linewidth=1.8, label=label)
-        ax.fill_between(layers, schedule - ci95, schedule + ci95, color=color, alpha=0.16)
+        ax.fill_between(
+            layers, schedule - ci95, schedule + ci95, color=color, alpha=0.16
+        )
     ax.set_xlabel("Layer")
     ax.set_ylabel(r"Effective attention mixing $\lambda_t$")
     ax.set_ylim(bottom=0.0)
@@ -227,5 +235,7 @@ def row_entropy(
         Per-row entropy in nats.
 
     """
-    clipped: Float[np.ndarray, "sequence_length sequence_length"] = np.clip(scores_product, eps, 1.0)
+    clipped: Float[np.ndarray, "sequence_length sequence_length"] = np.clip(
+        scores_product, eps, 1.0
+    )
     return np.asarray(-np.sum(clipped * np.log(clipped), axis=1), dtype=np.float64)

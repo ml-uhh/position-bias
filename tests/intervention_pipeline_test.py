@@ -56,7 +56,9 @@ def test_full_intervention_pipeline_and_alibi_rope_report_parity(
     model = _tiny_bloom()
     batches = [
         {
-            "input_ids": torch.tensor([1 + i, 2 + i, 3 + i, 4 + i, 5 + i, 6 + i, 7 + i, 8 + i]),
+            "input_ids": torch.tensor(
+                [1 + i, 2 + i, 3 + i, 4 + i, 5 + i, 6 + i, 7 + i, 8 + i]
+            ),
             "attention_mask": torch.ones(seq_len, dtype=torch.long),
         }
         for i in range(num_prompts)
@@ -79,20 +81,26 @@ def test_full_intervention_pipeline_and_alibi_rope_report_parity(
         num_layers=2,
         kernel_config=AlibiKernelConfig(
             attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25]]),
-            content_config=ScalarContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+            content_config=ScalarContentPriorConfig(
+                diagonal_scores=[[0.0]], base_scores=[[0.0]]
+            ),
         ),
         lambda_schedule_config=CustomLambdaScheduleConfig(lambdas_custom=[0.5, 0.5]),
     )
     rollout_path = tmp_path / "rollout.yaml"
     save_config(rollout_path, rollout_cfg)
 
-    monkeypatch.setattr(empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object()))
+    monkeypatch.setattr(
+        empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object())
+    )
     monkeypatch.setattr(
         "src.util.execution.load_wrapped_dataset",
         lambda _cfg, **_kw: list(batches),
     )
 
-    assert empirical_main.run_empirical(eval_cfg, seed=42, checkpoint_every=2, no_resume=False)
+    assert empirical_main.run_empirical(
+        eval_cfg, seed=42, checkpoint_every=2, no_resume=False
+    )
     alibi_root = eval_cfg.save_path / "intervention"
     branch_stats_npz = alibi_root / "baseline_branch_stats.npz"
 
@@ -119,7 +127,9 @@ def test_full_intervention_pipeline_and_alibi_rope_report_parity(
     for beta in (0.8, 1.0, 1.2):
         shutil.copytree(alibi_root / f"beta_{beta}", rope_root / f"beta_{beta}")
 
-    kernels = compute_model_results(load_config(rollout_path, RolloutConfig)).attention_kernels
+    kernels = compute_model_results(
+        load_config(rollout_path, RolloutConfig)
+    ).attention_kernels
     kernels_npz = tmp_path / "kernels.npz"
     np.savez(kernels_npz, mean_transport_kernel=kernels)
 
@@ -133,7 +143,9 @@ def test_full_intervention_pipeline_and_alibi_rope_report_parity(
     alibi_metrics = json.loads(
         (alibi_root / "beta_results_metrics.json").read_text(encoding="utf-8")
     )
-    rope_metrics = json.loads((rope_root / "beta_results_metrics.json").read_text(encoding="utf-8"))
+    rope_metrics = json.loads(
+        (rope_root / "beta_results_metrics.json").read_text(encoding="utf-8")
+    )
     assert rope_metrics["kernel_source"] == str(kernels_npz)
 
     for key in (
@@ -154,20 +166,28 @@ def test_full_intervention_pipeline_and_alibi_rope_report_parity(
         assert rope_metrics["stability"][beta_key]["mean_kl"] == pytest.approx(
             expected["mean_kl"], abs=1e-12
         )
-        assert rope_metrics["stability"][beta_key]["top1_unchanged_fraction"] == pytest.approx(
+        assert rope_metrics["stability"][beta_key][
+            "top1_unchanged_fraction"
+        ] == pytest.approx(
             expected["top1_unchanged_fraction"],
             abs=1e-12,
         )
 
     for beta_key, expected in alibi_metrics["profile_trend"].items():
         actual = rope_metrics["profile_trend"][beta_key]
-        assert actual["sign_agreement"] == pytest.approx(expected["sign_agreement"], abs=1e-12)
+        assert actual["sign_agreement"] == pytest.approx(
+            expected["sign_agreement"], abs=1e-12
+        )
         assert actual["spearman"] == pytest.approx(expected["spearman"], abs=1e-12)
-        assert np.allclose(actual["sign_agreement_ci"], expected["sign_agreement_ci"], atol=1e-12)
+        assert np.allclose(
+            actual["sign_agreement_ci"], expected["sign_agreement_ci"], atol=1e-12
+        )
         assert np.allclose(actual["spearman_ci"], expected["spearman_ci"], atol=1e-12)
 
     for beta_key, expected in alibi_metrics["lambda_schedules"].items():
-        assert np.allclose(rope_metrics["lambda_schedules"][beta_key], expected, atol=1e-12)
+        assert np.allclose(
+            rope_metrics["lambda_schedules"][beta_key], expected, atol=1e-12
+        )
 
 
 def test_compute_baseline_w1_on_length_256() -> None:
@@ -177,13 +197,17 @@ def test_compute_baseline_w1_on_length_256() -> None:
         num_layers=2,
         kernel_config=AlibiKernelConfig(
             attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25]]),
-            content_config=ScalarContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+            content_config=ScalarContentPriorConfig(
+                diagonal_scores=[[0.0]], base_scores=[[0.0]]
+            ),
         ),
         lambda_schedule_config=CustomLambdaScheduleConfig(lambdas_custom=[0.5, 0.5]),
     )
     kernels = compute_attention_kernels(rollout_cfg, archive=None)
     grad_profile = np.full(256, 1.0 / 256.0)
-    baselines = beta_report.compute_baseline_w1(kernels, grad_profile_beta_one=grad_profile)
+    baselines = beta_report.compute_baseline_w1(
+        kernels, grad_profile_beta_one=grad_profile
+    )
     assert set(baselines) == {
         "First-token",
         "Identity/last-token",
@@ -214,7 +238,9 @@ def test_mpt_intervention_dispatch_and_mocked_loaders(
     attention_mask = torch.ones_like(input_ids)
 
     with torch.no_grad():
-        ref = mpt(input_ids=input_ids, attention_mask=attention_mask, use_cache=False).logits
+        ref = mpt(
+            input_ids=input_ids, attention_mask=attention_mask, use_cache=False
+        ).logits
         with intervention.BetaScale(mpt, beta=1.0):
             scaled_one = mpt(
                 input_ids=input_ids, attention_mask=attention_mask, use_cache=False
@@ -251,10 +277,12 @@ def test_mpt_intervention_dispatch_and_mocked_loaders(
             return {"input_ids": ids, "attention_mask": torch.ones_like(ids)}
 
     monkeypatch.setattr(
-        "src.models.architecture.AutoTokenizer.from_pretrained", lambda *_a, **_k: _StubTokenizer()
+        "src.models.architecture.AutoTokenizer.from_pretrained",
+        lambda *_a, **_k: _StubTokenizer(),
     )
     monkeypatch.setattr(
-        "src.models.architecture.AutoModelForCausalLM.from_pretrained", lambda *_a, **_k: mpt
+        "src.models.architecture.AutoModelForCausalLM.from_pretrained",
+        lambda *_a, **_k: mpt,
     )
     cfg = EvalConfig(
         batch_size=1,
@@ -274,7 +302,9 @@ def test_mpt_intervention_dispatch_and_mocked_loaders(
     offline_ds = datasets.Dataset.from_dict(
         {"text": ["a b c d e", "f g h i j"]}
     ).to_iterable_dataset()
-    monkeypatch.setattr("src.dataset_wrapper.datasets.load_dataset", lambda *_a, **_k: offline_ds)
+    monkeypatch.setattr(
+        "src.dataset_wrapper.datasets.load_dataset", lambda *_a, **_k: offline_ds
+    )
     loaded_prompts = list(load_wrapped_dataset(cfg, tokenizer=loaded_tok))
     assert len(loaded_prompts) == 2
     assert loaded_prompts[0]["input_ids"].shape == (4,)
@@ -317,7 +347,9 @@ def test_beta_report_multi_beta_sweep_mode(
         num_layers=2,
         kernel_config=AlibiKernelConfig(
             attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25]]),
-            content_config=ScalarContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+            content_config=ScalarContentPriorConfig(
+                diagonal_scores=[[0.0]], base_scores=[[0.0]]
+            ),
         ),
         lambda_schedule_config=CustomLambdaScheduleConfig(lambdas_custom=[0.5, 0.5]),
     )
@@ -346,7 +378,9 @@ def test_beta_report_multi_beta_sweep_mode(
     assert not (root / "beta_sweep_results.md").exists()
     assert not (root / "beta_sweep_results.csv").exists()
     assert not (root / "beta_results_metrics.json").exists()
-    metrics = json.loads((root / "beta_sweep_results_metrics.json").read_text(encoding="utf-8"))
+    metrics = json.loads(
+        (root / "beta_sweep_results_metrics.json").read_text(encoding="utf-8")
+    )
     assert metrics["beta_sweep_trend"] is not None
     assert set(metrics["beta_sweep_trend"]) == {
         "prefix_trend",
@@ -366,7 +400,9 @@ def test_intervention_default_save_path_and_resume_skip(
     model = _tiny_bloom()
     batches = [
         {
-            "input_ids": torch.tensor([1 + i, 2 + i, 3 + i, 4 + i, 5 + i, 6 + i, 7 + i, 8 + i]),
+            "input_ids": torch.tensor(
+                [1 + i, 2 + i, 3 + i, 4 + i, 5 + i, 6 + i, 7 + i, 8 + i]
+            ),
             "attention_mask": torch.ones(seq_len, dtype=torch.long),
         }
         for i in range(num_prompts)
@@ -402,7 +438,9 @@ def test_intervention_default_save_path_and_resume_skip(
         num_layers=2,
         kernel_config=AlibiKernelConfig(
             attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25]]),
-            content_config=ScalarContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+            content_config=ScalarContentPriorConfig(
+                diagonal_scores=[[0.0]], base_scores=[[0.0]]
+            ),
         ),
         lambda_schedule_config=CustomLambdaScheduleConfig(lambdas_custom=[0.5, 0.5]),
     )
@@ -423,7 +461,9 @@ def test_intervention_default_save_path_and_resume_skip(
     )
 
     intervention_dir = run_dir / "intervention"
-    assert empirical_main.run_empirical(eval_cfg, seed=7, checkpoint_every=1, no_resume=False)
+    assert empirical_main.run_empirical(
+        eval_cfg, seed=7, checkpoint_every=1, no_resume=False
+    )
     assert load_calls == 1
     assert (intervention_dir / "prompt_manifest.npz").exists()
     assert (intervention_dir / "baseline_branch_stats.npz").exists()
@@ -432,7 +472,9 @@ def test_intervention_default_save_path_and_resume_skip(
         assert (intervention_dir / f"beta_{beta}" / "beta_outputs.npz").exists()
         assert (intervention_dir / f"beta_{beta}" / "run_meta.json").exists()
 
-    assert empirical_main.run_empirical(eval_cfg, seed=7, checkpoint_every=1, no_resume=False)
+    assert empirical_main.run_empirical(
+        eval_cfg, seed=7, checkpoint_every=1, no_resume=False
+    )
     assert load_calls == 1
 
     beta_report.main(

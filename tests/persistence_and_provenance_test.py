@@ -164,8 +164,14 @@ EXPECTED_PIPELINE_OUTPUTS: dict[str, _ModelPipelineExpected] = {
                 "Attention-only (lambda_t=1)": 0.5236641959698878,
             },
             "stability": {
-                "0.8": {"mean_kl": -4.6160835154296365e-08, "top1_unchanged_fraction": 1.0},
-                "1.2": {"mean_kl": 1.030477392305329e-07, "top1_unchanged_fraction": 1.0},
+                "0.8": {
+                    "mean_kl": -4.6160835154296365e-08,
+                    "top1_unchanged_fraction": 1.0,
+                },
+                "1.2": {
+                    "mean_kl": 1.030477392305329e-07,
+                    "top1_unchanged_fraction": 1.0,
+                },
             },
             "profile_trend": {
                 "0.8": {
@@ -268,8 +274,14 @@ EXPECTED_PIPELINE_OUTPUTS: dict[str, _ModelPipelineExpected] = {
                 "Attention-only (lambda_t=1)": 0.5239322574171291,
             },
             "stability": {
-                "0.8": {"mean_kl": 3.030772859347053e-06, "top1_unchanged_fraction": 1.0},
-                "1.2": {"mean_kl": 2.92422078018717e-06, "top1_unchanged_fraction": 1.0},
+                "0.8": {
+                    "mean_kl": 3.030772859347053e-06,
+                    "top1_unchanged_fraction": 1.0,
+                },
+                "1.2": {
+                    "mean_kl": 2.92422078018717e-06,
+                    "top1_unchanged_fraction": 1.0,
+                },
             },
             "profile_trend": {
                 "0.8": {
@@ -380,20 +392,32 @@ def _run_tiny_pipeline(
             hf_model_config=HFModelConfig(model_id=f"tiny/{arch}"),
             forward_config=ForwardMeasurementConfig(mode=mode, query_chunk_size=2),
             attribution_config=AttributionMeasurementConfig(),
-            blankout_config=BlankoutMeasurementConfig(num_samples=2, position_batch_size=3),
-            intervention_config=InterventionMeasurementConfig(num_prompts=2, betas=(0.8, 1.0, 1.2)),
+            blankout_config=BlankoutMeasurementConfig(
+                num_samples=2, position_batch_size=3
+            ),
+            intervention_config=InterventionMeasurementConfig(
+                num_prompts=2, betas=(0.8, 1.0, 1.2)
+            ),
         )
-        assert empirical_main.run_empirical(eval_cfg, seed=42, checkpoint_every=1, no_resume=True)
+        assert empirical_main.run_empirical(
+            eval_cfg, seed=42, checkpoint_every=1, no_resume=True
+        )
 
         if family == "alibi":
             rollout_cfg = rollout_main.RolloutConfig(
                 sequence_length=6,
                 num_layers=2,
                 kernel_config=AlibiKernelConfig(
-                    attention_config=AttentionConfig(num_heads=2, alibi_slopes=[[0.5, 0.25]]),
-                    content_config=ScalarContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+                    attention_config=AttentionConfig(
+                        num_heads=2, alibi_slopes=[[0.5, 0.25]]
+                    ),
+                    content_config=ScalarContentPriorConfig(
+                        diagonal_scores=[[0.0]], base_scores=[[0.0]]
+                    ),
                 ),
-                lambda_schedule_config=CustomLambdaScheduleConfig(lambdas_custom=[0.5, 0.5]),
+                lambda_schedule_config=CustomLambdaScheduleConfig(
+                    lambdas_custom=[0.5, 0.5]
+                ),
             )
         else:
             rollout_cfg = rollout_main.RolloutConfig(
@@ -450,7 +474,9 @@ def _run_tiny_pipeline(
     )
     render_cfg_path = tmp_path / "render.yaml"
     save_config(render_cfg_path, render_cfg)
-    render_paper_outputs.main(results_dir=results, output_dir=output, config_path=render_cfg_path)
+    render_paper_outputs.main(
+        results_dir=results, output_dir=output, config_path=render_cfg_path
+    )
     return results, output
 
 
@@ -496,7 +522,9 @@ def _assert_intervention_matches(
             stability_expected["mean_kl"],
             abs=1e-6,
         )
-        assert float(actual_stability[beta_key]["top1_unchanged_fraction"]) == pytest.approx(
+        assert float(
+            actual_stability[beta_key]["top1_unchanged_fraction"]
+        ) == pytest.approx(
             stability_expected["top1_unchanged_fraction"],
             abs=1e-12,
         )
@@ -525,7 +553,10 @@ def _assert_intervention_matches(
 
 
 def _assert_stage_provenance_and_arrays(results: Path) -> None:
-    for model_name, model_id in (("tiny-bloom", "tiny/bloom"), ("tiny-qwen2", "tiny/qwen2")):
+    for model_name, model_id in (
+        ("tiny-bloom", "tiny/bloom"),
+        ("tiny-qwen2", "tiny/qwen2"),
+    ):
         run_dir = results / "fineweb-edu" / "256" / model_name
         stage_dirs = [
             (run_dir / "forward", "forward"),
@@ -550,7 +581,14 @@ def _assert_stage_provenance_and_arrays(results: Path) -> None:
             assert "torch" in metadata.package_versions
             assert not list(stage_dir.glob("*.pt"))
 
-        for subdir in ("forward", "attribution", "blankout", "rollout", "monotonicity", "intervention"):
+        for subdir in (
+            "forward",
+            "attribution",
+            "blankout",
+            "rollout",
+            "monotonicity",
+            "intervention",
+        ):
             for array_path in (run_dir / subdir).rglob("*"):
                 if array_path.suffix == ".npy":
                     np.load(array_path, allow_pickle=False)
@@ -558,7 +596,9 @@ def _assert_stage_provenance_and_arrays(results: Path) -> None:
                     with np.load(array_path, allow_pickle=False) as loaded:
                         assert loaded.files
 
-        with np.load(run_dir / "blankout" / "blankout_profiles.npz", allow_pickle=False) as blank_npz:
+        with np.load(
+            run_dir / "blankout" / "blankout_profiles.npz", allow_pickle=False
+        ) as blank_npz:
             assert set(blank_npz.files) == {
                 "blankout",
                 "matched_probability_gradient",
@@ -570,7 +610,9 @@ def _assert_stage_provenance_and_arrays(results: Path) -> None:
                 "fixed_half",
                 "norm_shapley",
             }
-        blank_profiles = {row["profile"] for row in _read_csv(run_dir / "blankout" / "metrics.csv")}
+        blank_profiles = {
+            row["profile"] for row in _read_csv(run_dir / "blankout" / "metrics.csv")
+        }
         assert blank_profiles == {
             "blankout",
             "matched_probability_gradient",
@@ -596,19 +638,25 @@ def _assert_rendered_intervention_tables(tables_dir: Path) -> None:
         )
 
     intervention_stability = {
-        row["model"]: row for row in _read_csv(tables_dir / "intervention_stability.csv")
+        row["model"]: row
+        for row in _read_csv(tables_dir / "intervention_stability.csv")
     }
     assert set(intervention_stability) == set(EXPECTED_PIPELINE_OUTPUTS)
     for model_name, expected in EXPECTED_PIPELINE_OUTPUTS.items():
         for beta_key in ("0.8", "1.2"):
-            assert float(intervention_stability[model_name][f"beta_{beta_key}_kl"]) == pytest.approx(
+            assert float(
+                intervention_stability[model_name][f"beta_{beta_key}_kl"]
+            ) == pytest.approx(
                 expected["intervention"]["stability"][beta_key]["mean_kl"],
                 abs=1e-6,
             )
             assert float(
                 intervention_stability[model_name][f"beta_{beta_key}_top1_pct"],
             ) == pytest.approx(
-                expected["intervention"]["stability"][beta_key]["top1_unchanged_fraction"] * 100.0,
+                expected["intervention"]["stability"][beta_key][
+                    "top1_unchanged_fraction"
+                ]
+                * 100.0,
                 abs=1e-6,
             )
 
@@ -627,12 +675,22 @@ def _assert_rendered_tables(tables_dir: Path) -> None:
     ):
         assert (tables_dir / f"{stem}.csv").exists()
 
-    main_w256 = {row["model"]: row for row in _read_csv(tables_dir / "main_wasserstein_256.csv")}
+    main_w256 = {
+        row["model"]: row for row in _read_csv(tables_dir / "main_wasserstein_256.csv")
+    }
     w256 = {row["model"]: row for row in _read_csv(tables_dir / "wasserstein_256.csv")}
-    blankout_table = {row["model"]: row for row in _read_csv(tables_dir / "blankout.csv")}
-    approx_table = {row["model"]: row for row in _read_csv(tables_dir / "approximation_errors.csv")}
-    mixing_table = {row["model"]: row for row in _read_csv(tables_dir / "mixing_ablation.csv")}
-    mono_table = {row["model"]: row for row in _read_csv(tables_dir / "monotonicity.csv")}
+    blankout_table = {
+        row["model"]: row for row in _read_csv(tables_dir / "blankout.csv")
+    }
+    approx_table = {
+        row["model"]: row for row in _read_csv(tables_dir / "approximation_errors.csv")
+    }
+    mixing_table = {
+        row["model"]: row for row in _read_csv(tables_dir / "mixing_ablation.csv")
+    }
+    mono_table = {
+        row["model"]: row for row in _read_csv(tables_dir / "monotonicity.csv")
+    }
     for model_name, expected in EXPECTED_PIPELINE_OUTPUTS.items():
         assert float(main_w256[model_name]["norm_shapley"]) == pytest.approx(
             expected["rollout"]["norm_shapley"],
@@ -695,20 +753,27 @@ def test_end_to_end_pipeline_numerical_outputs(
             assert float(mono_agg[key]) == pytest.approx(value, abs=1e-12)
 
         blankout_rows = {
-            row["profile"]: row for row in _read_csv(run_dir / "blankout" / "metrics.csv")
+            row["profile"]: row
+            for row in _read_csv(run_dir / "blankout" / "metrics.csv")
         }
         for profile_name, profile_expected in expected["blankout"].items():
-            assert float(blankout_rows[profile_name]["w1_to_blankout"]) == pytest.approx(
+            assert float(
+                blankout_rows[profile_name]["w1_to_blankout"]
+            ) == pytest.approx(
                 profile_expected["w1_to_blankout"],
                 abs=1e-12,
             )
-            assert float(blankout_rows[profile_name]["w1_to_matched_gradient"]) == pytest.approx(
+            assert float(
+                blankout_rows[profile_name]["w1_to_matched_gradient"]
+            ) == pytest.approx(
                 profile_expected["w1_to_matched_gradient"],
                 abs=1e-12,
             )
 
         intv_metrics = json.loads(
-            (run_dir / "intervention" / "beta_results_metrics.json").read_text(encoding="utf-8"),
+            (run_dir / "intervention" / "beta_results_metrics.json").read_text(
+                encoding="utf-8"
+            ),
         )
         _assert_intervention_matches(intv_metrics, expected["intervention"])
 

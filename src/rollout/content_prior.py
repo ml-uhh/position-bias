@@ -34,10 +34,16 @@ class ScalarContentPriorConfig(BaseContentPriorConfig):
         if len(self.diagonal_scores) == 0 or len(self.base_scores) == 0:
             raise ValueError("diagonal_scores and base_scores must be non-empty")
         if len(self.diagonal_scores) != len(self.base_scores):
-            raise ValueError("diagonal_scores and base_scores must have equal outer length")
-        for diag_row, base_row in zip(self.diagonal_scores, self.base_scores, strict=True):
+            raise ValueError(
+                "diagonal_scores and base_scores must have equal outer length"
+            )
+        for diag_row, base_row in zip(
+            self.diagonal_scores, self.base_scores, strict=True
+        ):
             if len(diag_row) == 0 or len(base_row) == 0:
-                raise ValueError("Rows in diagonal_scores and base_scores must be non-empty")
+                raise ValueError(
+                    "Rows in diagonal_scores and base_scores must be non-empty"
+                )
             if len(diag_row) != len(base_row):
                 raise ValueError(
                     "Each row in diagonal_scores must match the length of the corresponding row in base_scores",
@@ -80,7 +86,9 @@ def load_attention_heatmap(
 
     """
     heatmap_path = path / str(sequence_length) / "qk_mean.npy"
-    loaded: Float[np.ndarray, "num_layers num_heads sequence_length sequence_length"] = np.asarray(
+    loaded: Float[
+        np.ndarray, "num_layers num_heads sequence_length sequence_length"
+    ] = np.asarray(
         np.load(heatmap_path, allow_pickle=False),
         dtype=np.float64,
     )
@@ -100,7 +108,9 @@ def _build_scalar_content_priors(
 ) -> Float[np.ndarray, "num_layers num_heads sequence_length sequence_length"]:
     provided_layers = len(config.diagonal_scores)
     provided_heads = len(config.diagonal_scores[0])
-    priors: Float[np.ndarray, "num_layers num_heads sequence_length sequence_length"] = np.zeros(
+    priors: Float[
+        np.ndarray, "num_layers num_heads sequence_length sequence_length"
+    ] = np.zeros(
         (num_layers, num_heads, sequence_length, sequence_length),
         dtype=np.float64,
     )
@@ -115,7 +125,11 @@ def _build_scalar_content_priors(
         for head_idx in range(num_heads):
             selected_head = min(head_idx, provided_heads - 1)
             priors[layer_idx, head_idx] = (
-                np.full((sequence_length, sequence_length), layer_base[selected_head], dtype=np.float64)
+                np.full(
+                    (sequence_length, sequence_length),
+                    layer_base[selected_head],
+                    dtype=np.float64,
+                )
                 + layer_diag[selected_head] * identity
             )
     return priors
@@ -150,11 +164,11 @@ def make_content_priors(
                 num_heads=num_heads,
             )
         case HeatmapContentPriorConfig():
-            heatmap: Float[np.ndarray, "num_layers num_heads sequence_length sequence_length"] = (
-                load_attention_heatmap(
-                    config.attention_heatmap_path,
-                    sequence_length=sequence_length,
-                )
+            heatmap: Float[
+                np.ndarray, "num_layers num_heads sequence_length sequence_length"
+            ] = load_attention_heatmap(
+                config.attention_heatmap_path,
+                sequence_length=sequence_length,
             )
             expected_shape = (num_layers, num_heads, sequence_length, sequence_length)
             if heatmap.shape != expected_shape:
