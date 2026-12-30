@@ -653,7 +653,7 @@ def test_beta_scale_forward_gradients_and_exception_cleanup(arch_name: str) -> N
     base_grad = torch.autograd.grad(base_logits.sum(), base_embeds)[0]
 
     identity_embeds = embed(input_ids).detach().requires_grad_(requires_grad=True)
-    with BetaScale(model, beta=1.0):
+    with BetaScale(model=model, beta=1.0):
         identity_logits = model(
             inputs_embeds=identity_embeds,
             attention_mask=attention_mask,
@@ -665,7 +665,7 @@ def test_beta_scale_forward_gradients_and_exception_cleanup(arch_name: str) -> N
     assert torch.equal(base_grad, identity_grad)
 
     scaled_embeds = embed(input_ids).detach().requires_grad_(requires_grad=True)
-    with BetaScale(model, beta=1.5):
+    with BetaScale(model=model, beta=1.5):
         scaled_logits = model(
             inputs_embeds=scaled_embeds,
             attention_mask=attention_mask,
@@ -676,7 +676,7 @@ def test_beta_scale_forward_gradients_and_exception_cleanup(arch_name: str) -> N
     assert not torch.equal(base_logits, scaled_logits)
     assert not torch.equal(base_grad, scaled_grad)
 
-    with pytest.raises(RuntimeError, match="boom"), BetaScale(model, beta=1.5):
+    with pytest.raises(RuntimeError, match="boom"), BetaScale(model=model, beta=1.5):
         raise RuntimeError("boom")
     _assert_no_hooks_registered(model)
 

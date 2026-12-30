@@ -26,6 +26,7 @@ from src.rollout.main import RolloutConfig, compute_attention_kernels
 from src.util.checkpoint import atomic_write_json, read_npz_arrays
 from src.util.configs import DEFAULT_INTERVENTION_CONFIG_PATH, InterventionConfig
 from src.util.logging import LoggerWrapper
+from src.util.profiles import normalize_profile
 from src.util.provenance import read_provenance_metadata
 from src.util.pydantic import load_config
 
@@ -144,13 +145,6 @@ def resolve_baseline_kernels(
     return kernels
 
 
-def normalize(
-    profile: Float[np.ndarray, " sequence_length"],
-) -> Float[np.ndarray, " sequence_length"]:
-    """Divide a profile vector by its total mass."""
-    return profile / profile.sum()
-
-
 def tail_width(length: int, *, tail_fraction: float) -> int:
     """Return the ceiling endpoint window width for a given sequence length and fraction."""
     return math.ceil(tail_fraction * length)
@@ -192,10 +186,10 @@ def paired_bootstrap_ci(
     diffs: Float[np.ndarray, " resamples"] = np.empty(n_resamples)
     for b in range(n_resamples):
         idx: Int[np.ndarray, " prompts"] = rng.integers(0, n, size=n)
-        g_beta: Float[np.ndarray, " sequence_length"] = normalize(
+        g_beta: Float[np.ndarray, " sequence_length"] = normalize_profile(
             raw_beta[idx].mean(axis=0)
         )
-        g_one: Float[np.ndarray, " sequence_length"] = normalize(
+        g_one: Float[np.ndarray, " sequence_length"] = normalize_profile(
             raw_one[idx].mean(axis=0)
         )
         diffs[b] = stat_fn(g_beta) - stat_fn(g_one)
@@ -383,10 +377,10 @@ def paired_profile_bootstrap_ci(
     values: Float[np.ndarray, " resamples"] = np.empty(n_resamples)
     for b in range(n_resamples):
         idx: Int[np.ndarray, " prompts"] = rng.integers(0, n, size=n)
-        g_beta: Float[np.ndarray, " sequence_length"] = normalize(
+        g_beta: Float[np.ndarray, " sequence_length"] = normalize_profile(
             raw_beta[idx].mean(axis=0)
         )
-        g_one: Float[np.ndarray, " sequence_length"] = normalize(
+        g_one: Float[np.ndarray, " sequence_length"] = normalize_profile(
             raw_one[idx].mean(axis=0)
         )
         values[b] = stat_fn(delta_predicted, g_beta - g_one)
@@ -484,13 +478,13 @@ def paired_sweep_bootstrap_ci(
     values: Float[np.ndarray, " resamples"] = np.empty(n_resamples)
     for i in range(n_resamples):
         idx: Int[np.ndarray, " prompts"] = rng.integers(0, n, size=n)
-        g_one: Float[np.ndarray, " sequence_length"] = normalize(
+        g_one: Float[np.ndarray, " sequence_length"] = normalize_profile(
             raw[1.0][idx].mean(axis=0)
         )
         mass_one = mass_fn(g_one)
         measured: Float[np.ndarray, " betas"] = np.array(
             [
-                mass_fn(normalize(raw[beta][idx].mean(axis=0))) - mass_one
+                mass_fn(normalize_profile(raw[beta][idx].mean(axis=0))) - mass_one
                 for beta in betas_sorted
             ]
         )

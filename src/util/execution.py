@@ -16,7 +16,7 @@ from torch.utils.checkpoint import checkpoint
 from torch.utils.data import DataLoader
 from transformers import PreTrainedModel, PreTrainedTokenizer, enable_full_determinism
 
-from src.dataset_wrapper import close_dataloader_iterator, load_wrapped_dataset
+from src.data.dataset_wrapper import close_dataloader_iterator, load_wrapped_dataset
 from src.models.architecture import decoder_blocks
 from src.util.checkpoint import atomic_torch_save, load_validated_checkpoint
 from src.util.logging import LoggerWrapper
@@ -77,7 +77,7 @@ def _make_checkpointed_forward(
 class GradientMemoryScope:
     """Apply non-reentrant gradient checkpointing and CPU activation offloading for a single gradient pass."""
 
-    def __init__(self, model: nn.Module) -> None:
+    def __init__(self, *, model: nn.Module) -> None:
         """Store target model for scoped gradient checkpointing and CPU offloading."""
         self._model = model
         self._saved_block_forwards: list[tuple[nn.Module, bool, object]] = []

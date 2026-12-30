@@ -65,7 +65,7 @@ def output_probability_attribution(
     ).detach()
     inputs_embeds.requires_grad = True
 
-    with GradientMemoryScope(model):
+    with GradientMemoryScope(model=model):
         outputs = model(
             inputs_embeds=inputs_embeds,
             attention_mask=device_mask,

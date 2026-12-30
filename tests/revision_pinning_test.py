@@ -11,7 +11,7 @@ import pytest
 import torch
 from transformers import BloomConfig, BloomForCausalLM
 
-from src.dataset import (
+from src.data.dataset import (
     DCLM_BASELINE_REVISION,
     FINEWEB_EDU_REVISION,
     WIKIPEDIA_REVISION,
@@ -19,7 +19,7 @@ from src.dataset import (
     FineWebEduConfig,
     WikipediaConfig,
 )
-from src.dataset_wrapper import load_wrapped_dataset
+from src.data.dataset_wrapper import load_wrapped_dataset
 from src.empirical import (
     attribution as empirical_attribution,
     blankout as empirical_blankout,
@@ -211,7 +211,9 @@ def test_load_wrapped_dataset_forwards_revision_and_config_fields(
         calls.append({"repo_id": repo_id, **kwargs})
         return offline_ds
 
-    monkeypatch.setattr("src.dataset_wrapper.datasets.load_dataset", fake_load_dataset)
+    monkeypatch.setattr(
+        "src.data.dataset_wrapper.datasets.load_dataset", fake_load_dataset
+    )
     eval_cfg = EvalConfig(
         batch_size=1,
         num_batches=1,
@@ -326,7 +328,7 @@ def test_provenance_records_fallback_revision_and_resume_rejects_mismatch(
         {"text": ["w1 w2 w3 w4 w5 w6", "a1 a2 a3 a4 a5 a6"]},
     ).to_iterable_dataset()
     monkeypatch.setattr(
-        "src.dataset_wrapper.datasets.load_dataset",
+        "src.data.dataset_wrapper.datasets.load_dataset",
         lambda *_a, **_k: offline_ds,
     )
     monkeypatch.setattr(

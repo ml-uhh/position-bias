@@ -123,7 +123,7 @@ def process_beta_prompt(
     ).detach()
     inputs_embeds.requires_grad = True
 
-    with BetaScale(model, beta=beta), GradientMemoryScope(model):
+    with BetaScale(model=model, beta=beta), GradientMemoryScope(model=model):
         outputs = model(
             inputs_embeds=inputs_embeds, attention_mask=device_mask, use_cache=False
         )

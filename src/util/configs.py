@@ -5,7 +5,7 @@ from typing import Literal
 
 import pydantic
 
-from src.dataset import DatasetConfig, FineWebEduConfig
+from src.data.dataset import DatasetConfig, FineWebEduConfig
 from src.util.logging import LoggingConfig
 
 DEFAULT_INTERVENTION_CONFIG_PATH = Path("config/intervention.yaml")

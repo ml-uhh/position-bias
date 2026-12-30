@@ -336,7 +336,7 @@ def test_internal_logging_call_sites_execute_cleanly() -> None:
     wrap_attention_layers(nn.Linear(4, 4))
 
     model = _build_tiny_bloom()
-    with BetaScale(model, beta=0.8):
+    with BetaScale(model=model, beta=0.8):
         sample_ids = torch.tensor([[1, 2, 3]])
         outputs = model(input_ids=sample_ids)
         assert outputs.logits.shape == (1, 3, 32)

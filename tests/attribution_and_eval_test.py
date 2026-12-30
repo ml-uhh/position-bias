@@ -11,7 +11,7 @@ import pytest
 import torch
 from transformers import Qwen2Config, Qwen2ForCausalLM
 
-from src.dataset_wrapper import close_dataloader_iterator, load_wrapped_dataset
+from src.data.dataset_wrapper import close_dataloader_iterator, load_wrapped_dataset
 from src.empirical import attribution as empirical_attribution, main as empirical_main
 from src.models.architecture import load_causal_lm
 from src.models.qwen2 import Qwen2AttentionWrapper
@@ -228,7 +228,7 @@ def test_load_causal_lm_and_wrapped_dataset_offline(
         fake_model_from_pretrained,
     )
     monkeypatch.setattr(
-        "src.dataset_wrapper.datasets.load_dataset",
+        "src.data.dataset_wrapper.datasets.load_dataset",
         lambda *_args, **_kwargs: offline_ds,
     )
 

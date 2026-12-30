@@ -10,7 +10,7 @@ import pytest
 import torch
 from transformers import BloomConfig, BloomForCausalLM, MptConfig, MptForCausalLM
 
-from src.dataset_wrapper import load_wrapped_dataset
+from src.data.dataset_wrapper import load_wrapped_dataset
 from src.empirical import intervention as empirical_intervention, main as empirical_main
 from src.intervention import beta_report, intervention
 from src.models.architecture import load_causal_lm
@@ -241,11 +241,11 @@ def test_mpt_intervention_dispatch_and_mocked_loaders(
         ref = mpt(
             input_ids=input_ids, attention_mask=attention_mask, use_cache=False
         ).logits
-        with intervention.BetaScale(mpt, beta=1.0):
+        with intervention.BetaScale(model=mpt, beta=1.0):
             scaled_one = mpt(
                 input_ids=input_ids, attention_mask=attention_mask, use_cache=False
             ).logits
-        with intervention.BetaScale(mpt, beta=0.5):
+        with intervention.BetaScale(model=mpt, beta=0.5):
             scaled_half = mpt(
                 input_ids=input_ids, attention_mask=attention_mask, use_cache=False
             ).logits
@@ -303,7 +303,7 @@ def test_mpt_intervention_dispatch_and_mocked_loaders(
         {"text": ["a b c d e", "f g h i j"]}
     ).to_iterable_dataset()
     monkeypatch.setattr(
-        "src.dataset_wrapper.datasets.load_dataset", lambda *_a, **_k: offline_ds
+        "src.data.dataset_wrapper.datasets.load_dataset", lambda *_a, **_k: offline_ds
     )
     loaded_prompts = list(load_wrapped_dataset(cfg, tokenizer=loaded_tok))
     assert len(loaded_prompts) == 2

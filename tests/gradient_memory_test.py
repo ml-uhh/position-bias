@@ -510,7 +510,7 @@ def _count_saved_tensors(model: PreTrainedModel, *, use_scope: bool) -> int:
         return tensor
 
     if use_scope:
-        with GradientMemoryScope(model):
+        with GradientMemoryScope(model=model):
             logits = (
                 model(
                     inputs_embeds=embeddings,
@@ -614,7 +614,7 @@ def test_gradient_memory_scope_packs_to_cpu_and_restores_on_exception(
             super().__exit__(*args)
 
     monkeypatch.setattr("src.util.execution.save_on_cpu", _RecordingSaveOnCPU)
-    scope = GradientMemoryScope(model)
+    scope = GradientMemoryScope(model=model)
     with scope:
         logits = (
             model(
@@ -707,7 +707,7 @@ def test_gradient_memory_scope_handles_custom_module() -> None:
     toy = _ToyCausalLM()
     x = toy.embed(torch.tensor([[1, 2, 3]])).detach()
     x.requires_grad = True
-    with GradientMemoryScope(toy):
+    with GradientMemoryScope(model=toy):
         y = toy(x).logits[:, -1, :].sum()
         grad = torch.autograd.grad(y, x)[0]
     assert grad.shape == x.shape

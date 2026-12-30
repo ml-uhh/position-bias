@@ -141,7 +141,7 @@ def probability_gradient(
         input_ids.to(device)
     ).detach()
     embeddings.requires_grad = True
-    with GradientMemoryScope(model):
+    with GradientMemoryScope(model=model):
         logits: Float[Tensor, "1 vocab"] = (
             model(
                 inputs_embeds=embeddings,

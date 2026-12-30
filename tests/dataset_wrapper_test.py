@@ -10,8 +10,8 @@ import pytest
 import torch
 from torch.utils.data import IterableDataset
 
-from src.dataset import DCLMBaselineConfig, FineWebEduConfig, WikipediaConfig
-from src.dataset_wrapper import DatasetWrapper
+from src.data.dataset import DCLMBaselineConfig, FineWebEduConfig, WikipediaConfig
+from src.data.dataset_wrapper import DatasetWrapper
 from src.util.configs import EvalConfig, HFModelConfig
 from src.util.pydantic import load_config, save_config
 
