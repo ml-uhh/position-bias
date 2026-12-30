@@ -702,10 +702,10 @@ def render_readme_figures(
     Args:
         config: Validated paper render configuration identifying primary dataset and Figure 1 models.
         results_dir: Root directory containing canonical experiment outputs.
-        output_dir: Destination directory for ``{family}_{variant}.png`` files.
+        output_dir: Destination directory for `{family}_{variant}.png` files.
 
     Returns:
-        Ordered list of PNG file paths written to ``output_dir``.
+        Ordered list of PNG file paths written to `output_dir`.
 
     """
     if not config.main_datasets:
@@ -740,11 +740,11 @@ def build_profile_grid_figure(
     Build a multi-row, four-column profile comparison grid with independent y-axes.
 
     Args:
-        rows: Ordered sequence of ``(model_name, profiles_by_key)`` entries.
-        include_column_captions: Whether to draw ``(a)``-``(d)`` captions below the bottom row.
+        rows: Ordered sequence of `(model_name, profiles_by_key)` entries.
+        include_column_captions: Whether to draw `(a)`-`(d)` captions below the bottom row.
 
     Returns:
-        Matplotlib figure containing ``len(rows) * 4`` profile axes.
+        Matplotlib figure containing `len(rows) * 4` profile axes.
 
     """
     if not rows:
@@ -832,10 +832,10 @@ def build_lambda_grid_figure(
     model_colors: Mapping[str, str],
 ) -> Figure:
     """
-    Build a single-row mixing-coefficient grid with shared ``[0, 1]`` y-axes.
+    Build a single-row mixing-coefficient grid with shared `[0, 1]` y-axes.
 
     Args:
-        panels: Ordered sequence of ``(dataset_label, model_schedules)`` entries.
+        panels: Ordered sequence of `(dataset_label, model_schedules)` entries.
         model_colors: Mapping from model name to hex stroke color shared across panels.
 
     Returns:
@@ -908,10 +908,10 @@ def build_context_grid_figure(
     Build a multi-row long-context influence grid with independent y-axes and sequential labels.
 
     Args:
-        rows: Ordered rows of ``(model_name, normalized_profile)`` entries.
+        rows: Ordered rows of `(model_name, normalized_profile)` entries.
 
     Returns:
-        Matplotlib figure arranged across rows with ``(a)``, ``(b)``, ... subcaptions.
+        Matplotlib figure arranged across rows with `(a)`, `(b)`, ... subcaptions.
 
     """
     non_empty_rows = [row for row in rows if row]

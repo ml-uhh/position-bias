@@ -69,7 +69,7 @@ def plot_lambda_schedule(
 
     Args:
         lambdas: One-dimensional array of mixing coefficients indexed by layer.
-        save_dir: Optional directory receiving ``lambda_schedule.pdf``; displays interactively when None.
+        save_dir: Optional directory receiving `lambda_schedule.pdf`; displays interactively when None.
 
     """
     _apply_science_style()
@@ -96,8 +96,8 @@ def plot_last_row_distribution(
     Plot the final-token rollout influence distribution over input positions.
 
     Args:
-        scores_product: Square rollout matrix ``P^(T)``.
-        save_dir: Optional directory receiving ``last_row_distribution.pdf``; displays interactively when None.
+        scores_product: Square rollout matrix `P^(T)`.
+        save_dir: Optional directory receiving `last_row_distribution.pdf`; displays interactively when None.
 
     """
     sequence_length = scores_product.shape[0]
@@ -199,7 +199,7 @@ def max_offdiag_mass(
     attention_scores: Float[np.ndarray, "sequence_length sequence_length"],
 ) -> float:
     """
-    Compute the maximum off-diagonal mass ``1 - min_i A[i, i]``.
+    Compute the maximum off-diagonal mass `1 - min_i A[i, i]`.
 
     Args:
         attention_scores: Square row-stochastic attention matrix.
@@ -217,7 +217,7 @@ def row_entropy(
     eps: float,
 ) -> Float[np.ndarray, " sequence_length"]:
     """
-    Compute the Shannon entropy of each row in ``scores_product``.
+    Compute the Shannon entropy of each row in `scores_product`.
 
     Args:
         scores_product: Two-dimensional matrix of row probability distributions.

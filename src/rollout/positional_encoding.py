@@ -20,7 +20,7 @@ def compute_alibi_scores(
         mask: Boolean visibility mask with True on permitted query-key entries.
 
     Returns:
-        Matrix containing zero on the diagonal, ``-alpha * (i - j)`` on off-diagonal permitted entries, and ``-1e30`` on masked entries.
+        Matrix containing zero on the diagonal, `-alpha * (i - j)` on off-diagonal permitted entries, and `-1e30` on masked entries.
 
     """
     sequence_length = mask.shape[0]

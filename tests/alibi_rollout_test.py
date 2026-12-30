@@ -1,4 +1,4 @@
-"""Characterization tests for ALiBi rollout math and three-norm lambda measurement."""
+"""Tests for ALiBi rollout math and three-norm lambda measurement."""
 
 from collections.abc import Iterator
 import csv

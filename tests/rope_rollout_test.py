@@ -1,4 +1,4 @@
-"""Characterization tests for attention wrappers and RoPE forward-source rollouts."""
+"""Tests for attention wrappers and RoPE forward-source rollouts."""
 
 from collections.abc import Callable, Iterator
 import csv

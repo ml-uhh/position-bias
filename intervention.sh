@@ -1,14 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Run beta-scaling attention-branch interventions on FineWeb-Edu (n=256)
-# across the 6 intervention models using one model load per model.
-#
-# Each intervention YAML sets save_path: ./results/fineweb-edu/256/<model>;
-# intervention outputs are written under <save_path>/intervention/.
-#
-# RoPE report generation requires the corresponding forward stats bundle from
-# empirical.sh at results/fineweb-edu/256/<model>/forward/forward_stats.npz.
+# Run beta-scaling attention-branch interventions on FineWeb-Edu (n=256) across the 6 intervention models using one model load per model.
+# Each intervention YAML sets save_path: ./results/fineweb-edu/256/<model>, and intervention outputs are written under <save_path>/intervention/.
+# RoPE report generation reads the corresponding forward stats bundle from empirical.sh at results/fineweb-edu/256/<model>/forward/forward_stats.npz.
 
 INTERVENTION_CONFIG="config/intervention.yaml"
 

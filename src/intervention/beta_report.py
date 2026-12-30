@@ -97,7 +97,7 @@ def resolve_baseline_kernels(
     kernel_key: str,
     default_forward_stats: Path | None,
 ) -> Float[np.ndarray, "num_layers sequence_length sequence_length"]:
-    """Load validated unmixed layerwise kernels from a ``RolloutConfig`` or kernel archive."""
+    """Load validated unmixed layerwise kernels from a `RolloutConfig` or kernel archive."""
     if baseline_rollout_config is not None:
         config = load_config(baseline_rollout_config, RolloutConfig)
         archive: dict[str, Shaped[np.ndarray, ...]] | None = None
@@ -147,7 +147,7 @@ def prefix_mass(
     *,
     tail_fraction: float,
 ) -> float:
-    """Sum influence mass over the leading ``tail_fraction`` of positions."""
+    """Sum influence mass over the leading `tail_fraction` of positions."""
     return float(np.sum(profile[: tail_width(profile.shape[0], tail_fraction=tail_fraction)]))
 
 
@@ -156,7 +156,7 @@ def recency_mass(
     *,
     tail_fraction: float,
 ) -> float:
-    """Sum influence mass over the trailing ``tail_fraction`` of positions."""
+    """Sum influence mass over the trailing `tail_fraction` of positions."""
     return float(np.sum(profile[-tail_width(profile.shape[0], tail_fraction=tail_fraction) :]))
 
 
@@ -234,7 +234,7 @@ def compute_deltas(
     betas: tuple[float, ...],
     tail_fraction: float,
 ) -> tuple[dict[float, float], dict[float, float], dict[float, float], dict[float, float]]:
-    """Compute predicted and measured prefix/recency mass shifts relative to ``beta=1.0``."""
+    """Compute predicted and measured prefix/recency mass shifts relative to `beta=1.0`."""
     delta_prefix_predicted = {
         beta: prefix_mass(predicted[beta], tail_fraction=tail_fraction)
         - prefix_mass(predicted[1.0], tail_fraction=tail_fraction)
@@ -301,7 +301,7 @@ def delta_profile(
     *,
     beta: float,
 ) -> Float[np.ndarray, " sequence_length"]:
-    """Return the position-wise profile difference between ``beta`` and ``beta=1.0``."""
+    """Return the position-wise profile difference between `beta` and `beta=1.0`."""
     return profile[beta] - profile[1.0]
 
 
@@ -312,8 +312,7 @@ def sign_agreement(
     """
     Fraction of positions where the measured delta has the same sign as the predicted delta.
 
-    Positions where the predicted delta is exactly zero make no directional claim and are excluded
-    from both the numerator and denominator.
+    Positions where the predicted delta is zero make no directional claim and are excluded from both the numerator and denominator.
     """
     nonzero: Bool[np.ndarray, " sequence_length"] = delta_predicted != 0
     if not np.any(nonzero):
@@ -345,11 +344,9 @@ def paired_profile_bootstrap_ci(
     seed: int,
 ) -> tuple[float, float]:
     """
-    Percentile bootstrap CI for stat_fn(delta_predicted, delta_measured_resampled).
+    Percentile bootstrap CI for `stat_fn(delta_predicted, delta_measured_resampled)`.
 
-    The predicted delta profile is a fixed, config-derived quantity (no prompt dependence), so only
-    the measured side is resampled, pairing the same drawn prompt indices for beta and beta=1.0 --
-    matching the convention already used by ``paired_bootstrap_ci``.
+    The predicted delta profile is fixed by the baseline rollout, so resampling draws paired prompt indices for `beta` and `beta=1.0` on the measured profiles, matching `paired_bootstrap_ci`.
     """
     rng = np.random.default_rng(seed)
     n = raw_beta.shape[0]
@@ -437,12 +434,9 @@ def paired_sweep_bootstrap_ci(
     seed: int,
 ) -> tuple[float, float]:
     """
-    Percentile bootstrap CI for spearman(predicted_delta_by_beta, measured_delta_by_beta_resampled).
+    Percentile bootstrap CI for `spearman(predicted_delta_by_beta, measured_delta_by_beta_resampled)`.
 
-    All betas share the same underlying prompt set (one manifest reused across every beta run), so
-    each resample draws one set of prompt indices and applies it consistently to every beta -- the
-    same paired-resampling convention as ``paired_bootstrap_ci``/``paired_profile_bootstrap_ci``,
-    extended from a single beta-vs-beta=1.0 comparison to the full beta sweep at once.
+    All beta runs share one prompt manifest, so each resample draws one set of prompt indices and applies it consistently across every beta, matching `paired_bootstrap_ci` and `paired_profile_bootstrap_ci` across the full sweep.
     """
     rng = np.random.default_rng(seed)
     n = raw[1.0].shape[0]
@@ -510,7 +504,7 @@ def compute_baseline_w1(
     *,
     grad_profile_beta_one: Float[np.ndarray, " sequence_length"],
 ) -> dict[str, float]:
-    """Compute normalized W1 distances from baseline rollouts to the ``beta=1.0`` profile."""
+    """Compute normalized W1 distances from baseline rollouts to the `beta=1.0` profile."""
     num_layers = int(attention_kernels.shape[0])
     seq_len = int(grad_profile_beta_one.shape[0])
     identity_profile: Float[np.ndarray, " sequence_length"] = identity_baseline(seq_len)[-1]
@@ -587,7 +581,7 @@ def main(
     """
     Assemble the no-refit beta-intervention report for ALiBi or RoPE models on CPU.
 
-    Provide either ``--baseline-rollout-config`` (ALiBi content-free kernel YAML) or ``--kernel-npz`` (projection-aware RoPE transport kernels).
+    Provide either `--baseline-rollout-config` (ALiBi content-free kernel YAML) or `--kernel-npz` (projection-aware RoPE transport kernels).
     """
     if (baseline_rollout_config is None) == (kernel_npz is None):
         raise ValueError("Provide exactly one of --baseline-rollout-config or --kernel-npz")

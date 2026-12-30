@@ -17,7 +17,7 @@ def normalized_wasserstein_1(
     left: Float[np.ndarray, " sequence_length"],
     right: Float[np.ndarray, " sequence_length"],
 ) -> float:
-    """Return discrete one-dimensional Wasserstein distance divided by ``n-1``."""
+    """Return discrete one-dimensional Wasserstein distance divided by `n-1`."""
     left_arr: Float[np.ndarray, " sequence_length"] = np.asarray(left, dtype=float)
     right_arr: Float[np.ndarray, " sequence_length"] = np.asarray(right, dtype=float)
     if left_arr.ndim != 1 or right_arr.ndim != 1 or left_arr.shape != right_arr.shape:

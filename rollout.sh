@@ -1,12 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Phase 2 (pure CPU): run all rollout evaluations, approximation ladders,
-# stochastic monotonicity checks, blank-out W1 comparisons, and paper
-# table/figure rendering without loading any LLM.
-#
-# Uses dataset-agnostic configs under config/rollout/ paired with each run
-# directory results/<dataset>/<length>/<model> populated by empirical.sh.
+# Phase 2 (pure CPU): run all rollout evaluations, approximation ladders, stochastic monotonicity checks, blank-out W1 comparisons, and paper table and figure rendering directly from saved empirical archives.
+# Uses dataset-agnostic configs under config/rollout/ paired with each run directory results/<dataset>/<length>/<model> populated by empirical.sh.
 
 run_rollout() {
   local rollout_config="$1"

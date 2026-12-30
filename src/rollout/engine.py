@@ -18,11 +18,11 @@ def add_residual(
     attention_weight: float,
 ) -> Float[np.ndarray, "sequence_length sequence_length"]:
     """
-    Form the residual-mixed transition operator ``(1 - lambda) I + lambda A``.
+    Form the residual-mixed transition operator `(1 - lambda) I + lambda A`.
 
     Args:
         attention_scores: Row-stochastic attention kernel matrix.
-        attention_weight: Scalar mixing coefficient in ``[0, 1]``.
+        attention_weight: Scalar mixing coefficient in `[0, 1]`.
 
     Returns:
         Float64 residual-mixed transition operator matrix.
@@ -42,13 +42,13 @@ def rollout_matrix(
     layer_operators: Sequence[Float[np.ndarray, "sequence_length sequence_length"]],
 ) -> Float[np.ndarray, "sequence_length sequence_length"]:
     """
-    Compute the full rollout product ``R_{T-1} @ ... @ R_0``.
+    Compute the full rollout product `R_{T-1} @ ... @ R_0`.
 
     Args:
         layer_operators: Sequence of residual-mixed transition matrices ordered from input layer to output layer.
 
     Returns:
-        Float64 rollout matrix of shape ``(sequence_length, sequence_length)``.
+        Float64 rollout matrix of shape `(sequence_length, sequence_length)`.
 
     """
     if len(layer_operators) == 0:
@@ -67,13 +67,13 @@ def rollout_per_layer_last_rows(
     layer_operators: Sequence[Float[np.ndarray, "sequence_length sequence_length"]],
 ) -> Float[np.ndarray, "num_layers sequence_length"]:
     """
-    Accumulate the final row of every partial rollout prefix ``R_t @ ... @ R_0``.
+    Accumulate the final row of every partial rollout prefix `R_t @ ... @ R_0`.
 
     Args:
         layer_operators: Sequence of transition matrices ordered from input layer to output layer.
 
     Returns:
-        Float64 matrix of shape ``(num_layers, sequence_length)`` holding each layer's partial last row.
+        Float64 matrix of shape `(num_layers, sequence_length)` holding each layer's partial last row.
 
     """
     if len(layer_operators) == 0:
@@ -100,7 +100,7 @@ def rollout_last_row(
 
     Args:
         attention: Layerwise transition kernels ordered from input layer to output layer.
-        lambdas: Per-layer residual mixing coefficients in ``[0, 1]``.
+        lambdas: Per-layer residual mixing coefficients in `[0, 1]`.
 
     Returns:
         Normalized float64 final-row influence profile over input token positions.
@@ -133,11 +133,11 @@ def rollout_last_rows(
     Propagate batched final-token unit masses backward through shared or per-sample kernels.
 
     Args:
-        attention: Either shared 3D kernels ``(num_layers, n, n)`` or per-sample 4D kernels ``(batch, num_layers, n, n)``.
-        lambdas: Per-sample layer mixing schedules of shape ``(batch, num_layers)``.
+        attention: Either shared 3D kernels `(num_layers, n, n)` or per-sample 4D kernels `(batch, num_layers, n, n)`.
+        lambdas: Per-sample layer mixing schedules of shape `(batch, num_layers)`.
 
     Returns:
-        Normalized float64 profiles of shape ``(batch, sequence_length)``.
+        Normalized float64 profiles of shape `(batch, sequence_length)`.
 
     """
     kernels: Float[np.ndarray, ...] = np.asarray(attention, dtype=np.float64)
@@ -191,7 +191,7 @@ def mean_and_ci95(
         values: Matrix of per-sample scalar layer statistics.
 
     Returns:
-        Pair ``(mean, ci95)`` of float64 arrays indexed by layer.
+        Pair `(mean, ci95)` of float64 arrays indexed by layer.
 
     """
     array: Float[np.ndarray, "sample_count num_layers"] = np.asarray(values, dtype=np.float64)

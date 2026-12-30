@@ -31,7 +31,7 @@ def compute_approximation_rows(
         profiles: Mapping from aggregation level to variant profile vectors.
 
     Returns:
-        List of row dictionaries containing ``variant``, ``cross_layer``, ``within_layer``, and ``combined``.
+        List of row dictionaries containing `variant`, `cross_layer`, `within_layer`, and `combined`.
 
     """
     aggregation_levels: tuple[str, ...] = get_args(AggregationLevel)
@@ -61,7 +61,7 @@ def save_approximation_csv(
     Write approximation-error rows to a CSV file.
 
     Args:
-        rows: Sequence of row dictionaries returned by ``compute_approximation_rows``.
+        rows: Sequence of row dictionaries returned by `compute_approximation_rows`.
         output_path: Destination CSV path.
 
     """

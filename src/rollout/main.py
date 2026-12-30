@@ -95,7 +95,7 @@ class RolloutConfig(pydantic.BaseModel):
 
     @pydantic.model_validator(mode="after")
     def validate_layer_counts(self) -> "RolloutConfig":
-        """Validate kernel layer dimensions against ``num_layers``."""
+        """Validate kernel layer dimensions against `num_layers`."""
         match self.kernel_config:
             case AlibiKernelConfig():
                 if len(self.kernel_config.attention_config.alibi_slopes) not in (1, self.num_layers):
@@ -130,7 +130,7 @@ class ModelResults:
 
 @dataclass(frozen=True)
 class ForwardStatsBundle:
-    """Validated arrays loaded from a stage-1 ``forward_stats.npz`` archive."""
+    """Validated arrays loaded from a stage-1 `forward_stats.npz` archive."""
 
     model_id: str | None
     sequence_length: int
@@ -149,14 +149,14 @@ def compute_attention_kernels(
     archive: Mapping[str, Shaped[np.ndarray, "..."]] | None,
 ) -> Float[np.ndarray, "num_layers sequence_length sequence_length"]:
     """
-    Compute or load layerwise unmixed attention kernels for ``config``.
+    Compute or load layerwise unmixed attention kernels for `config`.
 
     Args:
         config: Unified rollout configuration.
-        archive: Optional loaded ``forward_stats.npz`` mapping supplying empirical transport kernels.
+        archive: Optional loaded `forward_stats.npz` mapping supplying empirical transport kernels.
 
     Returns:
-        Float64 array of shape ``(num_layers, sequence_length, sequence_length)``.
+        Float64 array of shape `(num_layers, sequence_length, sequence_length)`.
 
     """
     return make_attention_kernels(
@@ -175,7 +175,7 @@ def compute_model_results(config: RolloutConfig) -> ModelResults:
         config: Unified rollout configuration.
 
     Returns:
-        ``ModelResults`` containing kernels, residual operators, rollout matrix, and lambdas.
+        `ModelResults` containing kernels, residual operators, rollout matrix, and lambdas.
 
     """
     lambdas: Float[np.ndarray, " num_layers"] = make_lambda_schedule(
@@ -226,14 +226,14 @@ def load_forward_stats(
     config: RolloutConfig | None,
 ) -> ForwardStatsBundle:
     """
-    Load and validate a ``forward_stats.npz`` archive for corpus rollout evaluation.
+    Load and validate a `forward_stats.npz` archive for corpus rollout evaluation.
 
     Args:
-        path: Path to ``forward_stats.npz``.
+        path: Path to `forward_stats.npz`.
         config: Optional rollout configuration validated against archive metadata.
 
     Returns:
-        Parsed ``ForwardStatsBundle`` holding schedules and any pre-averaged kernels or profiles.
+        Parsed `ForwardStatsBundle` holding schedules and any pre-averaged kernels or profiles.
 
     """
     lambda_variants: tuple[str, ...] = get_args(LambdaVariant)
@@ -376,7 +376,7 @@ def compute_corpus_profiles(
     Args:
         kernels: Layerwise unmixed transport kernels.
         forward_bundle: Parsed stage-1 forward statistics bundle.
-        mean_schedules: Corpus-mean mixing schedules for ``relative_norm`` and ``norm_shapley``.
+        mean_schedules: Corpus-mean mixing schedules for `relative_norm` and `norm_shapley`.
 
     Returns:
         Nested mapping from aggregation level to variant profile vector.

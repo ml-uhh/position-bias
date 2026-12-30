@@ -1,4 +1,4 @@
-"""Characterization tests for committed YAML configs, validators, and metric edge cases."""
+"""Tests for committed YAML configs, validators, and metric edge cases."""
 
 import os
 from pathlib import Path
@@ -101,7 +101,7 @@ def _validate_empirical_configs(
 
 
 def test_all_committed_configs_load_and_validate() -> None:  # noqa: PLR0915
-    """Validate all 83 committed YAML configs and assert legacy manifests are removed."""
+    """Validate all 83 committed YAML configs."""
     assert not Path("config/paper.json").exists()
     assert not Path("config/alibi_rollout").exists()
 

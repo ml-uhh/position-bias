@@ -1,4 +1,4 @@
-"""Characterization tests for output attribution, causal masking, and data/model loading."""
+"""Tests for output attribution, causal masking, and data and model loading."""
 
 from collections.abc import Iterator
 from pathlib import Path

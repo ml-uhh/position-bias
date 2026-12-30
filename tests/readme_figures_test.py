@@ -67,7 +67,7 @@ def _build_test_render_config(
 
 
 def test_render_config_resolves_representative_alibi_and_rope_models() -> None:
-    """config/render.yaml identifies Falcon-RW-7B and Qwen3-8B-Base on FineWeb-Edu."""
+    """Verify that config/render.yaml identifies Falcon-RW-7B and Qwen3-8B-Base on FineWeb-Edu."""
     config = load_config(Path("config/render.yaml"), render_paper_outputs.PaperRenderConfig)
     assert config.resolved_figure_1_models == ("falcon-rw-7b", "qwen3-8b-base")
     assert [config.models[name].family for name in config.resolved_figure_1_models] == [
@@ -78,7 +78,7 @@ def test_render_config_resolves_representative_alibi_and_rope_models() -> None:
 
 
 def test_rollout_profiles_extracts_exact_readme_panel_series(tmp_path: Path) -> None:
-    """rollout_profiles returns exact normalized arrays for all four README panel keys."""
+    """Verify that rollout_profiles returns exact normalized arrays for all four README panel keys."""
     rollout_dir = tmp_path / "rollout"
     _write_rollout_archive(rollout_dir, scale=5.0)
     profiles = render_paper_outputs.rollout_profiles(rollout_dir)
@@ -104,7 +104,7 @@ def test_tracked_readme_pngs_exist_and_have_png_signature() -> None:
 
 
 def test_build_readme_profile_figure_geometry_and_validation() -> None:
-    """build_readme_profile_figure applies the README panel style and rejects invalid arrays."""
+    """Verify that build_readme_profile_figure applies the README panel style and rejects invalid arrays."""
     profile = np.array([0.4, 0.1, 0.1, 0.4], dtype=np.float64)
     fig = render_paper_outputs.build_readme_profile_figure(
         profile=profile,
@@ -147,7 +147,7 @@ def test_build_readme_profile_figure_geometry_and_validation() -> None:
 
 
 def test_render_readme_figures_writes_eight_panels_and_skips_missing(tmp_path: Path) -> None:
-    """render_readme_figures exports available family panels and returns empty when datasets are empty."""
+    """Verify that render_readme_figures exports available family panels and returns empty when datasets are empty."""
     results_dir = tmp_path / "results"
     output_dir = tmp_path / "readme_out"
     config = _build_test_render_config(
@@ -189,7 +189,7 @@ def test_render_readme_figures_writes_eight_panels_and_skips_missing(tmp_path: P
 
 
 def test_render_readme_figures_cli_entrypoint(tmp_path: Path) -> None:
-    """scripts.render_readme_figures writes all eight PNGs and emits structured completion logs."""
+    """Verify that scripts.render_readme_figures writes all eight PNGs and emits structured completion logs."""
     results_dir = tmp_path / "results"
     output_dir = tmp_path / "readme_out"
     log_path = tmp_path / "render.log"

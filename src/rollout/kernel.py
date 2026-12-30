@@ -138,15 +138,15 @@ def load_kernel_file(
     sequence_length: int,
 ) -> Float[np.ndarray, "num_layers sequence_length sequence_length"]:
     """
-    Load and validate a 3D or head-averaged 4D kernel array from ``.npy`` or ``.npz``.
+    Load and validate a 3D or head-averaged 4D kernel array from `.npy` or `.npz`.
 
     Args:
-        path: Path to a NumPy ``.npy`` or ``.npz`` kernel archive.
-        kernel_key: Array key read when loading from an ``.npz`` archive.
+        path: Path to a NumPy `.npy` or `.npz` kernel archive.
+        kernel_key: Array key read when loading from an `.npz` archive.
         sequence_length: Expected token sequence length on the final two axes.
 
     Returns:
-        Validated float64 kernel array of shape ``(num_layers, sequence_length, sequence_length)``.
+        Validated float64 kernel array of shape `(num_layers, sequence_length, sequence_length)`.
 
     """
     if path.suffix == ".npy":
@@ -182,10 +182,10 @@ def make_attention_kernels(
         config: Discriminated kernel source configuration.
         sequence_length: Number of token positions along each axis.
         num_layers: Expected number of transformer layers.
-        archive: Optional loaded ``forward_stats.npz`` mapping supplying empirical transport kernels.
+        archive: Optional loaded `forward_stats.npz` mapping supplying empirical transport kernels.
 
     Returns:
-        Float64 kernel array of shape ``(num_layers, sequence_length, sequence_length)``.
+        Float64 kernel array of shape `(num_layers, sequence_length, sequence_length)`.
 
     """
     match config:

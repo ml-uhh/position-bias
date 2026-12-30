@@ -1,16 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Phase 1 (GPU): run all Hugging Face model measurements across the 10 models
-# (5 ALiBi + 5 RoPE) using the per-(model, dataset, sequence_length) YAML
-# configs under config/empirical/.
-#
-# Each empirical YAML declares its enabled measurement tasks and loads the
-# checkpoint once per (model, dataset, sequence_length) setting, writing outputs
-# under <save_path>/{forward,attribution,blankout}/.
-#
-# All downstream rollouts, approximation ladders, monotonicity checks,
-# blank-out W1 comparisons, and paper figures run on pure CPU via rollout.sh.
+# Phase 1 (GPU): run all Hugging Face model measurements across the 10 models (5 ALiBi + 5 RoPE) using the per-(model, dataset, sequence_length) YAML configs under config/empirical/.
+# Each empirical YAML declares its enabled measurement tasks and loads the checkpoint once per (model, dataset, sequence_length) setting, writing outputs under <save_path>/{forward,attribution,blankout}/.
+# All downstream rollouts, approximation ladders, monotonicity checks, blank-out W1 comparisons, and paper figures run on pure CPU via rollout.sh.
 
 run_empirical() {
   local config="$1"

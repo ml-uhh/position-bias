@@ -73,8 +73,8 @@ def finalize_row(
     Convert raw violation counts and gap sums into rates and mean shortfalls.
 
     Args:
-        values: Raw counters returned by ``measure_kernel`` or summed across layers.
-        layer: Layer index label or ``"all"`` for the aggregate row.
+        values: Raw counters returned by `measure_kernel` or summed across layers.
+        layer: Layer index label or `"all"` for the aggregate row.
 
     Returns:
         Dictionary ready for CSV serialization.
@@ -111,7 +111,7 @@ def analyze_kernels(
         threshold: Positive tolerance for thresholded violation statistics.
 
     Returns:
-        List containing one row per layer followed by an ``"all"`` aggregate row.
+        List containing one row per layer followed by an `"all"` aggregate row.
 
     """
     kernel_array: Float[np.ndarray, "num_layers sequence_length sequence_length"] = np.asarray(
@@ -146,7 +146,7 @@ def write_monotonicity_csv(
     Write monotonicity diagnostic rows to a CSV file.
 
     Args:
-        rows: Sequence of row dictionaries returned by ``analyze_kernels``.
+        rows: Sequence of row dictionaries returned by `analyze_kernels`.
         output_path: Destination CSV path.
 
     """

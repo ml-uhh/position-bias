@@ -1,4 +1,4 @@
-"""Characterization tests for approximation ladder and kernel monotonicity analyses."""
+"""Tests for approximation ladder and kernel monotonicity analyses."""
 
 import csv
 from pathlib import Path

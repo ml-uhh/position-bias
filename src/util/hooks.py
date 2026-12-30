@@ -190,7 +190,7 @@ class BranchActivationCapture:
                 raise RuntimeError(f"Layer {layer_idx} activation pair was not captured.")
             if residual.shape != attention_output.shape:
                 raise ValueError(
-                    f"Layer {layer_idx} residual shape {tuple(residual.shape)} differs from attention shape {tuple(attention_output.shape)}."
+                    f"Layer {layer_idx} residual shape {tuple(residual.shape)} and attention shape {tuple(attention_output.shape)} must match."
                 )
             pairs.append((residual, attention_output))
         return pairs
@@ -374,7 +374,7 @@ class AlibiAttentionCapture:
                 raise RuntimeError(f"Layer {layer_idx} activation pair was not captured.")
             if residual.shape != attention_output.shape:
                 raise ValueError(
-                    f"Layer {layer_idx} residual shape {tuple(residual.shape)} differs from attention shape {tuple(attention_output.shape)}."
+                    f"Layer {layer_idx} residual shape {tuple(residual.shape)} and attention shape {tuple(attention_output.shape)} must match."
                 )
             pairs.append((residual, attention_output))
         return pairs

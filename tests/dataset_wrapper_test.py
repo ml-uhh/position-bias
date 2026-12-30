@@ -1,4 +1,4 @@
-"""Characterization tests for DatasetWrapper and dataset config schemas."""
+"""Tests for DatasetWrapper and dataset config schemas."""
 
 from collections.abc import Callable, Iterator
 from pathlib import Path

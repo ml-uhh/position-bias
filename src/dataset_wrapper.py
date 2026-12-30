@@ -25,12 +25,12 @@ class DatasetWrapper(IterableDataset[dict[str, Int[torch.Tensor, " sequence_leng
         seq_length: int,
     ) -> None:
         """
-        Initialize the dataset wrapper and prefilter records with ``len(x["text"]) >= seq_length``.
+        Initialize the dataset wrapper and prefilter records with `len(x["text"]) >= seq_length`.
 
-        During iteration, retained records are tokenized with ``padding=False``, ``truncation=True``, and ``max_length=seq_length``, yielding sequences whose tokenized length equals ``seq_length``.
+        During iteration, retained records are tokenized with `padding=False`, `truncation=True`, and `max_length=seq_length`, yielding sequences whose tokenized length equals `seq_length`.
 
         Args:
-            dataset: Source Hugging Face map or iterable dataset containing a ``"text"`` column.
+            dataset: Source Hugging Face map or iterable dataset containing a `"text"` column.
             tokenizer: Tokenizer producing PyTorch input tensors.
             seq_length: Target sequence length in tokens (also used as the minimum character count prefilter).
 

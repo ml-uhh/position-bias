@@ -70,7 +70,7 @@ def normalize_head_weights(
         layer_index: Layer index selecting the head-weight row when configured.
 
     Returns:
-        Normalized float64 weight vector of length ``num_heads``.
+        Normalized float64 weight vector of length `num_heads`.
 
     """
     if head_weights is None:

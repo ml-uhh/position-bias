@@ -72,11 +72,11 @@ def load_attention_heatmap(
     Load saved mean pre-softmax QK heatmaps for one sequence length.
 
     Args:
-        path: Root heatmap directory containing ``<sequence_length>/qk_mean.npy``.
+        path: Root heatmap directory containing `<sequence_length>/qk_mean.npy`.
         sequence_length: Sequence length subdirectory to load.
 
     Returns:
-        Float64 array of shape ``(num_layers, num_heads, sequence_length, sequence_length)``.
+        Float64 array of shape `(num_layers, num_heads, sequence_length, sequence_length)`.
 
     """
     heatmap_path = path / str(sequence_length) / "qk_mean.npy"
@@ -138,7 +138,7 @@ def make_content_priors(
         num_heads: Number of attention heads per layer.
 
     Returns:
-        Float64 array of shape ``(num_layers, num_heads, sequence_length, sequence_length)``.
+        Float64 array of shape `(num_layers, num_heads, sequence_length, sequence_length)`.
 
     """
     match config:

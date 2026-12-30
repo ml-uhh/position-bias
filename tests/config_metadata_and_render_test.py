@@ -504,7 +504,7 @@ def test_hf_model_config_validates_cache_dir_directory_path(tmp_path: Path) -> N
 
 
 def test_paper_render_config_yaml_and_validation() -> None:
-    """config/render.yaml matches the expected inventory and validates intervention model membership."""
+    """Verify that config/render.yaml matches the expected inventory and validates intervention model membership."""
     config = load_config(Path("config/render.yaml"), render_paper_outputs.PaperRenderConfig)
     actual_models = {
         name: (spec.family, spec.parameters, spec.depth)

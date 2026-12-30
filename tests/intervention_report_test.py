@@ -54,7 +54,7 @@ def test_predicted_profile_at_beta_one_matches_unmodified_final_row() -> None:
 
 
 def test_prefix_and_recency_mass_pick_correct_positions() -> None:
-    """prefix_mass sums leading tail_width positions, recency_mass sums trailing ones."""
+    """Verify that prefix_mass sums leading tail_width positions and recency_mass sums trailing positions."""
     profile = np.arange(256, dtype=float)
     width = tail_width(256, tail_fraction=DEFAULT_TAIL_FRACTION)
     assert width == 26
@@ -85,8 +85,7 @@ def test_paired_bootstrap_ci_is_deterministic_and_pairs_indices() -> None:
     ci_b = paired_bootstrap_ci(raw_beta, raw_one, stat_fn=prefix_fn, n_resamples=200, seed=42)
     assert ci_a == ci_b
 
-    # If raw_beta and raw_one are identical, every paired resample's difference is exactly 0,
-    # regardless of which indices are drawn (that's what "paired" buys us).
+    # Identical raw_beta and raw_one matrices produce an exact zero difference on every paired resample.
     ci_zero = paired_bootstrap_ci(raw_beta, raw_beta, stat_fn=prefix_fn, n_resamples=200, seed=1)
     assert ci_zero == (0.0, 0.0)
 
@@ -136,9 +135,7 @@ def test_compute_beta_sweep_trend_detects_perfect_monotonic_agreement() -> None:
     """
     When measured deltas track predicted deltas in rank order across beta, Spearman rho is exactly 1.0.
 
-    Every prompt row is identical (zero variance across prompts), so the paired bootstrap CI must
-    collapse to a single point at the same value -- a strong, exact check rather than an approximate
-    range check.
+    Every prompt row is identical, so zero cross-prompt variance collapses the paired bootstrap CI to a single point at 1.0.
     """
     betas = (1.4, 0.6, 1.0, 0.8, 1.2)  # deliberately unsorted
     n_prompts = 6

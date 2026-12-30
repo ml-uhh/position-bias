@@ -66,14 +66,14 @@ def make_lambda_schedule(
     num_layers: int,
 ) -> Float[np.ndarray, " num_layers"]:
     """
-    Build a layerwise mixing schedule clipped to ``[0, 1]``.
+    Build a layerwise mixing schedule clipped to `[0, 1]`.
 
     Args:
         config: Mixing schedule configuration specifying constant, power-decay, or custom values.
         num_layers: Total number of transformer layers.
 
     Returns:
-        Float64 array of mixing coefficients with length ``num_layers``.
+        Float64 array of mixing coefficients with length `num_layers`.
 
     """
     match config:

@@ -134,7 +134,7 @@ class _ToyModel(nn.Module):
 
 
 def test_beta_one_reproduces_unmodified_output() -> None:
-    """`AttentionScaleHook` with `beta=1.0` leaves the forward output bit-exact."""
+    """Verify that `AttentionScaleHook` with `beta=1.0` leaves the forward output bit-exact."""
     model = _ToyModel()
     x = torch.randn(2, 4, 3)
 
@@ -192,7 +192,7 @@ def test_gradients_flow_through_scaled_branch() -> None:
 
 
 def test_beta_one_reproduces_unmodified_gradients() -> None:
-    """`AttentionScaleHook` with `beta=1.0` leaves backward-pass gradients bit-exact."""
+    """Verify that `AttentionScaleHook` with `beta=1.0` leaves backward-pass gradients bit-exact."""
     model = _ToyModel(num_blocks=1)
     x_baseline = torch.randn(2, 4, 3, requires_grad=True)
     x_scaled = x_baseline.detach().clone()
@@ -230,7 +230,7 @@ def _tiny_falcon_model() -> FalconForCausalLM:
 
 
 def test_falcon_rw_style_attention_modules_dispatch() -> None:
-    """`attention_branch_modules` resolves each Falcon layer's `self_attention` submodule in order."""
+    """Verify that `attention_branch_modules` resolves each Falcon layer's `self_attention` submodule in order."""
     model = _tiny_falcon_model()
 
     modules = attention_branch_modules(model)
@@ -288,7 +288,7 @@ def _tiny_bloom_model() -> BloomForCausalLM:
 
 
 def test_bloom_attention_modules_dispatch_targets_dense() -> None:
-    """`attention_branch_modules` resolves `self_attention.dense` per layer for Bloom."""
+    """Verify that `attention_branch_modules` resolves `self_attention.dense` per layer for Bloom."""
     model = _tiny_bloom_model()
 
     modules = attention_branch_modules(model)

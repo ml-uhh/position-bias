@@ -170,7 +170,7 @@ def test_render_paper_outputs_tables_and_figures(tmp_path: Path) -> None:
             ],
         )
 
-    # RoPE rollout + context (no rollout_diagnostic directory needed!)
+    # RoPE rollout + context
     for dataset, length in (("fineweb-edu", 256), ("wikipedia", 2048)):
         rope_roll = results / dataset / str(length) / "qwen2.5-7b" / "rollout"
         rope_roll.mkdir(parents=True)

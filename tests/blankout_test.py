@@ -99,7 +99,7 @@ def _setup_blankout_fixture(
 
 
 def test_blank_positions_zeros_single_row_without_mutation() -> None:
-    """Verify blank_positions zeros one row per perturbed sample without mutating input."""
+    """Verify blank_positions zeros one row per perturbed sample and leaves the input tensor intact."""
     base = torch.ones(1, 7, 4)
     changed = empirical_blankout.blank_positions(base, torch.tensor([0, 3, 6]))
     assert torch.equal((changed == 0).all(-1).sum(-1), torch.ones(3, dtype=torch.long))

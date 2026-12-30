@@ -87,20 +87,17 @@ def value_source_removal_scores(
     query_chunk_size: int,
 ) -> list[Float[torch.Tensor, "batch query key"]]:
     """
-    Return ALTI scores for exact per-source ``A V W_O`` vectors.
+    Return ALTI scores for exact per-source `A V W_O` vectors.
 
-    Each decomposition contains an optional vector added to source ``j=i``
-    and the corresponding local output vector. The score is the positive
-    reduction in the output's L1 norm when that source contribution is
-    removed. This retains direction and cancellation without gradients.
+    Each decomposition pairs an optional vector added to source `j=i` with the corresponding local output vector.
+    The score equals the positive reduction in the output's L1 norm upon removing that source contribution, capturing vector direction and cancellation directly from forward activations.
     """
     attention_probs = module.last_source_attention_probs
     value_states = module.last_source_value_states
     if attention_probs is None or value_states is None:
         raise RuntimeError("Source-projection state was not captured")
     batch_size, _, query_count, key_count = attention_probs.shape
-    # By linearity, project each head/value pair once instead of applying the
-    # full output matrix separately to every query-source pair.
+    # Linearity of W_O lets us project each head-value vector once and weight the projected vectors by attention probabilities.
     projected_values: Float[torch.Tensor, "batch heads key hidden"] = project_values_by_head(
         module,
         value_states,

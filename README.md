@@ -12,41 +12,28 @@
     <img src="docs/rollout-animation.gif" alt="Layer-by-layer rollout animation on Falcon-RW-7B" width="100%">
   </a>
   <br>
-  <sub>
-    <a href="https://ml-uhh.github.io/position-bias/">Layer-by-layer attention rollout</a>
-    on Falcon-RW-7B (FineWeb-Edu, 256 tokens).
-  </sub>
+  <sub><a href="https://ml-uhh.github.io/position-bias/">Layer-by-layer attention rollout</a> on Falcon-RW-7B (FineWeb-Edu, 256 tokens).</sub>
 </p>
 
-This repository reproduces the measurements, controlled rollouts, ablations,
-tables, and figures reported in the accompanying paper. It covers five ALiBi
-models and five RoPE models on FineWeb-Edu, DCLM-Baseline, and Wikipedia at
-sequence length 256, together with the 2048-token, blank-out, approximation,
-mixing-calibration, monotonicity, and intervention analyses.
+This repository reproduces the measurements, controlled rollouts, ablations, tables, and figures reported in the accompanying paper.
+It covers five ALiBi models and five RoPE models on FineWeb-Edu, DCLM-Baseline, and Wikipedia at sequence length 256, together with the 2048-token, blank-out, approximation, mixing-calibration, monotonicity, and intervention analyses.
 
 ## Overview
 
-Transformer models systematically favor some input positions over others. This
-position bias is closely connected to Lost-in-the-Middle behavior, where
-information placed near the center of a long context is underused. We show how
-such bias can originate in the causal Transformer architecture itself: causal
-masking induces primacy, residual preservation induces recency, and positional
-encoding shifts the transport kernels. Across depth, these competing effects
-produce broad, often U-shaped influence profiles.
+Transformer models systematically favor some input positions over others.
+This position bias is closely connected to Lost-in-the-Middle behavior, where information placed near the center of a long context is underused.
+We show how such bias can originate in the causal Transformer architecture itself: causal masking induces primacy, residual preservation induces recency, and positional encoding shifts the transport kernels.
+Across depth, these competing effects produce broad, often U-shaped influence profiles.
 
-Causal attention alone drives rollout mass toward early tokens. A fixed
-residual weight slows this concentration but does not recover the profiles of
-pretrained Transformers. We instead use the layerwise transition
+Causal attention alone drives rollout mass toward early tokens, and a fixed residual weight only slows this concentration.
+We model depthwise propagation through the layerwise transition
 
 $$
 R^{(t)}=(1-\lambda_t)I+\lambda_t A^{(t)},
 $$
 
-where the adaptive mixing schedule is measured from forward activations
-without using the influence target. Across 30 model-dataset settings, this
-residual-aware rollout reduces the mean Wasserstein distance to measured token
-influence from 0.62 for attention-only rollout and 0.60 for fixed residual
-mixing to 0.09.
+where the adaptive mixing schedule $\lambda_t$ is calibrated directly from forward residual and attention activations.
+Across 30 model-dataset settings, this residual-aware rollout reduces the mean Wasserstein distance to measured token influence from 0.62 for attention-only rollout and 0.60 for fixed residual mixing to 0.09.
 
 The representative profiles below use 256-token FineWeb-Edu sequences.
 
@@ -70,14 +57,12 @@ The environment is managed with [uv](https://docs.astral.sh/uv/):
 uv sync
 ```
 
-Model weights and datasets are read from the Hugging Face Hub using your
-standard Hugging Face cache (or `HF_HOME` if exported). Set `HF_TOKEN` or run
-`hf auth login` if access tokens are needed in your environment.
+Model weights and datasets are read from the Hugging Face Hub using your standard Hugging Face cache (or `HF_HOME` if exported).
+Set `HF_TOKEN` or run `hf auth login` if access tokens are needed in your environment.
 
 ## Configuration
 
-Every experiment uses static, Pydantic-validated YAML configs under `config/`
-(organized symmetrically by model family, dataset, and sequence length):
+Every experiment uses static, Pydantic-validated YAML configs under `config/` (organized symmetrically by model family, dataset, and sequence length):
 
 - `config/empirical/{alibi,rope}/{fineweb-edu,dclm-baseline,wikipedia}/256/<model>.yaml`: 30 `EvalConfig` files for the 256-token experiments (`1000` prompts), each setting `save_path: ./results/<dataset>/256/<model>` along with declarative `forward_config`, `attribution_config`, and (on FineWeb-Edu) `blankout_config` blocks.
 - `config/empirical/{alibi,rope}/wikipedia/2048/<model>.yaml`: 10 `EvalConfig` files for the 2048-token Wikipedia context experiment, each setting `save_path: ./results/wikipedia/2048/<model>` with `forward_config` and `attribution_config`.
@@ -88,11 +73,9 @@ Every experiment uses static, Pydantic-validated YAML configs under `config/`
 - `config/intervention.yaml`: shared `InterventionConfig` parameters for the attention-branch beta-scaling interventions (`num_prompts`, `betas`, `bootstrap_samples`, `tail_fraction`, `seed`, `sweep`).
 - `config/render.yaml`: `PaperRenderConfig` model inventory, dataset split lists, and intervention subset for rendering paper tables and figures.
 
-The main comparison uses normalized one-dimensional Wasserstein distance with
-ground metric `|i-j|/(n-1)`. The adaptive mixing coefficient is computed from
-the residual and attention branches using the norm-Shapley formula. Gradient
-and blank-out profiles are used only for evaluation, not for construction of
-the rollout kernels or mixing schedules.
+The main comparison uses normalized one-dimensional Wasserstein distance with ground metric `|i-j|/(n-1)`.
+The adaptive mixing coefficient is computed from the forward residual and attention branches using the norm-Shapley formula.
+Gradient and blank-out profiles serve strictly as held-out evaluation targets.
 
 ## Reproducibility Protocol Notes
 
@@ -114,15 +97,13 @@ Applying both the character-length prefilter and the exact post-truncation token
 
 ### Full experiment suites
 
-The three executable shell runners mirror the full paper matrix and skip
-steps whose output files already exist:
+The three executable shell runners mirror the full paper matrix and skip steps whose output files already exist:
 
 ```bash
 # 1. All GPU model measurements: attribution, forward lambda/kernel stats, and raw blank-out
 ./empirical.sh
 
-# 2. Pure-CPU rollouts, approximation ladders, monotonicity checks,
-#    blank-out W1 evaluation, and figure/table rendering
+# 2. Pure-CPU rollouts, approximation ladders, monotonicity checks, blank-out W1 evaluation, and figure/table rendering
 ./rollout.sh
 
 # 3. Attention-branch beta-scaling interventions (6 models, beta in {0.8, 1.0, 1.2})
@@ -170,14 +151,11 @@ uv run -m src.visualization.render --config config/render.yaml
 uv run -m scripts.render_readme_figures --config config/render.yaml
 ```
 
-The attribution, forward-measurement, and blank-out stages write resumable
-checkpoints and deterministic run metadata under `results/`. Re-running a
-completed command preserves completed outputs and resumes incomplete runs.
+The attribution, forward-measurement, and blank-out stages write resumable checkpoints and deterministic run metadata under `results/`.
+Re-running a completed command preserves completed outputs and resumes incomplete runs.
 
-GPU selection follows `CUDA_VISIBLE_DEVICES`. Models up to 8B run on one
-modern GPU, the 30B and 32B models can use one high-memory GPU or automatic
-multi-GPU placement, Qwen2.5-72B uses two high-memory GPUs, and BLOOM-176B uses
-four high-memory GPUs.
+GPU selection follows `CUDA_VISIBLE_DEVICES`.
+Models up to 8B run on one modern GPU, the 30B and 32B models can use one high-memory GPU or automatic multi-GPU placement, Qwen2.5-72B uses two high-memory GPUs, and BLOOM-176B uses four high-memory GPUs.
 
 ## Experiment outputs
 
@@ -198,14 +176,11 @@ Generated PDF figures are written to `paper_outputs/figures/` (`figure_1_main_pr
 
 ```bash
 uv run pytest -q
-uv run ruff check src/ tests/
-uv run ty check src/ tests/
+uv run ruff check src/ scripts/ tests/
+uv run ty check
 ```
 
-The test suite checks source-contribution kernels, rollout normalization,
-blank-out evaluation, norm-Shapley calibration, attention-branch intervention
-semantics, all 83 committed YAML configs, and shell runner syntax without
-downloading model weights.
+The test suite runs offline on synthetic fixtures and checks source-contribution kernels, rollout normalization, blank-out evaluation, norm-Shapley calibration, attention-branch intervention semantics, all 83 committed YAML configs, and shell runner syntax.
 
 ## Contributing
 
@@ -229,7 +204,6 @@ uv run pre-commit run --all-files
 
 ## External assets
 
-The code downloads the exact public model and dataset repositories listed in
-`config/empirical/`. Their licenses and terms are available on the respective
-Hugging Face repository pages. No model weights or dataset samples are bundled
-with this repository.
+The code downloads the exact public model and dataset repositories listed in `config/empirical/`.
+Their licenses and terms are available on the respective Hugging Face repository pages.
+No model weights or dataset samples are bundled with this repository.
