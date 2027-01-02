@@ -1,0 +1,24 @@
+num_batches: 10000
+batch_size: 1
+
+save_path: ./results/wikipedia/256/smollm3-3b-base/monotonicity
+
+sequence_length: 256
+
+hf_model_config:
+  model_id: HuggingFaceTB/SmolLM3-3B-Base
+  revision: d78a42f79198603e614095753484a04c10c2b940
+  cache_dir: null
+  device_map: auto
+
+dataset_config:
+  dataset_name: wikipedia
+  repo_id: wikimedia/wikipedia
+  sample: 20231101.en
+  revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa
+  split: train
+  streaming: true
+
+forward_config:
+  mode: rope_kernel_only
+  query_chunk_size: 16

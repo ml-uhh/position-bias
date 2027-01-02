@@ -1,254 +1,260 @@
-"""Attention utilities for rollout analysis."""
+"""Attention score and head-aggregation utilities for rollout analysis."""
 
+import einops
 from jaxtyping import Bool, Float
 import numpy as np
-from numpy.typing import NDArray
 import pydantic
 
 from src.rollout.positional_encoding import compute_alibi_scores
 
+NEGATIVE_PROB_TOL = -1e-8
+MASK_LEAK_TOL = 1e-6
+
 
 class AttentionConfig(pydantic.BaseModel):
-    """Configuration for attention computation with ALiBi."""
+    """Configuration for multi-head ALiBi attention computation."""
 
     num_heads: pydantic.PositiveInt = pydantic.Field(
-        description="Number of attention heads",
+        description="Number of attention heads per layer.",
     )
     alibi_slopes: list[list[float]] = pydantic.Field(
-        description="ALiBi slopes (one per head and and per layer). Outer list must have length 1 or match number of layers",
+        description="ALiBi slopes indexed by layer and head, with outer length 1 or num_layers.",
     )
     head_weights: list[list[pydantic.NonNegativeFloat]] | None = pydantic.Field(
         default=None,
-        description="Head weights (must match alibi_slopes length) or None for uniform",
+        description="Optional per-layer head weights matching alibi_slopes lengths; uniform when omitted.",
     )
-    softmax_temperature: pydantic.PositiveFloat = 1.0
+    softmax_temperature: pydantic.PositiveFloat = pydantic.Field(
+        default=1.0,
+        description="Positive temperature dividing pre-softmax attention scores.",
+    )
 
     model_config = pydantic.ConfigDict(frozen=True, extra="forbid")
 
     @pydantic.model_validator(mode="after")
     def validate_heads(self) -> "AttentionConfig":
-        """Validates alibi_slopes and head_weights consistency."""
+        """
+        Validate ALiBi slopes and optional head-weight shapes.
+
+        Returns:
+            Validated `AttentionConfig` instance.
+
+        """
         if len(self.alibi_slopes) == 0:
             raise ValueError("alibi_slopes must be non-empty")
-
+        first_width = len(self.alibi_slopes[0])
         for layer_slopes in self.alibi_slopes:
             if len(layer_slopes) not in (1, self.num_heads):
                 raise ValueError(
-                    f"Each alibi_slopes list must have length 1 or match num_heads but got {len(layer_slopes)}",
+                    f"Each alibi_slopes list must have length 1 or match num_heads, got {len(layer_slopes)}",
                 )
-
-            if len(layer_slopes) != len(self.alibi_slopes[0]):
-                raise ValueError(
-                    "All alibi_slopes lists must have the same length",
-                )
-
+            if len(layer_slopes) != first_width:
+                raise ValueError("All alibi_slopes lists must have the same length")
         if self.head_weights is not None:
             if len(self.head_weights) != len(self.alibi_slopes):
                 raise ValueError(
-                    "head_weights must have same length as alibi_slopes",
+                    "head_weights must have the same outer length as alibi_slopes"
                 )
-            for hw, ls in zip(self.head_weights, self.alibi_slopes, strict=True):
-                if len(hw) != len(ls):
+            for weights, slopes in zip(
+                self.head_weights, self.alibi_slopes, strict=True
+            ):
+                if len(weights) != len(slopes):
                     raise ValueError(
-                        "Each head_weights list must match corresponding alibi_slopes length",
+                        "Each head_weights list must match the corresponding alibi_slopes length"
                     )
-
-                if not any(w > 0 for w in hw):
+                if not any(weight > 0 for weight in weights):
                     raise ValueError("At least one head weight must be positive")
-
         return self
 
 
-def compute_row_softmax(
-    scores: Float[NDArray, "sequence_length sequence_length"],
-    mask: Bool[NDArray, "sequence_length sequence_length"],
-) -> Float[NDArray, "sequence_length sequence_length"]:
+def normalize_head_weights(
+    head_weights: list[list[float]] | None,
+    *,
+    num_heads: int,
+    layer_index: int,
+) -> Float[np.ndarray, " num_heads"]:
     """
-    Compute a row-wise softmax with a boolean mask.
-
-    Rows where the mask is all-False are returned as zero rows to avoid NaNs.
+    Return normalized head aggregation weights for one layer.
 
     Args:
-        scores: 2D array of scores to softmax across rows.
-        mask: Boolean mask indicating valid entries for softmax.
+        head_weights: Optional nested list of non-negative per-layer head weights.
+        num_heads: Total number of attention heads.
+        layer_index: Layer index selecting the head-weight row when configured.
 
     Returns:
-        The row-wise softmaxed matrix.
+        Normalized float64 weight vector of length `num_heads`.
 
     """
-    masked_scores = np.where(mask, scores, -np.inf)
+    if head_weights is None:
+        return np.full(num_heads, 1.0 / num_heads, dtype=np.float64)
+    selected_layer = min(layer_index, len(head_weights) - 1)
+    weights: Float[np.ndarray, " num_heads"] = np.asarray(
+        head_weights[selected_layer], dtype=np.float64
+    )
+    total = float(weights.sum())
+    if total <= 0.0:
+        raise ValueError("Head weights must sum to a positive value")
+    return weights / total
 
-    # stable softmax per row
-    row_max = np.max(masked_scores, axis=1, keepdims=True)  # may be -inf
-    shifted = masked_scores - row_max
-    exps = np.zeros_like(shifted, dtype=float)
-    finite = np.isfinite(shifted)
+
+def compute_row_softmax(
+    scores: Float[np.ndarray, "sequence_length sequence_length"],
+    *,
+    mask: Bool[np.ndarray, "sequence_length sequence_length"],
+) -> Float[np.ndarray, "sequence_length sequence_length"]:
+    """
+    Compute a numerically stable masked row-wise softmax.
+
+    Rows where the mask is all-False are returned as zero vectors.
+
+    Args:
+        scores: Square matrix of pre-softmax attention scores.
+        mask: Boolean mask marking permitted entries with True.
+
+    Returns:
+        Row-stochastic probability matrix on permitted entries.
+
+    """
+    masked_scores: Float[np.ndarray, "sequence_length sequence_length"] = np.where(
+        mask, scores, -np.inf
+    )
+    row_max: Float[np.ndarray, "sequence_length 1"] = einops.reduce(
+        masked_scores,
+        "query key -> query 1",
+        "max",
+    )
+    shifted: Float[np.ndarray, "sequence_length sequence_length"] = (
+        masked_scores - row_max
+    )
+    exps: Float[np.ndarray, "sequence_length sequence_length"] = np.zeros_like(
+        shifted, dtype=np.float64
+    )
+    finite: Bool[np.ndarray, "sequence_length sequence_length"] = np.isfinite(shifted)
     exps[finite] = np.exp(shifted[finite])
-
-    denom = np.sum(exps, axis=1, keepdims=True)
-    softmax_scores = np.zeros_like(exps, dtype=float)
-    good = denom[:, 0] > 0
-    softmax_scores[good] = exps[good] / denom[good]
+    denom: Float[np.ndarray, "sequence_length 1"] = einops.reduce(
+        exps, "query key -> query 1", "sum"
+    )
+    softmax_scores: Float[np.ndarray, "sequence_length sequence_length"] = (
+        np.zeros_like(
+            exps,
+            dtype=np.float64,
+        )
+    )
+    valid_rows: Bool[np.ndarray, " sequence_length"] = denom[:, 0] > 0.0
+    softmax_scores[valid_rows] = exps[valid_rows] / denom[valid_rows]
     return softmax_scores
 
 
 def make_head_attention(
     config: AttentionConfig,
     *,
-    mask: Bool[NDArray, "sequence_length sequence_length"],
-    content_scores: Float[NDArray, "sequence_length sequence_length"],
+    mask: Bool[np.ndarray, "sequence_length sequence_length"],
+    content_scores: Float[np.ndarray, "sequence_length sequence_length"],
     alibi_slope: float,
-    logit_correction: Float[NDArray, " sequence_length"]
-    | Float[NDArray, "sequence_length sequence_length"]
-    | None = None,
-    correction_strength: float = 1.0,
-) -> Float[NDArray, "sequence_length sequence_length"]:
+) -> Float[np.ndarray, "sequence_length sequence_length"]:
     """
-    Compute single-head attention from content and ALiBi scores.
-
-    Combines content scores with ALiBi positional biases, applies temperature
-    scaling, an optional additive logit correction, and a masked row-wise softmax.
+    Compute single-head attention probabilities from content scores and ALiBi bias.
 
     Args:
-        config: Attention configuration containing softmax temperature.
-        mask: Boolean mask for valid positions.
-        content_scores: Per-position content scores.
-        alibi_slope: ALiBi slope for this head.
-        logit_correction: Optional additive correction added to the logits
-            before softmax. May be either a 1D vector ``c(j)`` of shape
-            ``(sequence_length,)`` (broadcast across queries — used by all
-            key-only correction modes) or a 2D matrix ``C(i, j)`` of shape
-            ``(sequence_length, sequence_length)`` (per-(query, key) entry —
-            used by the ``attention_delta`` mode).
-        correction_strength: Multiplicative gain applied after correction
-            normalization. This is where beta should be applied.
+        config: Attention configuration supplying the softmax temperature.
+        mask: Boolean visibility mask.
+        content_scores: Pre-softmax content score matrix for the head.
+        alibi_slope: Distance slope for the head.
 
     Returns:
-        The attention matrix for the head.
+        Attention probability matrix for the head.
 
     """
-    scores = content_scores + compute_alibi_scores(alibi_slope, mask)
-
-    if logit_correction is not None:
-        if logit_correction.ndim == 1:
-            # 1D key-only correction: std-match against the last row's logits
-            # over its causal support, broadcast over the query axis.
-            ref_logits = scores[-1, :]
-            sigma_logits = np.std(ref_logits[mask[-1]])
-            sigma_c = np.std(logit_correction)
-            if sigma_c > 0:
-                scaled = (sigma_logits / sigma_c) * logit_correction
-            else:
-                scaled = logit_correction
-            scores = scores + correction_strength * scaled[np.newaxis, :]
-        else:
-            # 2D (query, key) correction: std-match over the same causal
-            # support that both `scores` and the correction live on, so the
-            # rescale is dimensionally comparable to the 1D path.
-            sigma_logits = np.std(scores[mask])
-            sigma_c = np.std(logit_correction[mask])
-            if sigma_c > 0:
-                scaled = (sigma_logits / sigma_c) * logit_correction
-            else:
-                scaled = logit_correction
-            scores = scores + correction_strength * scaled
-
-    scores = scores / config.softmax_temperature
-    return compute_row_softmax(scores, mask)
+    scores: Float[np.ndarray, "sequence_length sequence_length"] = (
+        content_scores
+        + compute_alibi_scores(
+            alpha=alibi_slope,
+            mask=mask,
+        )
+    )
+    return compute_row_softmax(scores / config.softmax_temperature, mask=mask)
 
 
 def make_multihead_attention(
     config: AttentionConfig,
     *,
-    mask: Bool[NDArray, "sequence_length sequence_length"],
-    content_scores: Float[NDArray, "num_heads sequence_length sequence_length"],
+    mask: Bool[np.ndarray, "sequence_length sequence_length"],
+    content_scores: Float[np.ndarray, "num_heads sequence_length sequence_length"],
     layer_index: int,
-    logit_correction: Float[NDArray, " sequence_length"]
-    | Float[NDArray, "sequence_length sequence_length"]
-    | None = None,
-    correction_strength: float = 1.0,
-) -> Float[NDArray, "sequence_length sequence_length"]:
+) -> Float[np.ndarray, "sequence_length sequence_length"]:
     """
-    Compute weighted multi-head attention from per-head content scores and ALiBi.
-
-    Computes each head's attention and returns their weighted average according
-    to the configuration (uniform if head_weights is None).
+    Compute head-weighted multi-head ALiBi attention for one layer.
 
     Args:
-        config: Attention configuration including head weights and slopes.
-        mask: Boolean mask for valid positions.
-        content_scores: Per-head content scores tensor.
+        config: Multi-head ALiBi attention configuration.
+        mask: Boolean visibility mask.
+        content_scores: Per-head pre-softmax content score tensor for the layer.
         layer_index: Layer index selecting ALiBi slopes and head weights.
-        logit_correction: Optional additive correction added to logits before
-            softmax at each head. Either a 1D ``(sequence_length,)`` vector
-            broadcast over queries, or a 2D ``(sequence_length, sequence_length)``
-            matrix indexed by ``(query, key)``. Same correction is shared
-            across heads.
-        correction_strength: Multiplicative gain applied after correction
-            normalization.
 
     Returns:
-        The aggregated attention matrix.
+        Head-aggregated float64 attention probability matrix.
 
     """
-    layer_index = min(layer_index, len(config.alibi_slopes) - 1)
-    num_heads = config.num_heads
-
-    if config.head_weights is None:
-        head_weights = np.ones(num_heads, dtype=float) / num_heads
-    else:
-        head_weights = np.asarray(config.head_weights[layer_index], dtype=float)
-        s = np.sum(head_weights)
-        assert s > 0.0
-        head_weights = head_weights / s
-
-    head_attention_weighted_average = np.zeros_like(mask, dtype=float)
-    for h in range(num_heads):
-        head_attention = make_head_attention(
+    selected_layer = min(layer_index, len(config.alibi_slopes) - 1)
+    head_weights: Float[np.ndarray, " num_heads"] = normalize_head_weights(
+        config.head_weights,
+        num_heads=config.num_heads,
+        layer_index=selected_layer,
+    )
+    layer_slopes = config.alibi_slopes[selected_layer]
+    sequence_length = mask.shape[0]
+    aggregated: Float[np.ndarray, "sequence_length sequence_length"] = np.zeros(
+        (sequence_length, sequence_length),
+        dtype=np.float64,
+    )
+    for head_idx in range(config.num_heads):
+        head_kernel = make_head_attention(
             config,
             mask=mask,
-            alibi_slope=config.alibi_slopes[layer_index][
-                min(h, len(config.alibi_slopes[layer_index]) - 1)
-            ],
-            content_scores=content_scores[h],
-            logit_correction=logit_correction,
-            correction_strength=correction_strength,
+            content_scores=content_scores[head_idx],
+            alibi_slope=layer_slopes[min(head_idx, len(layer_slopes) - 1)],
         )
-        head_attention_weighted_average += head_weights[h] * head_attention
-
-    return head_attention_weighted_average
+        aggregated += float(head_weights[head_idx]) * head_kernel
+    return aggregated
 
 
 def aggregate_measured_attention(
-    config: AttentionConfig,
     *,
-    head_attention: Float[
-        NDArray,
-        "num_heads sequence_length sequence_length",
-    ],
-    mask: Bool[NDArray, "sequence_length sequence_length"],
-    layer_index: int,
-) -> Float[NDArray, "sequence_length sequence_length"]:
-    """Aggregate measured per-head probability kernels without another softmax."""
-    layer_index = min(layer_index, len(config.alibi_slopes) - 1)
-    if config.head_weights is None:
-        head_weights = np.ones(config.num_heads, dtype=float) / config.num_heads
-    else:
-        head_weights = np.asarray(config.head_weights[layer_index], dtype=float)
-        head_weights = head_weights / head_weights.sum()
+    head_attention: Float[np.ndarray, "num_heads sequence_length sequence_length"],
+    mask: Bool[np.ndarray, "sequence_length sequence_length"],
+    head_weights: Float[np.ndarray, " num_heads"],
+) -> Float[np.ndarray, "sequence_length sequence_length"]:
+    """
+    Validate and aggregate measured per-head probability kernels.
 
+    Args:
+        head_attention: Per-head row-stochastic attention probability matrices.
+        mask: Boolean visibility mask expected to support all positive mass.
+        head_weights: Normalized non-negative weights over heads.
+
+    Returns:
+        Head-aggregated float64 attention probability matrix.
+
+    """
     if not np.all(np.isfinite(head_attention)):
         raise ValueError("Measured attention contains non-finite values")
-    if np.any(head_attention < -1e-8):
+    if np.any(head_attention < NEGATIVE_PROB_TOL):
         raise ValueError("Measured attention contains negative probabilities")
-    if np.any(np.abs(head_attention[:, ~mask]) > 1e-6):
+    if np.any(np.abs(head_attention[:, ~mask]) > MASK_LEAK_TOL):
         raise ValueError("Measured attention has mass outside the configured mask")
-
-    row_sums = head_attention.sum(axis=-1)
+    row_sums: Float[np.ndarray, "num_heads sequence_length"] = einops.reduce(
+        head_attention,
+        "heads query key -> heads query",
+        "sum",
+    )
     if not np.allclose(row_sums, 1.0, atol=1e-5, rtol=1e-5):
         max_error = float(np.max(np.abs(row_sums - 1.0)))
         raise ValueError(
-            f"Measured attention rows are not normalized; max error={max_error:.3e}",
+            f"Measured attention rows are not normalized; max error={max_error:.3e}"
         )
-
-    return np.einsum("h,hqk->qk", head_weights, head_attention)
+    return np.asarray(
+        einops.einsum(
+            head_weights, head_attention, "heads, heads query key -> query key"
+        ),
+        dtype=np.float64,
+    )

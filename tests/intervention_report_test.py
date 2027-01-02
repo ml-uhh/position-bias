@@ -1,57 +1,82 @@
 """Sanity checks for the attention-scaling intervention report."""
-# ruff: noqa: INP001 (test module, intentionally not a package)
+
+from functools import partial
 
 import numpy as np
+import pydantic
 import pytest
 
 from src.intervention.beta_report import (
-    PREFIX_RECENCY_M,
-    _build_final_row,
-    _compute_beta_sweep_trend,
-    _paired_bootstrap_ci,
-    _parse_betas,
-    _predicted_profile,
-    _prefix_mass,
-    _recency_mass,
+    DEFAULT_TAIL_FRACTION,
+    compute_beta_sweep_trend,
+    paired_bootstrap_ci,
+    predict_beta_profile,
+    prefix_mass,
+    recency_mass,
+    tail_width,
 )
 from src.rollout.attention import AttentionConfig
-from src.rollout.content_prior import ContentPriorConfig
+from src.rollout.content_prior import ScalarContentPriorConfig
+from src.rollout.kernel import AlibiKernelConfig
 from src.rollout.lambda_schedule import CustomLambdaScheduleConfig
-from src.rollout.main import ModelConfig
+from src.rollout.main import (
+    RolloutConfig,
+    compute_attention_kernels,
+    compute_model_results,
+)
+from src.util.configs import InterventionConfig
 
 ATOL = 1e-6
 
 
-def _tiny_config(lambdas: list[float]) -> ModelConfig:
-    return ModelConfig(
+def _tiny_config(lambdas: list[float]) -> RolloutConfig:
+    return RolloutConfig(
         sequence_length=4,
         num_layers=len(lambdas),
-        attention_config=AttentionConfig(num_heads=1, alibi_slopes=[[0.5]]),
-        content_config=ContentPriorConfig(diagonal_scores=[[0.0]], base_scores=[[0.0]]),
+        kernel_config=AlibiKernelConfig(
+            attention_config=AttentionConfig(num_heads=1, alibi_slopes=[[0.5]]),
+            content_config=ScalarContentPriorConfig(
+                diagonal_scores=[[0.0]], base_scores=[[0.0]]
+            ),
+        ),
         lambda_schedule_config=CustomLambdaScheduleConfig(lambdas_custom=lambdas),
     )
 
 
 def test_predicted_profile_at_beta_one_matches_unmodified_final_row() -> None:
-    """beta=1.0 leaves lambda_t(beta) unchanged, so _predicted_profile == _build_final_row(lambdas)."""
+    """Verify factorized rollout prediction matches full matrix product final row."""
     lambdas = [0.3, 0.6]
     config = _tiny_config(lambdas)
+    kernels = compute_attention_kernels(config, archive=None)
 
-    predicted = _predicted_profile(config, lambdas, beta=1.0)
-    unmodified = _build_final_row(config, lambdas, label="test")
+    predicted = predict_beta_profile(kernels, schedule=lambdas)
+    unmodified = compute_model_results(config).scores_product[-1]
 
     assert np.allclose(predicted, unmodified, atol=ATOL)
 
 
 def test_prefix_and_recency_mass_pick_correct_positions() -> None:
-    """prefix_mass sums positions 0..25, recency_mass sums positions 230..255, on a length-256 profile."""
+    """Verify that prefix_mass sums leading tail_width positions and recency_mass sums trailing positions."""
     profile = np.arange(256, dtype=float)
+    width = tail_width(256, tail_fraction=DEFAULT_TAIL_FRACTION)
+    assert width == 26
 
-    expected_prefix = float(np.sum(np.arange(PREFIX_RECENCY_M)))
-    expected_recency = float(np.sum(np.arange(256 - PREFIX_RECENCY_M, 256)))
+    expected_prefix = float(np.sum(np.arange(width)))
+    expected_recency = float(np.sum(np.arange(256 - width, 256)))
 
-    assert _prefix_mass(profile) == expected_prefix
-    assert _recency_mass(profile) == expected_recency
+    assert prefix_mass(profile, tail_fraction=DEFAULT_TAIL_FRACTION) == expected_prefix
+    assert (
+        recency_mass(profile, tail_fraction=DEFAULT_TAIL_FRACTION) == expected_recency
+    )
+
+    custom_width = tail_width(256, tail_fraction=0.2)
+    assert custom_width == 52
+    assert prefix_mass(profile, tail_fraction=0.2) == float(
+        np.sum(np.arange(custom_width))
+    )
+    assert recency_mass(profile, tail_fraction=0.2) == float(
+        np.sum(np.arange(256 - custom_width, 256))
+    )
 
 
 def test_paired_bootstrap_ci_is_deterministic_and_pairs_indices() -> None:
@@ -61,42 +86,66 @@ def test_paired_bootstrap_ci_is_deterministic_and_pairs_indices() -> None:
     raw_beta = rng.uniform(size=(n, 256))
     raw_one = rng.uniform(size=(n, 256))
 
-    ci_a = _paired_bootstrap_ci(raw_beta, raw_one, _prefix_mass, n_resamples=200, seed=42)
-    ci_b = _paired_bootstrap_ci(raw_beta, raw_one, _prefix_mass, n_resamples=200, seed=42)
+    prefix_fn = partial(prefix_mass, tail_fraction=DEFAULT_TAIL_FRACTION)
+    ci_a = paired_bootstrap_ci(
+        raw_beta, raw_one, stat_fn=prefix_fn, n_resamples=200, seed=42
+    )
+    ci_b = paired_bootstrap_ci(
+        raw_beta, raw_one, stat_fn=prefix_fn, n_resamples=200, seed=42
+    )
     assert ci_a == ci_b
 
-    # If raw_beta and raw_one are identical, every paired resample's difference is exactly 0,
-    # regardless of which indices are drawn (that's what "paired" buys us).
-    ci_zero = _paired_bootstrap_ci(raw_beta, raw_beta, _prefix_mass, n_resamples=200, seed=1)
+    # Identical raw_beta and raw_one matrices produce an exact zero difference on every paired resample.
+    ci_zero = paired_bootstrap_ci(
+        raw_beta, raw_beta, stat_fn=prefix_fn, n_resamples=200, seed=1
+    )
     assert ci_zero == (0.0, 0.0)
 
 
 def test_results_table_reports_only_same_beta_w1() -> None:
-    """The assembled per-beta W1 dict has exactly one entry per beta, never a cross-beta pair."""
+    """Verify per-beta prediction shapes remain length-seq_len vectors."""
     lambdas = [0.3, 0.6]
     config = _tiny_config(lambdas)
+    kernels = compute_attention_kernels(config, archive=None)
     betas = (0.8, 1.0, 1.2)
 
-    w1_keys = {beta: _predicted_profile(config, lambdas, beta).shape for beta in betas}
+    w1_keys = {
+        beta: predict_beta_profile(kernels, schedule=lambdas).shape for beta in betas
+    }
     assert set(w1_keys.keys()) == set(betas)
     assert len(w1_keys) == len(betas)
 
 
-def test_parse_betas_sorts_dedupes_and_requires_reference_point() -> None:
-    """_parse_betas sorts and dedupes the comma-separated list, and rejects a set missing 1.0."""
-    assert _parse_betas("1.2,0.8,1.0,0.8") == (0.8, 1.0, 1.2)
-    assert _parse_betas("0.6,0.8,1.0,1.2,1.4") == (0.6, 0.8, 1.0, 1.2, 1.4)
-    with pytest.raises(ValueError, match=r"1\.0"):
-        _parse_betas("0.8,1.2")
+def test_intervention_config_validates_beta_ordering_uniqueness_and_reference_point() -> (
+    None
+):
+    """InterventionConfig accepts sorted unique beta tuples containing 1.0 and rejects invalid tuples."""
+    standard = InterventionConfig(betas=(0.8, 1.0, 1.2))
+    assert standard.betas == (0.8, 1.0, 1.2)
+    assert standard.sweep is False
+
+    sweep = InterventionConfig(betas=(0.6, 0.8, 1.0, 1.2, 1.4), sweep=True)
+    assert sweep.betas == (0.6, 0.8, 1.0, 1.2, 1.4)
+    assert sweep.sweep is True
+
+    with pytest.raises(pydantic.ValidationError, match="sorted ascending"):
+        InterventionConfig(betas=(1.2, 0.8, 1.0))
+    with pytest.raises(pydantic.ValidationError, match="unique"):
+        InterventionConfig(betas=(0.8, 0.8, 1.0))
+    with pytest.raises(pydantic.ValidationError, match=r"1\.0"):
+        InterventionConfig(betas=(0.8, 1.2))
 
 
-def _profile_with_prefix_recency_mass(prefix_mass: float, recency_mass: float) -> np.ndarray:
+def _profile_with_prefix_recency_mass(
+    target_prefix: float, target_recency: float
+) -> np.ndarray:
     """Length-256 profile with an exact prefix mass and recency mass, uniform in between."""
+    width = tail_width(256, tail_fraction=DEFAULT_TAIL_FRACTION)
     profile = np.zeros(256)
-    profile[:PREFIX_RECENCY_M] = prefix_mass / PREFIX_RECENCY_M
-    profile[-PREFIX_RECENCY_M:] = recency_mass / PREFIX_RECENCY_M
-    middle = 256 - 2 * PREFIX_RECENCY_M
-    profile[PREFIX_RECENCY_M:-PREFIX_RECENCY_M] = max(1.0 - prefix_mass - recency_mass, 0.0) / middle
+    profile[:width] = target_prefix / width
+    profile[-width:] = target_recency / width
+    middle = 256 - 2 * width
+    profile[width:-width] = max(1.0 - target_prefix - target_recency, 0.0) / middle
     return profile
 
 
@@ -104,36 +153,53 @@ def test_compute_beta_sweep_trend_detects_perfect_monotonic_agreement() -> None:
     """
     When measured deltas track predicted deltas in rank order across beta, Spearman rho is exactly 1.0.
 
-    Every prompt row is identical (zero variance across prompts), so the paired bootstrap CI must
-    collapse to a single point at the same value -- a strong, exact check rather than an approximate
-    range check.
+    Every prompt row is identical, so zero cross-prompt variance collapses the paired bootstrap CI to a single point at 1.0.
     """
     betas = (1.4, 0.6, 1.0, 0.8, 1.2)  # deliberately unsorted
     n_prompts = 6
-    prefix_mass_by_beta = {0.6: 0.05, 0.8: 0.08, 1.0: 0.10, 1.2: 0.13, 1.4: 0.17}  # increasing in beta
-    recency_mass_by_beta = {0.6: 0.17, 0.8: 0.13, 1.0: 0.10, 1.2: 0.08, 1.4: 0.05}  # decreasing in beta
+    prefix_mass_by_beta = {
+        0.6: 0.05,
+        0.8: 0.08,
+        1.0: 0.10,
+        1.2: 0.13,
+        1.4: 0.17,
+    }  # increasing in beta
+    recency_mass_by_beta = {
+        0.6: 0.17,
+        0.8: 0.13,
+        1.0: 0.10,
+        1.2: 0.08,
+        1.4: 0.05,
+    }  # decreasing in beta
     raw = {
         beta: np.tile(
-            _profile_with_prefix_recency_mass(prefix_mass_by_beta[beta], recency_mass_by_beta[beta]),
+            _profile_with_prefix_recency_mass(
+                prefix_mass_by_beta[beta], recency_mass_by_beta[beta]
+            ),
             (n_prompts, 1),
         )
         for beta in betas
     }
-    delta_prefix_measured = {beta: prefix_mass_by_beta[beta] - prefix_mass_by_beta[1.0] for beta in betas}
-    delta_recency_measured = {beta: recency_mass_by_beta[beta] - recency_mass_by_beta[1.0] for beta in betas}
+    delta_prefix_measured = {
+        beta: prefix_mass_by_beta[beta] - prefix_mass_by_beta[1.0] for beta in betas
+    }
+    delta_recency_measured = {
+        beta: recency_mass_by_beta[beta] - recency_mass_by_beta[1.0] for beta in betas
+    }
     # Predicted deltas: same rank order as measured, different magnitudes -- only rank order matters.
     delta_prefix_predicted = {0.6: -0.06, 0.8: -0.03, 1.0: 0.0, 1.2: 0.02, 1.4: 0.05}
     delta_recency_predicted = {beta: -delta_prefix_predicted[beta] for beta in betas}
 
-    stats = _compute_beta_sweep_trend(
-        raw,
-        delta_prefix_predicted,
-        delta_recency_predicted,
-        delta_prefix_measured,
+    stats = compute_beta_sweep_trend(
+        raw=raw,
+        delta_prefix_predicted=delta_prefix_predicted,
+        delta_recency_predicted=delta_recency_predicted,
+        delta_prefix_measured=delta_prefix_measured,
         delta_recency_measured=delta_recency_measured,
         betas=betas,
         bootstrap_samples=25,
         seed=0,
+        tail_fraction=DEFAULT_TAIL_FRACTION,
     )
 
     assert stats.prefix_trend == pytest.approx(1.0)
@@ -148,21 +214,40 @@ def test_compute_beta_sweep_trend_ci_is_deterministic() -> None:
     n_prompts = 8
     rng = np.random.default_rng(1)
     raw = {beta: rng.uniform(size=(n_prompts, 256)) for beta in betas}
-    delta_prefix_measured = {beta: _prefix_mass(raw[beta].mean(axis=0)) - _prefix_mass(raw[1.0].mean(axis=0)) for beta in betas}
+    delta_prefix_measured = {
+        beta: prefix_mass(raw[beta].mean(axis=0), tail_fraction=DEFAULT_TAIL_FRACTION)
+        - prefix_mass(raw[1.0].mean(axis=0), tail_fraction=DEFAULT_TAIL_FRACTION)
+        for beta in betas
+    }
     delta_recency_measured = {
-        beta: _recency_mass(raw[beta].mean(axis=0)) - _recency_mass(raw[1.0].mean(axis=0)) for beta in betas
+        beta: recency_mass(raw[beta].mean(axis=0), tail_fraction=DEFAULT_TAIL_FRACTION)
+        - recency_mass(raw[1.0].mean(axis=0), tail_fraction=DEFAULT_TAIL_FRACTION)
+        for beta in betas
     }
     delta_prefix_predicted = {0.6: -0.06, 0.8: -0.03, 1.0: 0.0, 1.2: 0.02, 1.4: 0.05}
     delta_recency_predicted = {beta: -delta_prefix_predicted[beta] for beta in betas}
 
-    kwargs = {
-        "delta_prefix_measured": delta_prefix_measured,
-        "delta_recency_measured": delta_recency_measured,
-        "betas": betas,
-        "bootstrap_samples": 50,
-        "seed": 7,
-    }
-    stats_a = _compute_beta_sweep_trend(raw, delta_prefix_predicted, delta_recency_predicted, **kwargs)
-    stats_b = _compute_beta_sweep_trend(raw, delta_prefix_predicted, delta_recency_predicted, **kwargs)
+    stats_a = compute_beta_sweep_trend(
+        raw=raw,
+        delta_prefix_predicted=delta_prefix_predicted,
+        delta_recency_predicted=delta_recency_predicted,
+        delta_prefix_measured=delta_prefix_measured,
+        delta_recency_measured=delta_recency_measured,
+        betas=betas,
+        bootstrap_samples=50,
+        seed=7,
+        tail_fraction=DEFAULT_TAIL_FRACTION,
+    )
+    stats_b = compute_beta_sweep_trend(
+        raw=raw,
+        delta_prefix_predicted=delta_prefix_predicted,
+        delta_recency_predicted=delta_recency_predicted,
+        delta_prefix_measured=delta_prefix_measured,
+        delta_recency_measured=delta_recency_measured,
+        betas=betas,
+        bootstrap_samples=50,
+        seed=7,
+        tail_fraction=DEFAULT_TAIL_FRACTION,
+    )
 
     assert stats_a == stats_b

@@ -1,0 +1,7 @@
+sequence_length: 256
+num_layers: 28
+model_id: Qwen/Qwen2.5-7B
+
+kernel_config:
+  kernel_type: empirical_transport
+  kernel_key: mean_transport_kernel

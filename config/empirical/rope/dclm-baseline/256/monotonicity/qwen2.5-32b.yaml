@@ -1,0 +1,24 @@
+num_batches: 10000
+batch_size: 1
+
+save_path: ./results/dclm-baseline/256/qwen2.5-32b/monotonicity
+
+sequence_length: 256
+
+hf_model_config:
+  model_id: Qwen/Qwen2.5-32B
+  revision: 1818d35814b8319459f4bd55ed1ac8709630f003
+  cache_dir: null
+  device_map: auto
+
+dataset_config:
+  dataset_name: dclm-baseline
+  repo_id: mlfoundations/dclm-baseline-1.0
+  sample: null
+  revision: a3b142c183aebe5af344955ae20836eb34dcf69b
+  split: train
+  streaming: true
+
+forward_config:
+  mode: rope_kernel_only
+  query_chunk_size: 16

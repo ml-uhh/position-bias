@@ -1,1 +1,1 @@
-"""Command-line programs for reproducing paper results."""
+"""Repository utility and asset-generation scripts."""

@@ -5,137 +5,138 @@ from typing import Literal
 from jaxtyping import Float
 import numpy as np
 from scipy.stats import wasserstein_distance
-import structlog
 import torch
 
-logger = structlog.get_logger()
+LambdaVariant = Literal["relative_norm", "norm_shapley"]
+RolloutVariant = Literal[
+    "attention_only", "fixed_half", "relative_norm", "norm_shapley"
+]
+AggregationLevel = Literal["joint", "input_average", "mean_field"]
+NORM_EPS = 1e-30
 
-NormType = Literal["frobenius", "spectral"]
 
+def normalized_wasserstein_1(
+    left: Float[np.ndarray, " sequence_length"],
+    right: Float[np.ndarray, " sequence_length"],
+) -> float:
+    """
+    Return discrete one-dimensional Wasserstein distance divided by `n-1`.
 
-def normalized_wasserstein_1(left: np.ndarray, right: np.ndarray) -> float:
-    """Return discrete one-dimensional Wasserstein distance divided by ``n-1``."""
-    left = np.asarray(left, dtype=float)
-    right = np.asarray(right, dtype=float)
-    if left.ndim != 1 or right.ndim != 1 or left.shape != right.shape:
-        raise ValueError(f"profiles must be same-length vectors, got {left.shape} and {right.shape}")
-    if left.size < 2 or left.sum() <= 0 or right.sum() <= 0:
-        raise ValueError("profiles must contain at least two positions and positive total mass")
-    positions = np.arange(left.size, dtype=float)
+    Args:
+        left: First non-negative profile vector with positive total mass.
+        right: Second non-negative profile vector matching the length of `left`.
+
+    Returns:
+        Normalized Wasserstein-1 distance in `[0, 1]`.
+
+    """
+    left_arr: Float[np.ndarray, " sequence_length"] = np.asarray(left, dtype=float)
+    right_arr: Float[np.ndarray, " sequence_length"] = np.asarray(right, dtype=float)
+    if left_arr.ndim != 1 or right_arr.ndim != 1 or left_arr.shape != right_arr.shape:
+        raise ValueError(
+            f"profiles must be same-length vectors, got {left_arr.shape} and {right_arr.shape}"
+        )
+    if left_arr.size < 2 or left_arr.sum() <= 0 or right_arr.sum() <= 0:
+        raise ValueError(
+            "profiles must contain at least two positions and positive total mass"
+        )
+    positions: Float[np.ndarray, " sequence_length"] = np.arange(
+        left_arr.size, dtype=float
+    )
     return float(
         wasserstein_distance(
             positions,
             positions,
-            u_weights=left / left.sum(),
-            v_weights=right / right.sum(),
+            u_weights=left_arr / left_arr.sum(),
+            v_weights=right_arr / right_arr.sum(),
         )
-        / (left.size - 1),
+        / (left_arr.size - 1),
     )
 
 
-def _compute_norm(
-    tensor: Float[torch.Tensor, "batch_size sequence_length features"],
-    norm_type: NormType,
-) -> Float[torch.Tensor, "batch_size sequence_length"]:
-    """Compute per-position norm: L2 (frobenius) or operator 2-norm (spectral) broadcast to all positions."""
-    if norm_type == "frobenius":
-        return torch.norm(tensor, dim=2)
-    _, spectral, _ = torch.svd_lowrank(tensor, q=1, niter=6)
-    return spectral.expand(-1, tensor.shape[1])
-
-
-def effective_attention_strength(
-    residual: Float[torch.Tensor, "batch_size sequence_length features"],
-    attention_output: Float[torch.Tensor, "batch_size sequence_length features"],
-    norm_type: NormType,
-) -> Float[torch.Tensor, "batch_size"]:
+def profile_distance_metrics(
+    measured: Float[np.ndarray, " sequence_length"],
+    profile: Float[np.ndarray, " sequence_length"],
+) -> dict[str, float]:
     """
-    Compute the effective attention strength of a transformer model.
-
-    If the output of a transformer block is given by
-
-    x_t + Attn(Norm(x_t)) + MLP(.)
-
-    and we denote the attention part as
-
-    a_t = Attn(Norm(x_t)),
-
-    the effective attention strength is defined as
-
-    lambda_t_eff = E[||a_t|| / (||x_t|| + ||a_t||)]
+    Return unnormalized and normalized Wasserstein-1 distances and endpoint masses.
 
     Args:
-        residual: The residual tensor.
-        attention_output: The attention output tensor.
-        norm_type: Norm to use: "frobenius" for per-position L2 norms, "spectral" for operator 2-norm (largest singular value).
+        measured: Normalized empirical reference profile vector.
+        profile: Normalized candidate profile vector matching the length of `measured`.
 
     Returns:
-        The mean effective attention strength of the layer.
+        Dictionary containing token-scale distance, normalized distance, token-0 mass, and last-token mass.
 
     """
-    residual_norm = _compute_norm(residual, norm_type)
-    attention_norm = _compute_norm(attention_output, norm_type)
-
-    if torch.isnan(residual_norm).any():
-        logger.warning("NaN values found in residual_norm")
-    if torch.isnan(attention_norm).any():
-        logger.warning("NaN values found in attention_norm")
-
-    zero_residual_mask = residual_norm == 0
-    zero_attention_mask = attention_norm == 0
-    both_zero_mask = zero_residual_mask & zero_attention_mask
-
-    if both_zero_mask.any():
-        num_degenerate = both_zero_mask.sum().item()
-        total_positions = both_zero_mask.numel()
-        logger.warning(
-            f"Degenerate case: both residual and attention norms are zero "
-            f"at {num_degenerate}/{total_positions} positions. "
-            f"This may indicate bfloat16 underflow or all-zero activations.",
-            function_name="effective_attention_strength",
-        )
-
-    denominator = residual_norm + attention_norm
-    denominator = denominator.clamp_min(1e-10)  # Prevent division by zero
-
-    effective_strength = attention_norm / denominator
-
-    return torch.mean(effective_strength, dim=1)
+    measured_arr: Float[np.ndarray, " sequence_length"] = np.asarray(
+        measured, dtype=np.float64
+    )
+    profile_arr: Float[np.ndarray, " sequence_length"] = np.asarray(
+        profile, dtype=np.float64
+    )
+    positions: Float[np.ndarray, " sequence_length"] = np.arange(
+        measured_arr.size, dtype=np.float64
+    )
+    distance = float(
+        wasserstein_distance(
+            positions,
+            positions,
+            u_weights=measured_arr,
+            v_weights=profile_arr,
+        ),
+    )
+    return {
+        "wasserstein_tokens": distance,
+        "wasserstein_normalized": float(distance / (measured_arr.size - 1)),
+        "token0_mass": float(profile_arr[0]),
+        "last_token_mass": float(profile_arr[-1]),
+    }
 
 
-def effective_residual_strength(
-    residual: Float[torch.Tensor, "batch_size sequence_length features"],
-    attention_output: Float[torch.Tensor, "batch_size sequence_length features"],
-    norm_type: NormType = "frobenius",
-) -> Float[torch.Tensor, "batch_size"]:
+def compute_lambda_variants(
+    residual: Float[torch.Tensor, "batch sequence_length hidden"],
+    attention_output: Float[torch.Tensor, "batch sequence_length hidden"],
+) -> tuple[Float[torch.Tensor, " batch"], Float[torch.Tensor, " batch"]]:
     """
-    Compute the effective residual strength of a transformer model.
-
-    If the output of a transformer block is given by
-    x_t + Attn(Norm(x_t)) + MLP(.)
-
-    and we denote the attention part as
-    a_t = Attn(Norm(x_t)),
-    the effective residual strength is defined as
-
-    lambda_t_eff = E[||x_t|| / (||x_t|| + ||a_t||)]
+    Return sequence-level Frobenius relative-norm and norm-Shapley mixing weights.
 
     Args:
-        residual: The residual tensor.
-        attention_output: The attention output tensor.
-        norm_type: Norm to use — "frobenius" for per-position L2 norms,
-            "spectral" for operator 2-norm (largest singular value).
+        residual: Residual stream input tensor entering the attention block.
+        attention_output: Pre-residual attention branch output tensor.
 
     Returns:
-        The mean effective residual strength of the layer.
+        Pair of per-sequence tensors `(relative_norm, norm_shapley)`.
 
     """
-    residual_norm = _compute_norm(residual, norm_type)
-    attention_norm = _compute_norm(attention_output, norm_type)
+    residual_f: Float[torch.Tensor, "batch sequence_length hidden"] = residual.float()
+    attention_f: Float[torch.Tensor, "batch sequence_length hidden"] = (
+        attention_output.to(residual_f.device).float()
+    )
+    combined: Float[torch.Tensor, "batch sequence_length hidden"] = (
+        residual_f + attention_f
+    )
 
-    denominator = residual_norm + attention_norm
-    denominator = denominator.clamp_min(1e-10)  # Prevent division by zero
+    residual_frobenius: Float[torch.Tensor, " batch"] = torch.linalg.vector_norm(
+        residual_f, dim=(-2, -1)
+    )
+    attention_frobenius: Float[torch.Tensor, " batch"] = torch.linalg.vector_norm(
+        attention_f, dim=(-2, -1)
+    )
+    combined_frobenius: Float[torch.Tensor, " batch"] = torch.linalg.vector_norm(
+        combined, dim=(-2, -1)
+    )
 
-    effective_strength = residual_norm / denominator
+    relative_norm: Float[torch.Tensor, " batch"] = attention_frobenius / (
+        residual_frobenius + attention_frobenius
+    ).clamp_min(NORM_EPS)
+    norm_shapley: Float[torch.Tensor, " batch"] = (
+        combined_frobenius + attention_frobenius - residual_frobenius
+    ) / (2.0 * combined_frobenius).clamp_min(NORM_EPS)
+    norm_shapley = torch.where(
+        combined_frobenius > NORM_EPS,
+        norm_shapley,
+        torch.full_like(norm_shapley, 0.5),
+    ).clamp(0.0, 1.0)
 
-    return torch.mean(effective_strength, dim=1)
+    return relative_norm, norm_shapley

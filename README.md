@@ -12,54 +12,41 @@
     <img src="docs/rollout-animation.gif" alt="Layer-by-layer rollout animation on Falcon-RW-7B" width="100%">
   </a>
   <br>
-  <sub>
-    <a href="https://ml-uhh.github.io/position-bias/">Layer-by-layer attention rollout</a>
-    on Falcon-RW-7B (FineWeb-Edu, 256 tokens).
-  </sub>
+  <sub><a href="https://ml-uhh.github.io/position-bias/">Layer-by-layer attention rollout</a> on Falcon-RW-7B (FineWeb-Edu, 256 tokens).</sub>
 </p>
 
-This repository reproduces the measurements, controlled rollouts, ablations,
-tables, and figures reported in the accompanying paper. It covers five ALiBi
-models and five RoPE models on FineWeb-Edu, DCLM-Baseline, and Wikipedia at
-sequence length 256, together with the 2048-token, blank-out, approximation,
-mixing-calibration, monotonicity, and intervention analyses.
+This repository reproduces the measurements, controlled rollouts, ablations, tables, and figures reported in the accompanying paper.
+It covers five ALiBi models and five RoPE models on FineWeb-Edu, DCLM-Baseline, and Wikipedia at sequence length 256, together with the 2048-token, blank-out, approximation, mixing-calibration, monotonicity, and intervention analyses.
 
 ## Overview
 
-Transformer models systematically favor some input positions over others. This
-position bias is closely connected to Lost-in-the-Middle behavior, where
-information placed near the center of a long context is underused. We show how
-such bias can originate in the causal Transformer architecture itself: causal
-masking induces primacy, residual preservation induces recency, and positional
-encoding shifts the transport kernels. Across depth, these competing effects
-produce broad, often U-shaped influence profiles.
+Transformer models systematically favor some input positions over others.
+This position bias is closely connected to Lost-in-the-Middle behavior, where information placed near the center of a long context is underused.
+We show how such bias can originate in the causal Transformer architecture itself: causal masking induces primacy, residual preservation induces recency, and positional encoding shifts the transport kernels.
+Across depth, these competing effects produce broad, often U-shaped influence profiles.
 
-Causal attention alone drives rollout mass toward early tokens. A fixed
-residual weight slows this concentration but does not recover the profiles of
-pretrained Transformers. We instead use the layerwise transition
+Causal attention alone drives rollout mass toward early tokens, and a fixed residual weight only slows this concentration.
+We model depthwise propagation through the layerwise transition
 
 $$
 R^{(t)}=(1-\lambda_t)I+\lambda_t A^{(t)},
 $$
 
-where the adaptive mixing schedule is measured from forward activations
-without using the influence target. Across 30 model-dataset settings, this
-residual-aware rollout reduces the mean Wasserstein distance to measured token
-influence from 0.62 for attention-only rollout and 0.60 for fixed residual
-mixing to 0.09.
+where the adaptive mixing schedule $\lambda_t$ is calibrated directly from forward residual and attention activations.
+Across 30 model-dataset settings, this residual-aware rollout reduces the mean Wasserstein distance to measured token influence from 0.62 for attention-only rollout and 0.60 for fixed residual mixing to 0.09.
 
 The representative profiles below use 256-token FineWeb-Edu sequences.
 
 ### Representative ALiBi profile: Falcon-RW-7B
 
-| Attention-only | Fixed residual | Adaptive residual | Measured influence |
-| :---: | :---: | :---: | :---: |
+|                                           Attention-only                                           |                                           Fixed residual                                           |                                           Adaptive residual                                           |                                       Measured influence                                       |
+| :------------------------------------------------------------------------------------------------: | :------------------------------------------------------------------------------------------------: | :---------------------------------------------------------------------------------------------------: | :--------------------------------------------------------------------------------------------: |
 | <img src="figures/readme/alibi_attention_only.png" width="220" alt="ALiBi attention-only rollout"> | <img src="figures/readme/alibi_fixed_residual.png" width="220" alt="ALiBi fixed-residual rollout"> | <img src="figures/readme/alibi_adaptive.png" width="220" alt="ALiBi adaptive residual-aware rollout"> | <img src="figures/readme/alibi_measured.png" width="220" alt="Measured ALiBi token influence"> |
 
 ### Representative RoPE profile: Qwen3-8B-Base
 
-| Attention-only | Fixed residual | Adaptive residual | Measured influence |
-| :---: | :---: | :---: | :---: |
+|                                          Attention-only                                          |                                          Fixed residual                                          |                                          Adaptive residual                                          |                                      Measured influence                                      |
+| :----------------------------------------------------------------------------------------------: | :----------------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------------------: | :------------------------------------------------------------------------------------------: |
 | <img src="figures/readme/rope_attention_only.png" width="220" alt="RoPE attention-only rollout"> | <img src="figures/readme/rope_fixed_residual.png" width="220" alt="RoPE fixed-residual rollout"> | <img src="figures/readme/rope_adaptive.png" width="220" alt="RoPE adaptive residual-aware rollout"> | <img src="figures/readme/rope_measured.png" width="220" alt="Measured RoPE token influence"> |
 
 ## Installation
@@ -68,117 +55,141 @@ The environment is managed with [uv](https://docs.astral.sh/uv/):
 
 ```bash
 uv sync
-cp .env.example .env
 ```
 
-Set `HF_TOKEN` in `.env` if a Hugging Face access token is required in your
-environment. Model weights and datasets are read from the Hugging Face Hub and
-cached under `HF_HOME`.
-
-## Reproduction interface
-
-`reproduce.py` is the single entry point. Commands accept `--models` and
-`--datasets` filters, so the same interface supports a quick verification run,
-one paper row, or the complete experiment matrix.
-
-```bash
-# Validate the environment and generated experiment configurations.
-uv run python reproduce.py check
-
-# Download the public model snapshots and initialize dataset caches.
-uv run python reproduce.py download --models all --datasets all
-
-# Run the 256-token measurements and rollouts used in the central tables.
-uv run python reproduce.py run main --models all --datasets all
-
-# Run the 2048-token Wikipedia experiment.
-uv run python reproduce.py run context --models all
-
-# Run the influence-measurement, approximation, and monotonicity analyses.
-uv run python reproduce.py run blankout --models all
-uv run python reproduce.py run approximations --models all --datasets all
-uv run python reproduce.py run mixing --models all
-uv run python reproduce.py run monotonicity --models all --datasets all
-
-# Run the attention-branch intervention on the six paper models.
-uv run python reproduce.py run intervention --models all
-
-# Regenerate publication-ready CSV/LaTeX tables and PDF/PNG figures.
-uv run python reproduce.py render
-```
-
-For the RoPE monotonicity verification, the pipeline averages the unmixed
-projection-aware transport kernels and evaluates Assumption 4.1 directly. To
-run all RoPE models and all three corpora with 1,000 prompts each:
-
-```bash
-uv run python reproduce.py run monotonicity \
-  --models qwen2.5-7b,qwen2.5-32b,qwen2.5-72b,qwen3-8b-base,smollm3-3b-base \
-  --datasets all --prompts 1000
-```
-
-Replace `1000` by `10000` for the larger verification. Results are stored in
-prompt-count-specific directories, so the two runs cannot overwrite or
-silently reuse one another.
-
-For a small end-to-end verification before a full run:
-
-```bash
-uv run python reproduce.py run main \
-  --models qwen2.5-7b --datasets fineweb-edu --prompts 2
-uv run python reproduce.py render
-```
-
-The gradient and RoPE rollout stages write resumable checkpoints and
-deterministic run metadata under `results/`. Re-running a completed command
-preserves completed outputs and continues incomplete runs. `paper_outputs/`
-contains the generated tables and figures.
-
-GPU selection follows the standard `CUDA_VISIBLE_DEVICES` environment
-variable. The models up to 8B run on one modern GPU, the 30B and 32B models can
-use one high-memory GPU or automatic multi-GPU placement, Qwen2.5-72B uses two
-high-memory GPUs, and BLOOM-176B uses four high-memory GPUs.
-
-## Experiment outputs
-
-Each model, corpus, and sequence length uses the directory
-`results/<dataset>/<length>/<model>/` with the following subdirectories:
-
-- `attribution/`: corpus-mean next-token probability gradient profile;
-- `rollout/`: attention-only, fixed-residual, and adaptive rollout profiles,
-  norm-Shapley schedules, kernels, approximation statistics, and W1 metrics;
-- `blankout/`: blank-out and matched gradient profiles and metrics;
-- `monotonicity.csv`: layerwise and aggregate monotonicity statistics.
-
-Intervention results are stored in `results/intervention/<model>/`. Generated
-paper assets are stored in `paper_outputs/tables/` and
-`paper_outputs/figures/`.
+Model weights and datasets are read from the Hugging Face Hub using your standard Hugging Face cache (or `HF_HOME` if exported).
+Set `HF_TOKEN` or run `hf auth login` if access tokens are needed in your environment.
 
 ## Configuration
 
-`config/paper.json` is the authoritative experiment manifest. It records the
-public model identifiers, dataset identifiers and revisions, sample counts,
-sequence lengths, intervention factors, and ALiBi rollout configurations.
-`reproduce.py` materializes complete evaluation YAML files under
-`results/run_configs/`.
+Every experiment uses static, Pydantic-validated YAML configs under `config/` (organized symmetrically by model family, dataset, and sequence length):
 
-The main comparison uses normalized one-dimensional Wasserstein distance with
-ground metric `|i-j|/(n-1)`. The adaptive mixing coefficient is computed from
-the residual and attention branches using the norm-Shapley formula. Gradient
-and blank-out profiles are used only for evaluation, not for construction of
-the rollout kernels or mixing schedules.
-The mixing-coefficient ablation replaces norm-Shapley by the sequence-level
-Frobenius relative norm reported in the paper.
+- `config/empirical/{alibi,rope}/{fineweb-edu,dclm-baseline,wikipedia}/256/<model>.yaml`: 30 `EvalConfig` files for the 256-token experiments (`1000` prompts), each setting `save_path: ./results/<dataset>/256/<model>` along with declarative `forward_config`, `attribution_config`, and (on FineWeb-Edu) `blankout_config` blocks.
+- `config/empirical/{alibi,rope}/wikipedia/2048/<model>.yaml`: 10 `EvalConfig` files for the 2048-token Wikipedia context experiment, each setting `save_path: ./results/wikipedia/2048/<model>` with `forward_config` and `attribution_config`.
+- `config/empirical/{alibi,rope}/fineweb-edu/256/intervention/<model>.yaml`: 6 `EvalConfig` files configuring the single-load 1024-prompt `intervention_config` GPU pass for the beta-scaling study.
+- `config/empirical/rope/{fineweb-edu,dclm-baseline,wikipedia}/256/monotonicity/<model>.yaml`: 15 `EvalConfig` files configuring the 10000-prompt `rope_kernel_only` forward pass for Section 4 RoPE stochastic-monotonicity verification.
+- `config/rollout/alibi/{256,2048}/<model>.yaml`: 10 dataset-agnostic `RolloutConfig` files specifying `kernel_config.kernel_type: alibi` with structural kernel parameters (`alibi_slopes`, `num_heads`, `num_layers`, `mask_config`, `content_config`).
+- `config/rollout/rope/{256,2048}/<model>.yaml`: 10 dataset-agnostic `RolloutConfig` files specifying `kernel_config.kernel_type: empirical_transport` with depth, Hugging Face model ID, and transport kernel key.
+- `config/intervention.yaml`: shared `InterventionConfig` parameters for the attention-branch beta-scaling interventions (`betas`, `bootstrap_samples`, `tail_fraction`, `seed`, `sweep`).
+- `config/render.yaml`: `PaperRenderConfig` model inventory, dataset split lists, and intervention subset for rendering paper tables and figures.
+
+The main comparison uses normalized one-dimensional Wasserstein distance with ground metric `|i-j|/(n-1)`.
+The adaptive mixing coefficient is computed from the forward residual and attention branches using the norm-Shapley formula.
+Gradient and blank-out profiles serve strictly as held-out evaluation targets.
+
+## Reproducibility Protocol Notes
+
+### ALiBi rollout slope convention
+
+All ten committed ALiBi rollout configurations under `config/rollout/alibi/{256,2048}/` evaluate the content-free kernel of Appendix F, Equation (16) at unit softmax temperature (`softmax_temperature: 1.0`) with uniform head weights and the uniform geometric slope schedule `m_h = 2^(-8h / H)` for `h = 1, ..., H`.
+For power-of-two head counts (`bloom-7b1` and `mpt-7b` with `H = 32`, and `mpt-30b` with `H = 64`), `2^(-8h / H)` coincides identically with Hugging Face's power-of-two ALiBi slope construction.
+During empirical GPU forward passes, Hugging Face's `modeling_bloom.build_alibi_tensor` constructs `bloom-176b` (`H = 112`) slopes from 64 base geometric powers at `H_base = 64` concatenated with 48 odd-index powers at `2 * H_base = 128`, and `FalconAttention` in `tiiuae/falcon-rw-7b` (`H = 64`, `d_head = 64`) multiplies combined `(Q K^T + alibi)` logits by `1 / sqrt(d_head) = 1 / 8`.
+Using the uniform geometric schedule `m_h = 2^(-8h / H)` across all five ALiBi rollout configs applies one architecture-uniform theoretical prior in Section 6 and reproduces every reported rollout profile and Wasserstein distance in Tables 2–9 and Figures 1–2.
+
+### Streaming prompt selection and character-length prefilter
+
+Empirical stages stream documents in deterministic order with seed `42` and batch size `1` from the pinned Hugging Face dataset revisions in `config/empirical/`.
+`DatasetWrapper` first applies a character-length prefilter `len(sample["text"]) >= sequence_length` on the raw `"text"` field.
+Each retained document is tokenized with `padding=False`, `truncation=True`, and `max_length=sequence_length`, and prompts whose resulting `input_ids` length equals `sequence_length` (`256` or `2048` tokens) are yielded.
+Applying both the character-length prefilter and the exact post-truncation token-length check reproduces the identical prompt stream across all stages.
+
+## Running Experiments
+
+### Full experiment suites
+
+The three executable shell runners mirror the full paper matrix and skip steps whose output files already exist:
+
+```bash
+# 1. All GPU model measurements: attribution, forward lambda/kernel stats, and raw blank-out
+./empirical.sh
+
+# 2. Pure-CPU rollouts, approximation ladders, monotonicity checks, blank-out W1 evaluation, and figure/table rendering
+./rollout.sh
+
+# 3. Attention-branch beta-scaling interventions (6 models, beta in {0.8, 1.0, 1.2})
+./intervention.sh
+```
+
+### Single-model and standalone commands
+
+Run individual experiments directly via `uv run -m src.<module>`:
+
+```bash
+# Standalone theoretical rollout (CPU; uses default lambda=0.5 unless overridden in YAML)
+uv run -m src.rollout.main standalone config/rollout/alibi/256/falcon-rw-7b.yaml --save-dir results/standalone/falcon-rw-7b
+
+# Single-load empirical measurements (forward, attribution, and FineWeb-Edu blank-out) for one model and dataset (GPU)
+uv run -m src.empirical.main config/empirical/alibi/fineweb-edu/256/falcon-rw-7b.yaml
+uv run -m src.empirical.main config/empirical/rope/fineweb-edu/256/qwen2.5-7b.yaml
+
+# Corpus rollout and approximation ladder (CPU; writes canonical metrics.csv and approximation_metrics.csv)
+uv run -m src.rollout.main evaluate config/rollout/alibi/256/falcon-rw-7b.yaml results/fineweb-edu/256/falcon-rw-7b
+uv run -m src.rollout.main evaluate config/rollout/rope/256/qwen2.5-7b.yaml results/fineweb-edu/256/qwen2.5-7b
+
+# Stochastic monotonicity verification (10000-prompt RoPE kernel pass on GPU, followed by CPU evaluation)
+uv run -m src.empirical.main config/empirical/rope/fineweb-edu/256/monotonicity/qwen2.5-7b.yaml
+uv run -m src.rollout.main monotonicity \
+  --profiles results/fineweb-edu/256/falcon-rw-7b/forward/forward_stats.npz \
+  --output results/fineweb-edu/256/falcon-rw-7b/monotonicity/monotonicity.csv
+uv run -m src.rollout.main monotonicity \
+  --profiles results/fineweb-edu/256/qwen2.5-7b/monotonicity/forward/forward_stats.npz \
+  --output results/fineweb-edu/256/qwen2.5-7b/monotonicity/monotonicity.csv
+
+# Matched-prompt token blank-out W1 evaluation (CPU)
+uv run -m src.blankout.evaluate results/fineweb-edu/256/qwen2.5-7b
+
+# Attention-branch beta intervention GPU pass (single model load) and CPU report
+uv run -m src.empirical.main config/empirical/alibi/fineweb-edu/256/intervention/mpt-7b.yaml
+uv run -m src.intervention.beta_report \
+  --root results/fineweb-edu/256/mpt-7b/intervention \
+  --baseline-rollout-config config/rollout/alibi/256/mpt-7b.yaml
+
+# Regenerate CSV tables and PDF figures (CPU)
+uv run -m src.visualization.render --config config/render.yaml
+
+# Regenerate representative README profile PNGs (CPU)
+uv run -m scripts.render_readme_figures --config config/render.yaml
+```
+
+The attribution, forward-measurement, and blank-out stages write resumable checkpoints and deterministic run metadata under `results/`.
+Re-running a completed command preserves completed outputs and resumes incomplete runs.
+
+GPU selection follows `CUDA_VISIBLE_DEVICES`.
+Models up to 8B run on one modern GPU, the 30B and 32B models can use one high-memory GPU or automatic multi-GPU placement, Qwen2.5-72B uses two high-memory GPUs, and BLOOM-176B uses four high-memory GPUs.
+
+## Experiment outputs
+
+Each model, corpus, and sequence length uses `results/<dataset>/<length>/<model>/` with the following subdirectories:
+
+- `attribution/`: `output_prob_input_grad_l2_mean.npy` (corpus-mean next-token probability gradient profile) and `run_meta.json`.
+- `forward/`: `forward_stats.npz` (per-sample `relative_norm` and `norm_shapley` mixing weights, sufficient branch inner products, corpus-averaged ALiBi attention kernels on 256-token runs, and RoPE transport kernels and summaries) and `run_meta.json`.
+- `rollout/`: `rollout_results.npz`, `metrics.csv`, `lambda_schedule.pdf`, `profile_comparison.pdf`, and `approximation_metrics.csv`.
+- `blankout/`: `blankout_profiles.npz`, `metrics.csv`, and `run_meta.json`.
+- `monotonicity/`: layerwise and aggregate monotonicity statistics (`monotonicity.csv` for ALiBi and RoPE, plus `forward/forward_stats.npz` and `forward/run_meta.json` from the 10000-prompt RoPE kernel-only pass).
+- `intervention/`: `prompt_manifest.npz`, `baseline_branch_stats.npz`, `run_meta.json`, per-beta `beta_<beta>/beta_outputs.npz` and `beta_<beta>/run_meta.json`, and `beta_results_metrics.json`.
+
+Every `.npy` and `.npz` output archive uses `allow_pickle=False`, and every empirical stage writes a validated `run_meta.json` provenance record.
+Generated paper tables are written to `paper_outputs/tables/` (`models.csv`, `main_wasserstein_256.csv`, `wasserstein_256.csv`, `approximation_errors.csv`, `wasserstein_2048.csv`, `blankout.csv`, `intervention_deltas.csv`, `intervention_stability.csv`, `mixing_ablation.csv`, `licenses.csv`, and `monotonicity.csv`).
+Generated PDF figures are written to `paper_outputs/figures/` (`figure_1_main_profiles.pdf`, `figure_2_alibi_profiles.pdf`, `figure_3_rope_profiles.pdf`, `figure_4_alibi_lambda.pdf`, `figure_5_rope_lambda.pdf`, `figure_6_wikipedia_2048_profiles.pdf`, and per-run strips under `profiles/<model>_<dataset>_256.pdf`).
 
 ## Tests
 
 ```bash
 uv run pytest -q
+uv run ruff check src/ scripts/ tests/
+uv run ty check
 ```
 
-The test suite checks source-contribution kernels, rollout normalization,
-blank-out evaluation, norm-Shapley calibration, and attention-branch
-intervention semantics without downloading model weights.
+The test suite runs offline on synthetic fixtures and checks source-contribution kernels, rollout normalization, blank-out evaluation, norm-Shapley calibration, attention-branch intervention semantics, all 83 committed YAML configs, and shell runner syntax.
+
+## Contributing
+
+Install and run the pre-commit hooks before committing changes:
+
+```bash
+uv run pre-commit install
+uv run pre-commit run --all-files
+```
 
 ## Citation
 
@@ -193,7 +204,6 @@ intervention semantics without downloading model weights.
 
 ## External assets
 
-The code downloads the exact public model and dataset repositories listed in
-`config/paper.json`. Their licenses and terms are available on the respective
-Hugging Face repository pages. No model weights or dataset samples are bundled
-with this repository.
+The code downloads the exact public model and dataset repositories listed in `config/empirical/`.
+Their licenses and terms are available on the respective Hugging Face repository pages.
+No model weights or dataset samples are bundled with this repository.

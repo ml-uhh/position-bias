@@ -1,0 +1,24 @@
+num_batches: 1000
+batch_size: 1
+
+save_path: ./results/wikipedia/256/bloom-7b1
+
+sequence_length: 256
+
+hf_model_config:
+  model_id: bigscience/bloom-7b1
+  revision: 6232703e399354503377bf59dfbb8397fd569e4a
+  cache_dir: null
+  device_map: auto
+
+dataset_config:
+  dataset_name: wikipedia
+  repo_id: wikimedia/wikipedia
+  sample: 20231101.en
+  revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa
+  split: train
+  streaming: true
+
+forward_config:
+  mode: alibi_attention
+attribution_config: {}

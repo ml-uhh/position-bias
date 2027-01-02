@@ -1,0 +1,25 @@
+num_batches: 1000
+batch_size: 1
+
+save_path: ./results/wikipedia/2048/qwen3-8b-base
+
+sequence_length: 2048
+
+hf_model_config:
+  model_id: Qwen/Qwen3-8B-Base
+  revision: 49e3418fbbbca6ecbdf9608b4d22e5a407081db4
+  cache_dir: null
+  device_map: auto
+
+dataset_config:
+  dataset_name: wikipedia
+  repo_id: wikimedia/wikipedia
+  sample: 20231101.en
+  revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa
+  split: train
+  streaming: true
+
+forward_config:
+  mode: rope_transport
+  query_chunk_size: 16
+attribution_config: {}

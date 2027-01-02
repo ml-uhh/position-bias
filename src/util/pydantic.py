@@ -19,7 +19,7 @@ def check_is_yaml(path: Path) -> None:
         path: The file path to check.
 
     Raises:
-        ValueError: If the path does not end with '.yaml' or '.yml'.
+        ValueError: If the path has a non-YAML file suffix.
 
     """
     if path.suffix not in (".yaml", ".yml"):

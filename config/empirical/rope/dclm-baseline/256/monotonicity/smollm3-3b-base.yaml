@@ -1,0 +1,24 @@
+num_batches: 10000
+batch_size: 1
+
+save_path: ./results/dclm-baseline/256/smollm3-3b-base/monotonicity
+
+sequence_length: 256
+
+hf_model_config:
+  model_id: HuggingFaceTB/SmolLM3-3B-Base
+  revision: d78a42f79198603e614095753484a04c10c2b940
+  cache_dir: null
+  device_map: auto
+
+dataset_config:
+  dataset_name: dclm-baseline
+  repo_id: mlfoundations/dclm-baseline-1.0
+  sample: null
+  revision: a3b142c183aebe5af344955ae20836eb34dcf69b
+  split: train
+  streaming: true
+
+forward_config:
+  mode: rope_kernel_only
+  query_chunk_size: 16

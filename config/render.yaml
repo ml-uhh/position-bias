@@ -1,0 +1,148 @@
+models:
+  falcon-rw-7b:
+    family: alibi
+    parameters: 7B
+    depth: 36
+  mpt-7b:
+    family: alibi
+    parameters: 7B
+    depth: 32
+  mpt-30b:
+    family: alibi
+    parameters: 30B
+    depth: 48
+  bloom-7b1:
+    family: alibi
+    parameters: 7.1B
+    depth: 30
+  bloom-176b:
+    family: alibi
+    parameters: 176B
+    depth: 70
+  qwen2.5-7b:
+    family: rope
+    parameters: 7B
+    depth: 28
+  qwen2.5-32b:
+    family: rope
+    parameters: 32B
+    depth: 64
+  qwen2.5-72b:
+    family: rope
+    parameters: 72B
+    depth: 80
+  qwen3-8b-base:
+    family: rope
+    parameters: 8B
+    depth: 36
+  smollm3-3b-base:
+    family: rope
+    parameters: 3B
+    depth: 36
+
+main_datasets:
+  - fineweb-edu
+  - dclm-baseline
+  - wikipedia
+
+dataset_labels:
+  fineweb-edu: FineWeb-Edu
+  dclm-baseline: DCLM-Baseline
+  wikipedia: Wikipedia
+
+context_datasets:
+  - wikipedia
+
+figure_1_models:
+  - falcon-rw-7b
+  - qwen3-8b-base
+
+figure_2_models:
+  - bloom-7b1
+  - mpt-30b
+  - mpt-7b
+  - bloom-176b
+
+figure_3_models:
+  - smollm3-3b-base
+  - qwen2.5-7b
+  - qwen2.5-32b
+  - qwen2.5-72b
+
+figure_6_alibi_models:
+  - bloom-176b
+  - bloom-7b1
+  - mpt-7b
+  - mpt-30b
+  - falcon-rw-7b
+
+figure_6_rope_models:
+  - qwen2.5-7b
+  - qwen2.5-32b
+  - qwen2.5-72b
+  - qwen3-8b-base
+  - smollm3-3b-base
+
+intervention_models:
+  - bloom-7b1
+  - mpt-7b
+  - falcon-rw-7b
+  - qwen2.5-7b
+  - qwen3-8b-base
+  - smollm3-3b-base
+
+intervention_betas:
+  - 0.8
+  - 1.2
+
+licenses:
+  - resource: Falcon
+    kind: model
+    license: Apache 2.0
+    link: https://huggingface.co/tiiuae/falcon-rw-7b
+    citation: Penedo et al. (2023)
+  - resource: MPT
+    kind: model
+    license: Apache 2.0
+    link: https://huggingface.co/eluzhnica/mpt-30b-peft-compatible
+    citation: Mosaic (2023a;b)
+  - resource: BLOOM
+    kind: model
+    license: BigScience RAIL License v1.0
+    link: https://huggingface.co/bigscience/bloom
+    citation: Scao et al. (2022)
+  - resource: Qwen2.5 (7B, 32B)
+    kind: model
+    license: Apache 2.0
+    link: https://huggingface.co/Qwen/Qwen2.5-32B
+    citation: Qwen Team (2024)
+  - resource: Qwen2.5 (72B)
+    kind: model
+    license: Qwen License Agreement
+    link: https://huggingface.co/Qwen/Qwen2.5-72B
+    citation: Qwen Team (2024)
+  - resource: Qwen3-8B-Base
+    kind: model
+    license: Apache 2.0
+    link: https://huggingface.co/Qwen/Qwen3-8B-Base
+    citation: Qwen Team (2025)
+  - resource: SmolLM3-3B-Base
+    kind: model
+    license: Apache 2.0
+    link: https://huggingface.co/HuggingFaceTB/SmolLM3-3B-Base
+    citation: Hugging Face Smol Models Team (2025)
+  - resource: FineWeb-Edu
+    kind: dataset
+    license: ODC-By-1.0
+    link: https://huggingface.co/datasets/HuggingFaceFW/fineweb-edu
+    citation: Penedo et al. (2024)
+  - resource: DCLM-Baseline
+    kind: dataset
+    license: CC-by-4.0
+    link: https://huggingface.co/datasets/mlfoundations/dclm-baseline-1.0
+    citation: Li et al. (2024)
+  - resource: Wikipedia
+    kind: dataset
+    license: CC-by-SA-3.0
+    link: https://huggingface.co/datasets/wikimedia/wikipedia
+    citation: Wikimedia Foundation (2026)

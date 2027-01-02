@@ -3,9 +3,11 @@
 .cache/
 .uv-cache/
 __pycache__/
+.hypothesis/
 .pytest_cache/
 .ruff_cache/
 *.py[cod]
-wandb/
 results/
 paper_outputs/
+*.log
+logs/

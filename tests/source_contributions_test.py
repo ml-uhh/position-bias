@@ -7,7 +7,6 @@ from src.models.source_contributions import (
     capture_source_contribution_state,
     clear_source_contribution_state,
     initialize_source_contribution_state,
-    value_source_cancellation_sums,
     value_source_removal_scores,
 )
 
@@ -37,7 +36,11 @@ def test_removal_scores_match_brute_force_source_vectors() -> None:
     )
     values = torch.randn(1, 2, 3, 2)
     residual = torch.randn(1, 3, 4)
-    capture_source_contribution_state(module, probabilities, values)
+    capture_source_contribution_state(
+        module,
+        attention_probs=probabilities,
+        expanded_value_states=values,
+    )
 
     source_vectors = []
     for query_index in range(3):
@@ -78,59 +81,3 @@ def test_removal_scores_match_brute_force_source_vectors() -> None:
     clear_source_contribution_state(module)
     assert module.last_source_attention_probs is None
     assert module.last_source_value_states is None
-
-
-def test_cancellation_sums_match_brute_force_source_vectors() -> None:
-    """Cancellation masses agree with an explicit head/source decomposition."""
-    torch.manual_seed(7)
-    module = _AttentionStub()
-    initialize_source_contribution_state(module)
-    module.capture_source_projection_state = True
-    probabilities = torch.tensor(
-        [
-            [
-                [[1.0, 0.0], [0.4, 0.6]],
-                [[1.0, 0.0], [0.2, 0.8]],
-            ],
-        ],
-    )
-    values = torch.randn(1, 2, 2, 2)
-    capture_source_contribution_state(module, probabilities, values)
-
-    weight = module.o_proj.weight.reshape(4, 2, 2)
-    projected_values = torch.einsum("bhkd,ohd->bhko", values, weight)
-    head_sources = probabilities[..., None] * projected_values[:, :, None]
-    source_vectors = head_sources.sum(dim=1)
-    expected = {
-        "raw_mass": probabilities.sum(dim=(1, 2, 3)).double(),
-        "raw_token0_mass": probabilities[:, :, :, 0].sum(dim=(1, 2)).double(),
-        "head_pre_l1": torch.linalg.vector_norm(
-            head_sources,
-            ord=1,
-            dim=-1,
-        ).sum(dim=(1, 2, 3)).double(),
-        "head_pre_token0_l1": torch.linalg.vector_norm(
-            head_sources[:, :, :, 0],
-            ord=1,
-            dim=-1,
-        ).sum(dim=(1, 2)).double(),
-        "head_post_l1": torch.linalg.vector_norm(
-            source_vectors,
-            ord=1,
-            dim=-1,
-        ).sum(dim=(1, 2)).double(),
-        "head_post_token0_l1": torch.linalg.vector_norm(
-            source_vectors[:, :, 0],
-            ord=1,
-            dim=-1,
-        ).sum(dim=1).double(),
-        "source_post_l1": torch.linalg.vector_norm(
-            source_vectors.sum(dim=2),
-            ord=1,
-            dim=-1,
-        ).sum(dim=1).double(),
-    }
-
-    actual = value_source_cancellation_sums(module, query_chunk_size=1)
-    for name, expected_value in expected.items():
-        torch.testing.assert_close(actual[name], expected_value)

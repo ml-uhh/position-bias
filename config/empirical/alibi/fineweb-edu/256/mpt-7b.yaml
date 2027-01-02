@@ -1,0 +1,27 @@
+num_batches: 1000
+batch_size: 1
+
+save_path: ./results/fineweb-edu/256/mpt-7b
+
+sequence_length: 256
+
+hf_model_config:
+  model_id: anas-awadalla/mpt-7b
+  revision: b772e556c8e8a17d087db6935e7cd019e5eefb0f
+  cache_dir: null
+  device_map: auto
+
+dataset_config:
+  dataset_name: fineweb-edu
+  repo_id: HuggingFaceFW/fineweb-edu
+  sample: sample-10BT
+  revision: 87f09149ef4734204d70ed1d046ddc9ca3f2b8f9
+  split: train
+  streaming: true
+
+forward_config:
+  mode: alibi_attention
+attribution_config: {}
+blankout_config:
+  num_samples: 100
+  position_batch_size: 8

@@ -1,0 +1,24 @@
+num_batches: 1000
+batch_size: 1
+
+save_path: ./results/dclm-baseline/256/falcon-rw-7b
+
+sequence_length: 256
+
+hf_model_config:
+  model_id: tiiuae/falcon-rw-7b
+  revision: 7cc3a731c0e3a7d3ece6500f3a018aa9432156ea
+  cache_dir: null
+  device_map: auto
+
+dataset_config:
+  dataset_name: dclm-baseline
+  repo_id: mlfoundations/dclm-baseline-1.0
+  sample: null
+  revision: a3b142c183aebe5af344955ae20836eb34dcf69b
+  split: train
+  streaming: true
+
+forward_config:
+  mode: alibi_attention
+attribution_config: {}

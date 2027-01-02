@@ -1,0 +1,27 @@
+num_batches: 1024
+batch_size: 1
+
+save_path: ./results/fineweb-edu/256/qwen2.5-7b
+
+sequence_length: 256
+
+hf_model_config:
+  model_id: Qwen/Qwen2.5-7B
+  revision: d149729398750b98c0af14eb82c78cfe92750796
+  cache_dir: null
+  device_map: auto
+
+dataset_config:
+  dataset_name: fineweb-edu
+  repo_id: HuggingFaceFW/fineweb-edu
+  sample: sample-10BT
+  revision: 87f09149ef4734204d70ed1d046ddc9ca3f2b8f9
+  split: train
+  streaming: true
+
+intervention_config:
+  num_prompts: 1024
+  betas:
+    - 0.8
+    - 1.0
+    - 1.2
