@@ -259,14 +259,21 @@ def save_blankout_results(
         "target_ids": np.asarray(targets),
         **profiles,
     }
+    updated_metadata = metadata.model_copy(update={"sample_count": len(blanks)})
+    if not updated_metadata.completed:
+        write_provenance_metadata(
+            output_dir / "run_meta.json",
+            metadata=updated_metadata,
+        )
     atomic_write_npz(
         output_dir / "blankout_profiles.npz", compressed=True, arrays=arrays
     )
     atomic_write_csv(output_dir / "metrics.csv", rows)
-    write_provenance_metadata(
-        output_dir / "run_meta.json",
-        metadata=metadata.model_copy(update={"sample_count": len(blanks)}),
-    )
+    if updated_metadata.completed:
+        write_provenance_metadata(
+            output_dir / "run_meta.json",
+            metadata=updated_metadata,
+        )
 
 
 def _check_blankout_metadata_matches(
@@ -375,12 +382,20 @@ def _validate_blankout_state(
     if len(blanks) > blankout_config.num_samples:
         raise ValueError("Existing checkpoint has more samples than requested.")
     prompt_hashes = [
-        str(value) for value in previous_meta.details.get("prompt_sha256", [])
+        hashlib.sha256(np.asarray(row, dtype="<i8").tobytes()).hexdigest()
+        for row in ids
     ]
     details["prompt_sha256"] = prompt_hashes
     details["resumed_from_samples"] = len(blanks)
     LoggerWrapper.info("Resuming blank-out measurement", completed_samples=len(blanks))
     return blanks, gradients, ids, targets, metadata, prompt_hashes, details
+
+
+def _prepare_blankout_output_dir(*, output_dir: Path, no_resume: bool) -> None:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    if no_resume:
+        for filename in ("run_meta.json", "blankout_profiles.npz", "metrics.csv"):
+            (output_dir / filename).unlink(missing_ok=True)
 
 
 def run_blankout_measurement(
@@ -429,7 +444,7 @@ def run_blankout_measurement(
             no_resume=no_resume,
         )
     )
-    output_dir.mkdir(parents=True, exist_ok=True)
+    _prepare_blankout_output_dir(output_dir=output_dir, no_resume=no_resume)
     reset_peak_gpu_memory()
     started = time.monotonic()
     start_prompt = len(blanks)

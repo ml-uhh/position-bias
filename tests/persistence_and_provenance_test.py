@@ -362,7 +362,6 @@ def _run_tiny_pipeline(
     save_config(
         icfg_path,
         InterventionConfig(
-            num_prompts=2,
             betas=(0.8, 1.0, 1.2),
             bootstrap_samples=25,
             tail_fraction=0.25,

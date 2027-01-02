@@ -1,6 +1,5 @@
 num_batches: 1024
 batch_size: 1
-num_workers: 0
 
 save_path: ./results/fineweb-edu/256/falcon-rw-7b
 

@@ -297,8 +297,10 @@ def test_load_causal_lm_forwards_revision_and_resolves_model_revision(
         assert call["model_id"] == "tiny/bloom"
         assert call["revision"] == revision
         assert call["cache_dir"] == tmp_path
-        assert call["device_map"] == "cpu"
-        assert call["max_memory"] == max_memory
+    assert "device_map" not in tokenizer_calls[-1]
+    assert "max_memory" not in tokenizer_calls[-1]
+    assert model_calls[-1]["device_map"] == "cpu"
+    assert model_calls[-1]["max_memory"] == max_memory
     assert model_calls[-1]["dtype"] is torch.bfloat16
 
     fallback = "6232703e399354503377bf59dfbb8397fd569e4a"

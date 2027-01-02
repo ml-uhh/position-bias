@@ -1,6 +1,6 @@
 """Numerical tests for unified empirical forward, attribution, blank-out, and intervention measurements."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 import csv
 import json
 from pathlib import Path
@@ -56,7 +56,6 @@ from src.util.provenance import read_provenance_metadata
 from src.util.pydantic import save_config
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from types import FrameType
 
 
@@ -1078,4 +1077,408 @@ def test_graceful_stop_restores_handlers_and_resumes_all_tasks(
             EXPECTED_BRANCH_STATS["bloom"],
             atol=1e-12,
             rtol=0.0,
+        )
+
+
+def _send_sigint_once() -> Callable[[], None]:
+    fired = False
+
+    def _trigger() -> None:
+        nonlocal fired
+        if fired:
+            return
+        fired = True
+        active = signal.getsignal(signal.SIGINT)
+        assert callable(active)
+        assert not isinstance(active, int)
+        cast("Callable[[int, FrameType | None], object]", active)(signal.SIGINT, None)
+
+    return _trigger
+
+
+def _wrap_branch_interrupt(
+    real_fn: Callable[[BranchActivationCapture], torch.Tensor],
+) -> Callable[[BranchActivationCapture], torch.Tensor]:
+    trigger = _send_sigint_once()
+
+    def _wrapped(self: BranchActivationCapture) -> torch.Tensor:
+        result = real_fn(self)
+        trigger()
+        return result
+
+    return _wrapped
+
+
+def _wrap_attribution_interrupt(
+    real_fn: Callable[..., tuple[torch.Tensor, torch.Tensor]],
+) -> Callable[..., tuple[torch.Tensor, torch.Tensor]]:
+    trigger = _send_sigint_once()
+
+    def _wrapped(
+        target_model: PreTrainedModel,
+        *,
+        input_ids: torch.Tensor,
+        attention_mask: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        result = real_fn(
+            target_model,
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+        )
+        trigger()
+        return result
+
+    return _wrapped
+
+
+def _wrap_beta_interrupt(
+    real_fn: Callable[..., tuple[torch.Tensor, torch.Tensor]],
+) -> Callable[..., tuple[torch.Tensor, torch.Tensor]]:
+    trigger = _send_sigint_once()
+
+    def _wrapped(
+        target_model: PreTrainedModel,
+        *,
+        beta: float,
+        input_ids: torch.Tensor,
+        attention_mask: torch.Tensor,
+        target_id: int,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        result = real_fn(
+            target_model,
+            beta=beta,
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            target_id=target_id,
+        )
+        trigger()
+        return result
+
+    return _wrapped
+
+
+def _assert_interrupted_stage_resumes(
+    cfg: EvalConfig,
+    intv_cfg: InterventionMeasurementConfig,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real_branch = BranchActivationCapture.branch_inner_products
+    real_attr = empirical_attribution.output_probability_attribution
+    real_beta = empirical_intervention.process_beta_prompt
+
+    monkeypatch.setattr(
+        BranchActivationCapture,
+        "branch_inner_products",
+        _wrap_branch_interrupt(real_branch),
+    )
+    assert not empirical_main.run_empirical(
+        cfg.model_copy(
+            update={"attribution_config": None, "intervention_config": None}
+        ),
+        seed=42,
+        checkpoint_every=1,
+        no_resume=True,
+    )
+    assert not empirical_forward.forward_is_complete(
+        output_dir=cfg.save_path / "forward"
+    )
+    assert (cfg.save_path / "forward" / "forward_checkpoint.pt").exists()
+
+    monkeypatch.setattr(
+        empirical_attribution,
+        "output_probability_attribution",
+        _wrap_attribution_interrupt(real_attr),
+    )
+    assert not empirical_main.run_empirical(
+        cfg.model_copy(update={"forward_config": None, "intervention_config": None}),
+        seed=42,
+        checkpoint_every=1,
+        no_resume=True,
+    )
+    assert not empirical_attribution.attribution_is_complete(
+        output_dir=cfg.save_path / "attribution"
+    )
+    assert (cfg.save_path / "attribution" / "output_attribution_checkpoint.pt").exists()
+
+    monkeypatch.setattr(
+        BranchActivationCapture,
+        "branch_inner_products",
+        _wrap_branch_interrupt(real_branch),
+    )
+    assert not empirical_main.run_empirical(
+        cfg.model_copy(update={"forward_config": None, "attribution_config": None}),
+        seed=42,
+        checkpoint_every=1,
+        no_resume=True,
+    )
+    assert not empirical_intervention.intervention_is_complete(
+        output_dir=cfg.save_path / "intervention",
+        intervention_config=intv_cfg,
+    )
+    assert (cfg.save_path / "intervention" / "baseline_checkpoint.pt").exists()
+
+    monkeypatch.setattr(BranchActivationCapture, "branch_inner_products", real_branch)
+    monkeypatch.setattr(
+        empirical_attribution, "output_probability_attribution", real_attr
+    )
+    assert empirical_main.run_empirical(
+        cfg, seed=42, checkpoint_every=1, no_resume=False
+    )
+
+    monkeypatch.setattr(
+        empirical_intervention,
+        "process_beta_prompt",
+        _wrap_beta_interrupt(real_beta),
+    )
+    assert not empirical_main.run_empirical(
+        cfg.model_copy(update={"forward_config": None, "attribution_config": None}),
+        seed=42,
+        checkpoint_every=1,
+        no_resume=True,
+    )
+    assert not empirical_intervention.intervention_is_complete(
+        output_dir=cfg.save_path / "intervention",
+        intervention_config=intv_cfg,
+    )
+    assert (
+        cfg.save_path / "intervention" / "beta_0.8" / "beta_gradient_checkpoint.pt"
+    ).exists()
+
+    monkeypatch.setattr(empirical_intervention, "process_beta_prompt", real_beta)
+    assert empirical_main.run_empirical(
+        cfg, seed=42, checkpoint_every=1, no_resume=False
+    )
+
+
+def test_interrupted_no_resume_resumes_to_completion(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify interrupted no-resume reruns clear stale completion state and resume cleanly."""
+    model = _build_tiny_model("bloom")
+    unbatched = _unbatched(_sample_batches())
+    monkeypatch.setattr(
+        empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object())
+    )
+    monkeypatch.setattr(
+        "src.util.execution.load_wrapped_dataset",
+        lambda _c, **_kw: list(unbatched),
+    )
+
+    intv_cfg = InterventionMeasurementConfig(num_prompts=2, betas=(0.8, 1.0, 1.2))
+    cfg = EvalConfig(
+        batch_size=1,
+        num_batches=2,
+        sequence_length=6,
+        save_path=tmp_path / "no_resume_rerun",
+        hf_model_config=HFModelConfig(model_id="tiny/bloom"),
+        forward_config=ForwardMeasurementConfig(mode="branch_only"),
+        attribution_config=AttributionMeasurementConfig(),
+        intervention_config=intv_cfg,
+    )
+    assert empirical_main.run_empirical(
+        cfg, seed=42, checkpoint_every=1, no_resume=False
+    )
+    with np.load(cfg.save_path / "forward" / "forward_stats.npz") as fwd_full:
+        expected_fwd = fwd_full["branch_inner_products"].copy()
+    expected_attr = np.load(
+        cfg.save_path / "attribution" / "output_prob_input_grad_l2_mean.npy"
+    ).copy()
+    with np.load(
+        cfg.save_path / "intervention" / "beta_0.8" / "beta_outputs.npz",
+        allow_pickle=False,
+    ) as beta_full:
+        expected_beta = beta_full["raw_gradient_profiles"].copy()
+
+    _assert_interrupted_stage_resumes(cfg, intv_cfg, monkeypatch)
+
+    assert empirical_forward.forward_is_complete(output_dir=cfg.save_path / "forward")
+    assert empirical_attribution.attribution_is_complete(
+        output_dir=cfg.save_path / "attribution"
+    )
+    assert empirical_intervention.intervention_is_complete(
+        output_dir=cfg.save_path / "intervention",
+        intervention_config=intv_cfg,
+    )
+    with np.load(cfg.save_path / "forward" / "forward_stats.npz") as fwd_resumed:
+        assert np.allclose(
+            fwd_resumed["branch_inner_products"], expected_fwd, atol=1e-12
+        )
+    resumed_attr = np.load(
+        cfg.save_path / "attribution" / "output_prob_input_grad_l2_mean.npy"
+    )
+    assert np.allclose(resumed_attr, expected_attr, atol=1e-12)
+    with np.load(
+        cfg.save_path / "intervention" / "beta_0.8" / "beta_outputs.npz",
+        allow_pickle=False,
+    ) as beta_resumed:
+        assert np.allclose(
+            beta_resumed["raw_gradient_profiles"], expected_beta, atol=1e-12
+        )
+
+
+def test_forward_skip_batches_isolation_and_batch_size_signature(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify forward skip_batches leaves other stages on batch 0 and batch_size validates checkpoints."""
+    model = _build_tiny_model("bloom")
+    batches = _sample_batches()
+    unbatched = _unbatched(batches)
+    monkeypatch.setattr(
+        empirical_main, "load_causal_lm", lambda _cfg, **_kw: (model, object())
+    )
+    monkeypatch.setattr(
+        "src.util.execution.load_wrapped_dataset",
+        lambda _c, **_kw: list(unbatched),
+    )
+
+    ref_cfg = EvalConfig(
+        batch_size=1,
+        num_batches=2,
+        sequence_length=6,
+        save_path=tmp_path / "reference",
+        hf_model_config=HFModelConfig(model_id="tiny/bloom"),
+        forward_config=ForwardMeasurementConfig(mode="branch_only", num_batches=2),
+    )
+    assert empirical_main.run_empirical(
+        ref_cfg, seed=42, checkpoint_every=1, no_resume=False
+    )
+    with np.load(ref_cfg.save_path / "forward" / "forward_stats.npz") as ref_npz:
+        second_batch_stats = ref_npz["branch_inner_products"][1].copy()
+
+    combined_cfg = EvalConfig(
+        batch_size=1,
+        num_batches=2,
+        sequence_length=6,
+        save_path=tmp_path / "combined",
+        hf_model_config=HFModelConfig(model_id="tiny/bloom"),
+        forward_config=ForwardMeasurementConfig(
+            mode="branch_only", num_batches=1, skip_batches=1
+        ),
+        attribution_config=AttributionMeasurementConfig(num_batches=1),
+    )
+    assert empirical_main.run_empirical(
+        combined_cfg, seed=42, checkpoint_every=1, no_resume=False
+    )
+    with np.load(combined_cfg.save_path / "forward" / "forward_stats.npz") as fwd_npz:
+        assert int(fwd_npz["sample_count"]) == 1
+        assert np.allclose(
+            fwd_npz["branch_inner_products"][0], second_batch_stats, atol=1e-12
+        )
+    attr_mean = np.load(
+        combined_cfg.save_path / "attribution" / "output_prob_input_grad_l2_mean.npy"
+    )
+    assert np.allclose(
+        attr_mean, EXPECTED_ATTRIBUTION["bloom"]["full_attr"], atol=1e-7, rtol=0.0
+    )
+
+    blankout_cfg = EvalConfig(
+        batch_size=1,
+        num_batches=2,
+        sequence_length=6,
+        save_path=combined_cfg.save_path,
+        hf_model_config=HFModelConfig(model_id="tiny/bloom"),
+        blankout_config=BlankoutMeasurementConfig(num_samples=1, position_batch_size=3),
+    )
+    assert empirical_main.run_empirical(
+        blankout_cfg, seed=42, checkpoint_every=1, no_resume=False
+    )
+    with np.load(
+        combined_cfg.save_path / "blankout" / "blankout_profiles.npz"
+    ) as blank_npz:
+        assert (
+            int(blank_npz["target_ids"][0]) == EXPECTED_BLANKOUT["bloom"]["target_id"]
+        )
+
+    # Verify changing batch_size rejects interrupted forward and attribution checkpoints.
+    real_branch = BranchActivationCapture.branch_inner_products
+    real_attr = empirical_attribution.output_probability_attribution
+    fwd_dir = tmp_path / "batch_size_fwd"
+    attr_dir = tmp_path / "batch_size_attr"
+    bs1_cfg = EvalConfig(
+        batch_size=1,
+        num_batches=2,
+        sequence_length=6,
+        save_path=tmp_path / "batch_size_check",
+        hf_model_config=HFModelConfig(model_id="tiny/bloom"),
+    )
+    bs2_cfg = bs1_cfg.model_copy(update={"batch_size": 2})
+
+    monkeypatch.setattr(
+        BranchActivationCapture,
+        "branch_inner_products",
+        _wrap_branch_interrupt(real_branch),
+    )
+    with (
+        GracefulStopContext() as stop_context,
+        _make_prompt_stream(bs1_cfg, batches, monkeypatch, skip_batches=0) as stream,
+    ):
+        assert not empirical_forward.run_forward_measurement(
+            model=model,
+            eval_config=bs1_cfg,
+            forward_config=ForwardMeasurementConfig(mode="branch_only", num_batches=2),
+            prompt_stream=stream,
+            output_dir=fwd_dir,
+            seed=42,
+            checkpoint_every=1,
+            no_resume=False,
+            stop_context=stop_context,
+        )
+    monkeypatch.setattr(BranchActivationCapture, "branch_inner_products", real_branch)
+    with (
+        pytest.raises(ValueError, match="Checkpoint does not match this run"),
+        GracefulStopContext() as stop_context,
+        _make_prompt_stream(bs2_cfg, batches, monkeypatch, skip_batches=0) as stream,
+    ):
+        empirical_forward.run_forward_measurement(
+            model=model,
+            eval_config=bs2_cfg,
+            forward_config=ForwardMeasurementConfig(mode="branch_only", num_batches=2),
+            prompt_stream=stream,
+            output_dir=fwd_dir,
+            seed=42,
+            checkpoint_every=1,
+            no_resume=False,
+            stop_context=stop_context,
+        )
+
+    monkeypatch.setattr(
+        empirical_attribution,
+        "output_probability_attribution",
+        _wrap_attribution_interrupt(real_attr),
+    )
+    with (
+        GracefulStopContext() as stop_context,
+        _make_prompt_stream(bs1_cfg, batches, monkeypatch, skip_batches=0) as stream,
+    ):
+        assert not empirical_attribution.run_attribution_measurement(
+            model=model,
+            eval_config=bs1_cfg,
+            attribution_config=AttributionMeasurementConfig(num_batches=2),
+            prompt_stream=stream,
+            output_dir=attr_dir,
+            seed=42,
+            checkpoint_every=1,
+            no_resume=False,
+            stop_context=stop_context,
+        )
+    monkeypatch.setattr(
+        empirical_attribution, "output_probability_attribution", real_attr
+    )
+    with (
+        pytest.raises(ValueError, match="Checkpoint does not match this run"),
+        GracefulStopContext() as stop_context,
+        _make_prompt_stream(bs2_cfg, batches, monkeypatch, skip_batches=0) as stream,
+    ):
+        empirical_attribution.run_attribution_measurement(
+            model=model,
+            eval_config=bs2_cfg,
+            attribution_config=AttributionMeasurementConfig(num_batches=2),
+            prompt_stream=stream,
+            output_dir=attr_dir,
+            seed=42,
+            checkpoint_every=1,
+            no_resume=False,
+            stop_context=stop_context,
         )

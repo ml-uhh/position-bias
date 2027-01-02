@@ -7,6 +7,8 @@ from jaxtyping import Float, Int
 import torch
 from torch import nn
 
+from src.util.accelerate import materialize_offloaded_module
+
 
 class SourceContributionAttention(Protocol):
     """Structural interface required by the source-contribution routines."""
@@ -32,28 +34,31 @@ def project_values_by_head(
         Projected value tensor of shape `(batch, heads, key, hidden)`.
 
     """
-    if module.o_proj.bias is not None:
-        raise NotImplementedError(
-            "Source-vector decomposition currently requires a bias-free output projection",
+    with materialize_offloaded_module(module.o_proj):
+        if module.o_proj.bias is not None:
+            raise NotImplementedError(
+                "Source-vector decomposition currently requires a bias-free output projection",
+            )
+        head_count = value_states.shape[1]
+        head_dimension = value_states.shape[-1]
+        _output_dimension, input_dimension = module.o_proj.weight.shape
+        if input_dimension != head_count * head_dimension:
+            raise ValueError(
+                "Output projection shape does not match the captured heads"
+            )
+        head_projection_weights: Float[torch.Tensor, "hidden heads head_dim"] = (
+            einops.rearrange(
+                module.o_proj.weight,
+                "hidden (heads head_dim) -> hidden heads head_dim",
+                heads=head_count,
+                head_dim=head_dimension,
+            )
         )
-    head_count = value_states.shape[1]
-    head_dimension = value_states.shape[-1]
-    _output_dimension, input_dimension = module.o_proj.weight.shape
-    if input_dimension != head_count * head_dimension:
-        raise ValueError("Output projection shape does not match the captured heads")
-    head_projection_weights: Float[torch.Tensor, "hidden heads head_dim"] = (
-        einops.rearrange(
-            module.o_proj.weight,
-            "hidden (heads head_dim) -> hidden heads head_dim",
-            heads=head_count,
-            head_dim=head_dimension,
+        return einops.einsum(
+            value_states,
+            head_projection_weights,
+            "batch heads key head_dim, hidden heads head_dim -> batch heads key hidden",
         )
-    )
-    return einops.einsum(
-        value_states,
-        head_projection_weights,
-        "batch heads key head_dim, hidden heads head_dim -> batch heads key hidden",
-    )
 
 
 def initialize_source_contribution_state(

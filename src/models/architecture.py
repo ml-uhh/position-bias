@@ -199,9 +199,13 @@ def alibi_attention_modules(
                 attention_modules.append(block.attn)
             return blocks, branch_modules, attention_modules
         case FalconForCausalLM():
-            if model.config.new_decoder_architecture or model.config.parallel_attn:
+            if (
+                not model.config.alibi
+                or model.config.new_decoder_architecture
+                or model.config.parallel_attn
+            ):
                 raise NotImplementedError(
-                    f"Only Falcon's non-parallel, standard-decoder architecture variant (such as falcon-rw-7b) is supported; got new_decoder_architecture={model.config.new_decoder_architecture}, parallel_attn={model.config.parallel_attn}."
+                    f"Only Falcon's ALiBi, non-parallel, standard-decoder architecture variant (such as falcon-rw-7b) is supported; got alibi={model.config.alibi}, new_decoder_architecture={model.config.new_decoder_architecture}, parallel_attn={model.config.parallel_attn}."
                 )
             for layer in model.transformer.h:
                 assert isinstance(layer, FalconDecoderLayer)
@@ -287,8 +291,6 @@ def load_causal_lm(
         revision=model_config.revision,
         padding_side="left",
         cache_dir=model_config.cache_dir,
-        device_map=model_config.device_map or "auto",
-        max_memory=model_config.max_memory,
     )
     tokenizer.pad_token = tokenizer.eos_token
 
@@ -306,6 +308,7 @@ def load_causal_lm(
 
     if wrap_attention:
         wrap_attention_layers(model)
+        model.requires_grad_(requires_grad=False)
 
     if validate_architecture:
         architecture_layers(model)

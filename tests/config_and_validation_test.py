@@ -175,7 +175,6 @@ def test_all_committed_configs_load_and_validate() -> None:  # noqa: PLR0915
     # 4. Shared intervention config
     intervention_cfg_path = Path("config/intervention.yaml")
     icfg = load_config(intervention_cfg_path, InterventionConfig)
-    assert icfg.num_prompts == 1024
     assert icfg.betas == (0.8, 1.0, 1.2)
     assert icfg.bootstrap_samples == 1000
     assert icfg.tail_fraction == 0.1

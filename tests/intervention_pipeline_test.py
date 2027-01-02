@@ -108,7 +108,6 @@ def test_full_intervention_pipeline_and_alibi_rope_report_parity(
     save_config(
         icfg_path,
         InterventionConfig(
-            num_prompts=num_prompts,
             betas=(0.8, 1.0, 1.2),
             bootstrap_samples=50,
             seed=42,
@@ -425,7 +424,6 @@ def test_intervention_default_save_path_and_resume_skip(
     save_config(
         icfg_path,
         InterventionConfig(
-            num_prompts=num_prompts,
             betas=(0.8, 1.0, 1.2),
             bootstrap_samples=20,
             tail_fraction=0.25,

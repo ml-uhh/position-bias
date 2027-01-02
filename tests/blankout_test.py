@@ -2,8 +2,9 @@
 
 import csv
 from pathlib import Path
+import signal
 from types import SimpleNamespace
-from typing import Any, cast, override
+from typing import TYPE_CHECKING, Any, cast, override
 
 import numpy as np
 import pytest
@@ -17,6 +18,10 @@ from src.metrics.metrics import normalized_wasserstein_1
 from src.util.configs import BlankoutMeasurementConfig, EvalConfig, HFModelConfig
 from src.util.provenance import read_provenance_metadata, write_provenance_metadata
 from src.util.pydantic import save_config
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from types import FrameType
 
 
 class _ToyCausalLM(torch.nn.Module):
@@ -342,3 +347,81 @@ def test_blankout_two_stage_measure_then_cpu_evaluate(
     metadata = read_provenance_metadata(twostage_dir / "run_meta.json")
     assert metadata.completed is True
     assert metadata.details["rollout_profiles"] == str(run_rollout_npz)
+
+
+def test_blankout_interrupted_no_resume_and_hash_reconstruction(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify interrupted no-resume blank-out runs stay resumable and rebuild prompt hashes from input_ids."""
+    eval_cfg, _rollout_npz = _setup_blankout_fixture(tmp_path, monkeypatch)
+
+    assert empirical_main.run_empirical(
+        eval_cfg, seed=42, checkpoint_every=2, no_resume=False
+    )
+    out_dir = eval_cfg.save_path / "blankout"
+    with np.load(out_dir / "blankout_profiles.npz", allow_pickle=False) as full_npz:
+        expected_arrays = {key: full_npz[key].copy() for key in full_npz.files}
+    expected_hashes = list(
+        read_provenance_metadata(out_dir / "run_meta.json").details["prompt_sha256"]
+    )
+    assert len(expected_hashes) == 4
+
+    real_blankout_profile = empirical_blankout.blankout_profile
+    fired = False
+
+    def _interrupt_first_blankout(
+        model: object,
+        *,
+        input_ids: torch.Tensor,
+        attention_mask: torch.Tensor,
+        position_batch_size: int,
+    ) -> tuple[torch.Tensor, int, float]:
+        nonlocal fired
+        result = real_blankout_profile(
+            cast("Any", model),
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            position_batch_size=position_batch_size,
+        )
+        if not fired:
+            fired = True
+            active = signal.getsignal(signal.SIGINT)
+            assert callable(active)
+            assert not isinstance(active, int)
+            cast("Callable[[int, FrameType | None], object]", active)(
+                signal.SIGINT, None
+            )
+        return result
+
+    monkeypatch.setattr(
+        empirical_blankout, "blankout_profile", _interrupt_first_blankout
+    )
+    assert not empirical_main.run_empirical(
+        eval_cfg, seed=42, checkpoint_every=1, no_resume=True
+    )
+    assert not empirical_blankout.blankout_is_complete(output_dir=out_dir)
+
+    meta_path = out_dir / "run_meta.json"
+    partial_meta = read_provenance_metadata(meta_path)
+    assert partial_meta.completed is False
+    assert partial_meta.sample_count == 1
+    write_provenance_metadata(
+        meta_path,
+        metadata=partial_meta.model_copy(
+            update={"details": {**partial_meta.details, "prompt_sha256": []}}
+        ),
+    )
+
+    monkeypatch.setattr(empirical_blankout, "blankout_profile", real_blankout_profile)
+    assert empirical_main.run_empirical(
+        eval_cfg, seed=42, checkpoint_every=2, no_resume=False
+    )
+
+    final_meta = read_provenance_metadata(meta_path)
+    assert final_meta.completed is True
+    assert final_meta.sample_count == 4
+    assert final_meta.details["prompt_sha256"] == expected_hashes
+    with np.load(out_dir / "blankout_profiles.npz", allow_pickle=False) as resumed_npz:
+        for key, expected_value in expected_arrays.items():
+            assert np.allclose(resumed_npz[key], expected_value, atol=1e-12)

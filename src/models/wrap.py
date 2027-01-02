@@ -1,7 +1,7 @@
 """Functions to wrap attention layers in RoPE models."""
 
-from jaxtyping import Float
-import torch
+import types
+
 from torch import nn
 from transformers.models.qwen2.modeling_qwen2 import Qwen2DecoderLayer, Qwen2ForCausalLM
 from transformers.models.qwen3.modeling_qwen3 import Qwen3DecoderLayer, Qwen3ForCausalLM
@@ -13,53 +13,60 @@ from transformers.models.smollm3.modeling_smollm3 import (
 from src.models.qwen2 import Qwen2AttentionWrapper
 from src.models.qwen3 import Qwen3AttentionWrapper
 from src.models.smollm3 import SmolLM3AttentionWrapper
+from src.models.source_contributions import initialize_source_contribution_state
 from src.util.logging import LoggerWrapper
 
+RopeWrapperClass = (
+    type[Qwen2AttentionWrapper]
+    | type[Qwen3AttentionWrapper]
+    | type[SmolLM3AttentionWrapper]
+)
 
-def _replace_attention_module[WrapperT: nn.Module](
-    *,
+
+def _promote_attention_module(
     current: nn.Module,
-    replacement: WrapperT,
-    reference_weight: Float[torch.Tensor, "out_features in_features"],
-) -> WrapperT:
-    state = current.state_dict()
-    wrapped = replacement.to(
-        device=reference_weight.device,
-        dtype=reference_weight.dtype,
+    *,
+    wrapper_type: RopeWrapperClass,
+) -> None:
+    if isinstance(current, wrapper_type):
+        return
+    current.__class__ = wrapper_type
+    assert isinstance(
+        current,
+        Qwen2AttentionWrapper | Qwen3AttentionWrapper | SmolLM3AttentionWrapper,
     )
-    wrapped.load_state_dict(state)
-    return wrapped
+    initialize_source_contribution_state(current)
+    if "_old_forward" in current.__dict__:
+        current.__dict__["_old_forward"] = types.MethodType(
+            wrapper_type.forward,
+            current,
+        )
 
 
 def _wrap_qwen2_layers(model: Qwen2ForCausalLM) -> None:
-    for layer_idx, layer in enumerate(model.model.layers):
+    for layer in model.model.layers:
         assert isinstance(layer, Qwen2DecoderLayer)
-        layer.self_attn = _replace_attention_module(
-            current=layer.self_attn,
-            replacement=Qwen2AttentionWrapper(config=model.config, layer_idx=layer_idx),
-            reference_weight=layer.self_attn.q_proj.weight,
+        _promote_attention_module(
+            layer.self_attn,
+            wrapper_type=Qwen2AttentionWrapper,
         )
 
 
 def _wrap_qwen3_layers(model: Qwen3ForCausalLM) -> None:
-    for layer_idx, layer in enumerate(model.model.layers):
+    for layer in model.model.layers:
         assert isinstance(layer, Qwen3DecoderLayer)
-        layer.self_attn = _replace_attention_module(
-            current=layer.self_attn,
-            replacement=Qwen3AttentionWrapper(config=model.config, layer_idx=layer_idx),
-            reference_weight=layer.self_attn.q_proj.weight,
+        _promote_attention_module(
+            layer.self_attn,
+            wrapper_type=Qwen3AttentionWrapper,
         )
 
 
 def _wrap_smollm3_layers(model: SmolLM3ForCausalLM) -> None:
-    for layer_idx, layer in enumerate(model.model.layers):
+    for layer in model.model.layers:
         assert isinstance(layer, SmolLM3DecoderLayer)
-        layer.self_attn = _replace_attention_module(
-            current=layer.self_attn,
-            replacement=SmolLM3AttentionWrapper(
-                config=model.config, layer_idx=layer_idx
-            ),
-            reference_weight=layer.self_attn.q_proj.weight,
+        _promote_attention_module(
+            layer.self_attn,
+            wrapper_type=SmolLM3AttentionWrapper,
         )
 
 

@@ -103,9 +103,6 @@ def run_empirical(
         wrap_attention=config.requires_wrapped_rope_attention,
         validate_architecture=config.requires_architecture_hooks,
     )
-    skip_batches = (
-        config.forward_config.skip_batches if config.forward_config is not None else 0
-    )
     cache_path = config.save_path / "tokenized_inputs.pt"
 
     with (
@@ -114,7 +111,7 @@ def run_empirical(
             eval_config=config,
             tokenizer=tokenizer,
             cache_path=cache_path,
-            skip_batches=skip_batches,
+            skip_batches=0,
         ) as prompt_stream,
     ):
         if config.forward_config is not None and not run_forward_measurement(

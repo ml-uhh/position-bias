@@ -202,22 +202,20 @@ def make_multihead_attention(
         layer_index=selected_layer,
     )
     layer_slopes = config.alibi_slopes[selected_layer]
-    per_head: Float[np.ndarray, "num_heads sequence_length sequence_length"] = np.stack(
-        [
-            make_head_attention(
-                config,
-                mask=mask,
-                content_scores=content_scores[head_idx],
-                alibi_slope=layer_slopes[min(head_idx, len(layer_slopes) - 1)],
-            )
-            for head_idx in range(config.num_heads)
-        ],
-        axis=0,
-    )
-    return np.asarray(
-        einops.einsum(head_weights, per_head, "heads, heads query key -> query key"),
+    sequence_length = mask.shape[0]
+    aggregated: Float[np.ndarray, "sequence_length sequence_length"] = np.zeros(
+        (sequence_length, sequence_length),
         dtype=np.float64,
     )
+    for head_idx in range(config.num_heads):
+        head_kernel = make_head_attention(
+            config,
+            mask=mask,
+            content_scores=content_scores[head_idx],
+            alibi_slope=layer_slopes[min(head_idx, len(layer_slopes) - 1)],
+        )
+        aggregated += float(head_weights[head_idx]) * head_kernel
+    return aggregated
 
 
 def aggregate_measured_attention(

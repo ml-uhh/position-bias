@@ -1,6 +1,5 @@
 default_install_hook_types:
   - pre-commit
-  - commit-msg
 
 repos:
   - repo: https://github.com/astral-sh/uv-pre-commit
@@ -24,7 +23,7 @@ repos:
       - id: requirements-txt-fixer
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.8
+    rev: v0.16.8
     hooks:
       - id: ruff
         types_or: [python, pyi, jupyter]
@@ -52,13 +51,7 @@ repos:
     rev: 1.9.4
     hooks:
       - id: bandit
-        name: bandit (main code)
         args: ["--severity-level", "medium", "--skip", "B101"]
-        exclude: ^tests/
-      - id: bandit
-        name: bandit (tests - skip asserts)
-        args: ["--severity-level", "medium", "--skip", "B101"]
-        files: ^tests/
 
   - repo: https://github.com/abravalheri/validate-pyproject
     rev: v0.27
@@ -75,4 +68,4 @@ repos:
           - mdformat-gfm
           - mdformat-ruff
           - mdformat-frontmatter
-          - ruff
+          - ruff==0.16.8

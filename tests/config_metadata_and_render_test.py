@@ -496,7 +496,6 @@ def test_beta_report_standard_and_sweep_metrics(tmp_path: Path) -> None:
     save_config(
         std_cfg_path,
         InterventionConfig(
-            num_prompts=4,
             betas=(0.8, 1.0, 1.2),
             bootstrap_samples=25,
             tail_fraction=0.25,
@@ -546,7 +545,6 @@ def test_beta_report_standard_and_sweep_metrics(tmp_path: Path) -> None:
     save_config(
         sweep_cfg_path,
         InterventionConfig(
-            num_prompts=4,
             betas=betas,
             bootstrap_samples=25,
             tail_fraction=0.25,

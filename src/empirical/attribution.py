@@ -46,18 +46,20 @@ from src.util.provenance import (
 
 def attribution_is_complete(*, output_dir: Path) -> bool:
     """
-    Return whether `output_prob_input_grad_l2_mean.npy` and completed provenance metadata exist in `output_dir`.
+    Return whether `output_dir` holds a completed attribution measurement.
 
     Args:
         output_dir: Directory containing attribution measurement outputs.
 
     Returns:
-        True when the output array and completed provenance record exist.
+        True when the output array and completed provenance record exist with an absent checkpoint file.
 
     """
     return (
-        output_dir / "output_prob_input_grad_l2_mean.npy"
-    ).exists() and stage_provenance_is_complete(output_dir, stage="attribution")
+        not (output_dir / "output_attribution_checkpoint.pt").exists()
+        and (output_dir / "output_prob_input_grad_l2_mean.npy").exists()
+        and stage_provenance_is_complete(output_dir, stage="attribution")
+    )
 
 
 def output_probability_attribution(
@@ -245,11 +247,15 @@ def run_attribution_measurement(
         else attribution_config.num_batches
     )
     checkpoint_path = output_dir / "output_attribution_checkpoint.pt"
+    if no_resume:
+        checkpoint_path.unlink(missing_ok=True)
+        (output_dir / "run_meta.json").unlink(missing_ok=True)
     signature: dict[str, Any] = {
         "model_id": eval_config.hf_model_config.model_id,
         "model_revision": eval_config.hf_model_config.revision,
         "dataset": eval_config.dataset_config.model_dump(mode="json"),
         "sequence_length": eval_config.sequence_length,
+        "batch_size": eval_config.batch_size,
         "seed": seed,
     }
     saved = (

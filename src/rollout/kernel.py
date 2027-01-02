@@ -12,10 +12,16 @@ import pydantic
 from src.rollout.attention import (
     AttentionConfig,
     aggregate_measured_attention,
+    make_head_attention,
     make_multihead_attention,
     normalize_head_weights,
 )
-from src.rollout.content_prior import ContentPriorConfig, make_content_priors
+from src.rollout.content_prior import (
+    ContentPriorConfig,
+    ScalarContentPriorConfig,
+    make_content_priors,
+    make_scalar_head_prior,
+)
 from src.rollout.engine import validate_causal_stochastic_matrix
 from src.rollout.mask import CausalMaskConfig, MaskConfig, make_mask
 
@@ -185,6 +191,110 @@ def load_kernel_file(
     )
 
 
+def _make_scalar_alibi_layer_kernel(
+    attention_config: AttentionConfig,
+    *,
+    content_config: ScalarContentPriorConfig,
+    mask: Bool[np.ndarray, "sequence_length sequence_length"],
+    layer_index: int,
+) -> Float[np.ndarray, "sequence_length sequence_length"]:
+    sequence_length = mask.shape[0]
+    selected_layer = min(layer_index, len(attention_config.alibi_slopes) - 1)
+    head_weights: Float[np.ndarray, " num_heads"] = normalize_head_weights(
+        attention_config.head_weights,
+        num_heads=attention_config.num_heads,
+        layer_index=selected_layer,
+    )
+    layer_slopes = attention_config.alibi_slopes[selected_layer]
+    aggregated: Float[np.ndarray, "sequence_length sequence_length"] = np.zeros(
+        (sequence_length, sequence_length),
+        dtype=np.float64,
+    )
+    for head_idx in range(attention_config.num_heads):
+        content_scores = make_scalar_head_prior(
+            content_config,
+            sequence_length=sequence_length,
+            layer_index=layer_index,
+            head_index=head_idx,
+        )
+        head_kernel = make_head_attention(
+            attention_config,
+            mask=mask,
+            content_scores=content_scores,
+            alibi_slope=layer_slopes[min(head_idx, len(layer_slopes) - 1)],
+        )
+        aggregated += float(head_weights[head_idx]) * head_kernel
+    return aggregated
+
+
+def _make_alibi_kernels(
+    config: AlibiKernelConfig,
+    *,
+    sequence_length: int,
+    num_layers: int,
+) -> Float[np.ndarray, "num_layers sequence_length sequence_length"]:
+    mask: Bool[np.ndarray, "sequence_length sequence_length"] = make_mask(
+        config.mask_config,
+        sequence_length=sequence_length,
+    )
+    if isinstance(config.content_config, ScalarContentPriorConfig):
+        is_layer_homogeneous = (
+            len(config.attention_config.alibi_slopes) == 1
+            and (
+                config.attention_config.head_weights is None
+                or len(config.attention_config.head_weights) == 1
+            )
+            and len(config.content_config.diagonal_scores) == 1
+        )
+        if is_layer_homogeneous:
+            layer0 = _make_scalar_alibi_layer_kernel(
+                config.attention_config,
+                content_config=config.content_config,
+                mask=mask,
+                layer_index=0,
+            )
+            return np.asarray(
+                einops.repeat(
+                    layer0,
+                    "query key -> layers query key",
+                    layers=num_layers,
+                ),
+                dtype=np.float64,
+            )
+        return np.stack(
+            [
+                _make_scalar_alibi_layer_kernel(
+                    config.attention_config,
+                    content_config=config.content_config,
+                    mask=mask,
+                    layer_index=layer_idx,
+                )
+                for layer_idx in range(num_layers)
+            ],
+            axis=0,
+        )
+    priors: Float[
+        np.ndarray, "num_layers num_heads sequence_length sequence_length"
+    ] = make_content_priors(
+        config.content_config,
+        sequence_length=sequence_length,
+        num_layers=num_layers,
+        num_heads=config.attention_config.num_heads,
+    )
+    return np.stack(
+        [
+            make_multihead_attention(
+                config.attention_config,
+                mask=mask,
+                content_scores=priors[layer_idx],
+                layer_index=layer_idx,
+            )
+            for layer_idx in range(num_layers)
+        ],
+        axis=0,
+    )
+
+
 def make_attention_kernels(
     config: KernelConfig,
     *,
@@ -207,29 +317,10 @@ def make_attention_kernels(
     """
     match config:
         case AlibiKernelConfig():
-            mask: Bool[np.ndarray, "sequence_length sequence_length"] = make_mask(
-                config.mask_config,
-                sequence_length=sequence_length,
-            )
-            priors: Float[
-                np.ndarray, "num_layers num_heads sequence_length sequence_length"
-            ] = make_content_priors(
-                config.content_config,
+            return _make_alibi_kernels(
+                config,
                 sequence_length=sequence_length,
                 num_layers=num_layers,
-                num_heads=config.attention_config.num_heads,
-            )
-            return np.stack(
-                [
-                    make_multihead_attention(
-                        config.attention_config,
-                        mask=mask,
-                        content_scores=priors[layer_idx],
-                        layer_index=layer_idx,
-                    )
-                    for layer_idx in range(num_layers)
-                ],
-                axis=0,
             )
         case MeasuredHeadKernelConfig():
             mask = make_mask(config.mask_config, sequence_length=sequence_length)

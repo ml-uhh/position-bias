@@ -450,7 +450,6 @@ def test_rope_monotonicity_configs_match_paired_main_configs() -> None:
         assert mono_cfg.dataset_config == main_cfg.dataset_config
         assert mono_cfg.sequence_length == main_cfg.sequence_length == 256
         assert mono_cfg.batch_size == main_cfg.batch_size
-        assert mono_cfg.num_workers == main_cfg.num_workers
         assert mono_cfg.forward_config is not None
         assert mono_cfg.forward_config.mode == "rope_kernel_only"
         assert mono_cfg.attribution_config is None

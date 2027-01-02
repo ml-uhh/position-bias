@@ -46,18 +46,22 @@ from src.util.provenance import (
 
 def forward_is_complete(*, output_dir: Path) -> bool:
     """
-    Return whether `forward_stats.npz` and completed provenance metadata exist in `output_dir`.
+    Return whether `output_dir` holds a completed forward measurement.
 
     Args:
         output_dir: Directory containing forward measurement outputs.
 
     Returns:
-        True when the stats archive and completed provenance record exist.
+        True when the stats archive and completed provenance record exist with an absent checkpoint file.
 
     """
-    return (output_dir / "forward_stats.npz").exists() and stage_provenance_is_complete(
-        output_dir,
-        stage="forward",
+    return (
+        not (output_dir / "forward_checkpoint.pt").exists()
+        and (output_dir / "forward_stats.npz").exists()
+        and stage_provenance_is_complete(
+            output_dir,
+            stage="forward",
+        )
     )
 
 
@@ -482,6 +486,9 @@ def run_forward_measurement(
         else forward_config.num_batches
     )
     checkpoint_path = output_dir / "forward_checkpoint.pt"
+    if no_resume:
+        checkpoint_path.unlink(missing_ok=True)
+        (output_dir / "run_meta.json").unlink(missing_ok=True)
 
     with _build_capture(model, forward_config=forward_config) as capture:
         num_layers = capture.num_layers
@@ -490,6 +497,7 @@ def run_forward_measurement(
             "model_revision": eval_config.hf_model_config.revision,
             "dataset": eval_config.dataset_config.model_dump(mode="json"),
             "sequence_length": eval_config.sequence_length,
+            "batch_size": eval_config.batch_size,
             "skip_batches": forward_config.skip_batches,
             "mode": forward_config.mode,
             "num_layers": num_layers,
@@ -515,10 +523,11 @@ def run_forward_measurement(
                 sequence_length=eval_config.sequence_length,
             )
 
+        skip = forward_config.skip_batches
         start_batch = state.batches_processed
         progress = tqdm(
             prompt_stream.iter_batches(
-                start_batch=start_batch, total_batches=batch_limit
+                start_batch=skip + start_batch, total_batches=skip + batch_limit
             ),
             initial=start_batch,
             total=batch_limit,
@@ -533,7 +542,7 @@ def run_forward_measurement(
                 mode=forward_config.mode,
             )
             state.sample_count += batch_size
-            state.batches_processed = batch_index + 1
+            state.batches_processed = batch_index - skip + 1
             batches_done = state.batches_processed
             if checkpoint_every and batches_done % checkpoint_every == 0:
                 _save_forward_checkpoint(

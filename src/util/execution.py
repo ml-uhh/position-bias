@@ -18,6 +18,7 @@ from transformers import PreTrainedModel, PreTrainedTokenizer, enable_full_deter
 
 from src.data.dataset_wrapper import close_dataloader_iterator, load_wrapped_dataset
 from src.models.architecture import decoder_blocks
+from src.util.accelerate import materialize_offloaded_module
 from src.util.checkpoint import atomic_torch_save, load_validated_checkpoint
 from src.util.logging import LoggerWrapper
 from src.util.provenance import git_commit, package_versions
@@ -32,6 +33,7 @@ __all__ = [
     "configure_determinism",
     "extract_model_revision",
     "git_commit",
+    "materialize_offloaded_module",
     "package_versions",
     "peak_gpu_memory_bytes",
     "reset_peak_gpu_memory",
@@ -74,20 +76,26 @@ def extract_model_revision(
 
 
 def reset_peak_gpu_memory() -> None:
-    """Reset peak CUDA memory counters when CUDA is available."""
+    """Reset peak CUDA memory counters across all visible CUDA devices."""
     if torch.cuda.is_available():
-        torch.cuda.reset_peak_memory_stats()
+        for device_idx in range(torch.cuda.device_count()):
+            torch.cuda.reset_peak_memory_stats(device_idx)
 
 
 def peak_gpu_memory_bytes() -> int:
     """
-    Return peak allocated CUDA memory in bytes, or `0` on CPU-only runs.
+    Return total peak allocated CUDA memory in bytes across visible devices, or `0` on CPU-only runs.
 
     Returns:
-        Peak CUDA memory allocation in bytes.
+        Total peak CUDA memory allocation in bytes.
 
     """
-    return int(torch.cuda.max_memory_allocated()) if torch.cuda.is_available() else 0
+    if not torch.cuda.is_available():
+        return 0
+    return sum(
+        int(torch.cuda.max_memory_allocated(device_idx))
+        for device_idx in range(torch.cuda.device_count())
+    )
 
 
 def _make_checkpointed_forward(

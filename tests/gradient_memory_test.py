@@ -40,7 +40,11 @@ from src.util.configs import (
     HFModelConfig,
     InterventionMeasurementConfig,
 )
-from src.util.execution import GradientMemoryScope
+from src.util.execution import (
+    GradientMemoryScope,
+    peak_gpu_memory_bytes,
+    reset_peak_gpu_memory,
+)
 
 ALL_ARCH_NAMES = ["bloom", "falcon", "mpt", "qwen2", "qwen3", "smollm3"]
 ROPE_ARCH_NAMES = ["qwen2", "qwen3", "smollm3"]
@@ -772,3 +776,33 @@ def test_single_load_run_empirical_restores_model_state(
             rtol=0.0,
         )
     assert cast("Any", model.is_gradient_checkpointing) is False
+
+
+def test_peak_gpu_memory_helpers_span_all_visible_devices(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify peak GPU memory helpers reset and aggregate counters across all visible CUDA devices."""
+    reset_devices: list[object] = []
+    peak_by_device = {0: 100, 1: 250, 2: 400}
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 3)
+    monkeypatch.setattr(
+        torch.cuda,
+        "reset_peak_memory_stats",
+        reset_devices.append,
+    )
+    monkeypatch.setattr(
+        torch.cuda,
+        "max_memory_allocated",
+        lambda device: peak_by_device[int(device)],
+    )
+
+    reset_peak_gpu_memory()
+    assert reset_devices == []
+    assert peak_gpu_memory_bytes() == 0
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    reset_peak_gpu_memory()
+    assert reset_devices == [0, 1, 2]
+    assert peak_gpu_memory_bytes() == 750

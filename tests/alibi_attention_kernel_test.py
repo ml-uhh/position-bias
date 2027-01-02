@@ -21,10 +21,13 @@ from transformers import (
     Qwen2Config,
     Qwen2ForCausalLM,
 )
+from transformers.models.falcon.modeling_falcon import (
+    FalconAttention,
+    build_alibi_tensor,
+)
 
 from src.empirical import main as empirical_main
 from src.empirical.forward import run_forward_measurement
-from src.metrics.metrics import compute_lambda_variants
 from src.models.architecture import alibi_attention_modules
 from src.rollout.attention import AttentionConfig
 from src.rollout.content_prior import ScalarContentPriorConfig
@@ -114,27 +117,6 @@ EXPECTED_LAMBDAS_NORM_SHAPLEY: dict[str, list[list[float]]] = {
     ],
 }
 
-EXPECTED_FALCON_EAGER_BRANCH_INNER_PRODUCTS: list[list[list[float]]] = [
-    [
-        [0.043521516025066376, 0.002338200807571411, 0.0004626299487426877],
-        [0.05301704257726669, 0.001027587684802711, -0.00011422461830079556],
-    ],
-    [
-        [0.04449572041630745, 0.0021593214478343725, -0.0009009945206344128],
-        [0.046296603977680206, 0.0015323471743613482, -0.0011140306014567614],
-    ],
-]
-
-EXPECTED_FALCON_EAGER_LAMBDAS_RELATIVE_NORM: list[list[float]] = [
-    [0.18817126750946045, 0.1222064420580864],
-    [0.18052427470684052, 0.15392611920833588],
-]
-
-EXPECTED_FALCON_EAGER_LAMBDAS_NORM_SHAPLEY: list[list[float]] = [
-    [0.12953217327594757, 0.07281750440597534],
-    [0.11170218884944916, 0.08785652369260788],
-]
-
 EXPECTED_MEAN_ATTENTION_LAST_ROW: dict[str, list[list[float]]] = {
     "bloom": [
         [
@@ -156,20 +138,20 @@ EXPECTED_MEAN_ATTENTION_LAST_ROW: dict[str, list[list[float]]] = {
     ],
     "falcon": [
         [
-            0.13719028234481812,
-            0.14597824215888977,
-            0.1564750373363495,
-            0.16941294074058533,
-            0.18528011441230774,
-            0.20566335320472717,
+            0.1506412774324417,
+            0.1561158448457718,
+            0.1624511480331421,
+            0.1689077466726303,
+            0.17649661004543304,
+            0.18538737297058105,
         ],
         [
-            0.1371375471353531,
-            0.14574287831783295,
-            0.15697285532951355,
-            0.16966739296913147,
-            0.185291588306427,
-            0.20518772304058075,
+            0.1506054699420929,
+            0.15595269203186035,
+            0.16268491744995117,
+            0.16913020610809326,
+            0.17647509276866913,
+            0.1851516216993332,
         ],
     ],
     "mpt": [
@@ -207,9 +189,9 @@ EXPECTED_MONOTONICITY_ALL: dict[str, dict[str, float | int | str]] = {
     "falcon": {
         "layer": "all",
         "triple_count": 180,
-        "literal_violation_rate": 0.05,
-        "literal_conditional_mean": 2.8146637810601128e-08,
-        "literal_unconditional_mean": 1.4073318905300564e-09,
+        "literal_violation_rate": 0.06666666666666667,
+        "literal_conditional_mean": 2.483526865641276e-08,
+        "literal_unconditional_mean": 1.655684577094184e-09,
         "threshold_violation_rate": 0.0,
         "threshold_conditional_mean": 0.0,
         "threshold_unconditional_mean": 0.0,
@@ -423,6 +405,89 @@ def test_alibi_branch_only_forward_statistics(arch_name: str, tmp_path: Path) ->
         )
 
 
+def _falcon_reference_attention_mean(
+    model: FalconForCausalLM,
+    batches: list[dict[str, torch.Tensor]],
+) -> np.ndarray:
+    kernel_sum = torch.zeros(len(model.transformer.h), 6, 6, dtype=torch.float64)
+    causal_upper = torch.triu(torch.ones((6, 6), dtype=torch.bool), diagonal=1)
+    for batch in batches:
+        qkv_by_layer: dict[int, torch.Tensor] = {}
+        layer_kernels: list[torch.Tensor] = []
+        handles = []
+        for idx, layer in enumerate(model.transformer.h):
+            attn = layer.self_attention
+            assert isinstance(attn, FalconAttention)
+            handles.append(
+                attn.query_key_value.register_forward_hook(
+                    lambda _m, _i, out, layer_idx=idx, store=qkv_by_layer: (
+                        store.__setitem__(layer_idx, out.detach())
+                    ),
+                )
+            )
+
+            def verify_hook(
+                mod: torch.nn.Module,
+                _args: tuple[object, ...],
+                output: tuple[object, ...],
+                layer_idx: int = idx,
+                store: dict[int, torch.Tensor] = qkv_by_layer,
+                mask_tensor: torch.Tensor = batch["attention_mask"],
+                results: list[torch.Tensor] = layer_kernels,
+            ) -> None:
+                assert isinstance(mod, FalconAttention)
+                qkv = store.pop(layer_idx)
+                q, k, v = mod._split_heads(qkv)
+                b, seq_len, _, _ = q.shape
+                num_kv = (
+                    mod.num_heads if mod.new_decoder_architecture else mod.num_kv_heads
+                )
+                q = q.transpose(1, 2).reshape(b, mod.num_heads, seq_len, mod.head_dim)
+                k = k.transpose(1, 2).reshape(b, num_kv, seq_len, mod.head_dim)
+                v = v.transpose(1, 2).reshape(b, num_kv, seq_len, mod.head_dim)
+                alibi = build_alibi_tensor(
+                    mask_tensor,
+                    mod.num_heads,
+                    dtype=torch.float32,
+                ).reshape(b, mod.num_heads, 1, seq_len)
+                logits = (
+                    q.float() @ k.float().transpose(-1, -2) + alibi
+                ) * mod.inv_norm_factor
+                logits = logits.masked_fill(causal_upper, float("-inf"))
+                probs = torch.softmax(logits, dim=-1)
+                recon = (
+                    (probs.to(v.dtype) @ v)
+                    .transpose(1, 2)
+                    .reshape(b, seq_len, mod.num_heads * mod.head_dim)
+                )
+                recon_out = mod.dense(recon)
+                assert isinstance(output[0], torch.Tensor)
+                assert torch.allclose(recon_out, output[0], atol=1e-4, rtol=1e-4)
+                head_mean = einops.reduce(
+                    probs.to(dtype=torch.float64),
+                    "batch heads query key -> batch query key",
+                    "mean",
+                ).cpu()
+                results.append(row_normalize_with_identity(head_mean))
+
+            handles.append(attn.register_forward_hook(verify_hook))
+        try:
+            with torch.inference_mode():
+                model(
+                    input_ids=batch["input_ids"],
+                    attention_mask=batch["attention_mask"],
+                    use_cache=False,
+                )
+        finally:
+            for handle in handles:
+                handle.remove()
+        stacked = torch.stack(layer_kernels, dim=1)
+        kernel_sum += einops.reduce(
+            stacked, "batch layers query key -> layers query key", "sum"
+        )
+    return (kernel_sum / len(batches)).float().numpy()
+
+
 @pytest.mark.parametrize("arch_name", ALIBI_ARCH_NAMES)
 def test_alibi_output_attentions_reference_kernels_and_monotonicity(
     arch_name: str,
@@ -430,50 +495,39 @@ def test_alibi_output_attentions_reference_kernels_and_monotonicity(
     """Verify reference head-averaged float64-normalized ALiBi kernels and monotonicity rows."""
     model = _build_alibi_model(arch_name)
     batches = _sample_batches()
-    kernel_sum = torch.zeros(2, 6, 6, dtype=torch.float64)
-    eager_inner_products: list[torch.Tensor] = []
-    eager_rel: list[torch.Tensor] = []
-    eager_ns: list[torch.Tensor] = []
-
-    with torch.inference_mode(), BranchActivationCapture.from_model(model) as capture:
-        for batch in batches:
-            capture.clear()
-            outputs = model(
-                input_ids=batch["input_ids"],
-                attention_mask=batch["attention_mask"],
-                output_attentions=True,
-                use_cache=False,
-            )
-            assert outputs.attentions is not None
-            assert len(outputs.attentions) == 2
-            layer_kernels = [
-                row_normalize_with_identity(
-                    einops.reduce(
-                        attn.detach().to(dtype=torch.float64),
-                        "batch heads query key -> batch query key",
-                        "mean",
-                    ).cpu(),
+    if isinstance(model, FalconForCausalLM):
+        mean_kernel = _falcon_reference_attention_mean(model, batches)
+    else:
+        kernel_sum = torch.zeros(2, 6, 6, dtype=torch.float64)
+        with (
+            torch.inference_mode(),
+            BranchActivationCapture.from_model(model),
+        ):
+            for batch in batches:
+                outputs = model(
+                    input_ids=batch["input_ids"],
+                    attention_mask=batch["attention_mask"],
+                    output_attentions=True,
+                    use_cache=False,
                 )
-                for attn in outputs.attentions
-            ]
-            stacked = torch.stack(layer_kernels, dim=1)
-            kernel_sum += einops.reduce(
-                stacked, "batch layers query key -> layers query key", "sum"
-            )
-            if arch_name == "falcon":
-                eager_inner_products.append(capture.branch_inner_products())
-                rel_layers: list[torch.Tensor] = []
-                ns_layers: list[torch.Tensor] = []
-                for residual, attention_output in capture.layer_pairs():
-                    rel_val, ns_val = compute_lambda_variants(
-                        residual, attention_output
+                assert outputs.attentions is not None
+                assert len(outputs.attentions) == 2
+                layer_kernels = [
+                    row_normalize_with_identity(
+                        einops.reduce(
+                            attn.detach().to(dtype=torch.float64),
+                            "batch heads query key -> batch query key",
+                            "mean",
+                        ).cpu(),
                     )
-                    rel_layers.append(rel_val.detach().cpu().double())
-                    ns_layers.append(ns_val.detach().cpu().double())
-                eager_rel.append(torch.stack(rel_layers, dim=1))
-                eager_ns.append(torch.stack(ns_layers, dim=1))
+                    for attn in outputs.attentions
+                ]
+                stacked = torch.stack(layer_kernels, dim=1)
+                kernel_sum += einops.reduce(
+                    stacked, "batch layers query key -> layers query key", "sum"
+                )
+        mean_kernel = (kernel_sum / len(batches)).float().numpy()
 
-    mean_kernel = (kernel_sum / len(batches)).float().numpy()
     assert mean_kernel.shape == (2, 6, 6)
     assert np.allclose(mean_kernel.sum(axis=-1), 1.0, atol=1e-6)
     assert np.allclose(
@@ -482,25 +536,6 @@ def test_alibi_output_attentions_reference_kernels_and_monotonicity(
         atol=1e-7,
         rtol=0.0,
     )
-    if arch_name == "falcon":
-        assert np.allclose(
-            torch.cat(eager_inner_products, dim=0).numpy(),
-            EXPECTED_FALCON_EAGER_BRANCH_INNER_PRODUCTS,
-            atol=1e-7,
-            rtol=0.0,
-        )
-        assert np.allclose(
-            torch.cat(eager_rel, dim=0).numpy(),
-            EXPECTED_FALCON_EAGER_LAMBDAS_RELATIVE_NORM,
-            atol=1e-7,
-            rtol=0.0,
-        )
-        assert np.allclose(
-            torch.cat(eager_ns, dim=0).numpy(),
-            EXPECTED_FALCON_EAGER_LAMBDAS_NORM_SHAPLEY,
-            atol=1e-7,
-            rtol=0.0,
-        )
 
     rows = analyze_kernels(np.asarray(mean_kernel, dtype=np.float64), threshold=1e-6)
     assert len(rows) == 3
@@ -606,6 +641,8 @@ def _reference_attention_mean(
     model: PreTrainedModel,
     batches: list[dict[str, torch.Tensor]],
 ) -> np.ndarray:
+    if isinstance(model, FalconForCausalLM):
+        return _falcon_reference_attention_mean(model, batches)
     kernel_sum = torch.zeros(2, 6, 6, dtype=torch.float64)
     with torch.inference_mode():
         for batch in batches:
@@ -703,29 +740,23 @@ def test_alibi_attention_capture_streams_exact_mean_kernels_and_releases_4d_tens
             atol=1e-6,
             rtol=0.0,
         )
-        expected_bip = (
-            EXPECTED_FALCON_EAGER_BRANCH_INNER_PRODUCTS
-            if arch_name == "falcon"
-            else EXPECTED_BRANCH_INNER_PRODUCTS[arch_name]
-        )
-        expected_rel = (
-            EXPECTED_FALCON_EAGER_LAMBDAS_RELATIVE_NORM
-            if arch_name == "falcon"
-            else EXPECTED_LAMBDAS_RELATIVE_NORM[arch_name]
-        )
-        expected_ns = (
-            EXPECTED_FALCON_EAGER_LAMBDAS_NORM_SHAPLEY
-            if arch_name == "falcon"
-            else EXPECTED_LAMBDAS_NORM_SHAPLEY[arch_name]
+        assert np.allclose(
+            archive["branch_inner_products"],
+            EXPECTED_BRANCH_INNER_PRODUCTS[arch_name],
+            atol=1e-7,
+            rtol=0.0,
         )
         assert np.allclose(
-            archive["branch_inner_products"], expected_bip, atol=1e-7, rtol=0.0
+            archive["lambdas_relative_norm"],
+            EXPECTED_LAMBDAS_RELATIVE_NORM[arch_name],
+            atol=1e-7,
+            rtol=0.0,
         )
         assert np.allclose(
-            archive["lambdas_relative_norm"], expected_rel, atol=1e-7, rtol=0.0
-        )
-        assert np.allclose(
-            archive["lambdas_norm_shapley"], expected_ns, atol=1e-7, rtol=0.0
+            archive["lambdas_norm_shapley"],
+            EXPECTED_LAMBDAS_NORM_SHAPLEY[arch_name],
+            atol=1e-7,
+            rtol=0.0,
         )
 
     # Confirm hooks are removed after closing the capture context.
@@ -756,6 +787,19 @@ def test_alibi_attention_modules_reject_unsupported_models() -> None:
     with pytest.raises(TypeError, match="Qwen2ForCausalLM"):
         alibi_attention_modules(rope_model)
 
+    rope_falcon = FalconForCausalLM(
+        FalconConfig(
+            vocab_size=32,
+            hidden_size=16,
+            num_hidden_layers=1,
+            num_attention_heads=4,
+            alibi=False,
+            parallel_attn=False,
+        ),
+    ).eval()
+    with pytest.raises(NotImplementedError, match="alibi"):
+        alibi_attention_modules(rope_falcon)
+
     parallel_falcon = FalconForCausalLM(
         FalconConfig(
             vocab_size=32,
@@ -785,33 +829,78 @@ def test_alibi_attention_modules_reject_unsupported_models() -> None:
 
 def test_alibi_attention_capture_cleans_up_hooks_on_exception() -> None:
     """Verify hooks are removed when an exception is raised inside AlibiAttentionCapture."""
-    model = _build_alibi_model("mpt")
+    for arch_name in ("mpt", "falcon"):
+        model = _build_alibi_model(arch_name)
+        batches = _sample_batches()
+        decoder_layers, branch_modules, attention_modules = alibi_attention_modules(
+            model
+        )
+
+        def _enter_and_fail(target_model: PreTrainedModel = model) -> None:
+            with AlibiAttentionCapture.from_model(target_model):
+                raise RuntimeError("boom")
+
+        with pytest.raises(RuntimeError, match="boom"):
+            _enter_and_fail()
+
+        for layer in decoder_layers:
+            assert not layer._forward_pre_hooks
+        for module in branch_modules:
+            assert not module._forward_hooks
+        for module in attention_modules:
+            assert not module._forward_pre_hooks
+            assert not module._forward_hooks
+            if isinstance(module, FalconAttention):
+                assert not module.query_key_value._forward_hooks
+
+        with torch.inference_mode():
+            outputs = model(
+                input_ids=batches[0]["input_ids"],
+                attention_mask=batches[0]["attention_mask"],
+                output_attentions=True,
+                use_cache=False,
+            )
+        assert outputs.attentions is not None
+
+
+def test_alibi_attention_capture_falcon_multihead_matches_sdpa() -> None:
+    """Verify multi-head Falcon (falcon-rw-7b layout) matches unmodified 1x-ALiBi SDPA."""
+    torch.manual_seed(29)
+    model = (
+        FalconForCausalLM(
+            FalconConfig(
+                vocab_size=32,
+                hidden_size=16,
+                num_hidden_layers=2,
+                num_attention_heads=4,
+                alibi=True,
+                new_decoder_architecture=False,
+                parallel_attn=False,
+                multi_query=False,
+            ),
+        )
+        .to(dtype=torch.bfloat16)
+        .eval()
+    )
     batches = _sample_batches()
-    decoder_layers, branch_modules, attention_modules = alibi_attention_modules(model)
-
-    def _enter_and_fail() -> None:
-        with AlibiAttentionCapture.from_model(model):
-            raise RuntimeError("boom")
-
-    with pytest.raises(RuntimeError, match="boom"):
-        _enter_and_fail()
-
-    for layer in decoder_layers:
-        assert not layer._forward_pre_hooks
-    for module in branch_modules:
-        assert not module._forward_hooks
-    for module in attention_modules:
-        assert not module._forward_pre_hooks
-        assert not module._forward_hooks
-
-    with torch.inference_mode():
+    reference_kernel = _falcon_reference_attention_mean(model, batches)
+    with torch.inference_mode(), AlibiAttentionCapture.from_model(model) as capture:
         outputs = model(
             input_ids=batches[0]["input_ids"],
             attention_mask=batches[0]["attention_mask"],
-            output_attentions=True,
             use_cache=False,
         )
-    assert outputs.attentions is not None
+        assert outputs.attentions is None
+        first_kernel = capture.attention_kernels()
+        capture.clear()
+        model(
+            input_ids=batches[1]["input_ids"],
+            attention_mask=batches[1]["attention_mask"],
+            use_cache=False,
+        )
+        second_kernel = capture.attention_kernels()
+    mean_kernel = ((first_kernel[0] + second_kernel[0]) / 2.0).float().numpy()
+    assert np.allclose(mean_kernel, reference_kernel, atol=1e-6, rtol=0.0)
 
 
 def test_alibi_attention_checkpoint_resume_parity(

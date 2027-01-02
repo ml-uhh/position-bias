@@ -105,6 +105,49 @@ def load_attention_heatmap(
     return loaded
 
 
+def make_scalar_head_prior(
+    config: ScalarContentPriorConfig,
+    *,
+    sequence_length: int,
+    layer_index: int,
+    head_index: int,
+) -> Float[np.ndarray, "sequence_length sequence_length"]:
+    """
+    Build the pre-softmax scalar content prior matrix for one layer and head.
+
+    Args:
+        config: Parametric base-plus-diagonal content score configuration.
+        sequence_length: Number of token positions along each axis.
+        layer_index: Layer index selecting the configured score row.
+        head_index: Head index selecting the configured score column.
+
+    Returns:
+        Float64 content prior matrix of shape `(sequence_length, sequence_length)`.
+
+    """
+    selected_layer = min(layer_index, len(config.diagonal_scores) - 1)
+    layer_diag = config.diagonal_scores[selected_layer]
+    layer_base = config.base_scores[selected_layer]
+    selected_head = min(head_index, len(layer_diag) - 1)
+    base_value = float(layer_base[selected_head])
+    diag_value = float(layer_diag[selected_head])
+    if diag_value == 0.0:
+        return np.asarray(
+            np.broadcast_to(
+                np.asarray(base_value, dtype=np.float64),
+                (sequence_length, sequence_length),
+            ),
+            dtype=np.float64,
+        )
+    prior: Float[np.ndarray, "sequence_length sequence_length"] = np.full(
+        (sequence_length, sequence_length),
+        base_value,
+        dtype=np.float64,
+    )
+    np.fill_diagonal(prior, base_value + diag_value)
+    return prior
+
+
 def _build_scalar_content_priors(
     config: ScalarContentPriorConfig,
     *,
@@ -112,31 +155,19 @@ def _build_scalar_content_priors(
     num_layers: int,
     num_heads: int,
 ) -> Float[np.ndarray, "num_layers num_heads sequence_length sequence_length"]:
-    provided_layers = len(config.diagonal_scores)
-    provided_heads = len(config.diagonal_scores[0])
     priors: Float[
         np.ndarray, "num_layers num_heads sequence_length sequence_length"
-    ] = np.zeros(
+    ] = np.empty(
         (num_layers, num_heads, sequence_length, sequence_length),
         dtype=np.float64,
     )
-    identity: Float[np.ndarray, "sequence_length sequence_length"] = np.eye(
-        sequence_length,
-        dtype=np.float64,
-    )
     for layer_idx in range(num_layers):
-        selected_layer = min(layer_idx, provided_layers - 1)
-        layer_diag = config.diagonal_scores[selected_layer]
-        layer_base = config.base_scores[selected_layer]
         for head_idx in range(num_heads):
-            selected_head = min(head_idx, provided_heads - 1)
-            priors[layer_idx, head_idx] = (
-                np.full(
-                    (sequence_length, sequence_length),
-                    layer_base[selected_head],
-                    dtype=np.float64,
-                )
-                + layer_diag[selected_head] * identity
+            priors[layer_idx, head_idx] = make_scalar_head_prior(
+                config,
+                sequence_length=sequence_length,
+                layer_index=layer_idx,
+                head_index=head_idx,
             )
     return priors
 

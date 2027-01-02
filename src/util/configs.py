@@ -161,10 +161,6 @@ class EvalConfig(pydantic.BaseModel):
     num_batches: pydantic.PositiveInt = pydantic.Field(
         description="Total number of evaluation batches drawn from the dataset.",
     )
-    num_workers: pydantic.NonNegativeInt = pydantic.Field(
-        default=0,
-        description="Number of DataLoader worker processes.",
-    )
     sequence_length: pydantic.PositiveInt = pydantic.Field(
         default=256,
         description="Tokenized prompt length in tokens.",
@@ -233,10 +229,6 @@ class EvalConfig(pydantic.BaseModel):
 class InterventionConfig(pydantic.BaseModel):
     """Configuration for attention-branch beta-scaling interventions."""
 
-    num_prompts: pydantic.PositiveInt = pydantic.Field(
-        default=1024,
-        description="Number of prompts evaluated in the intervention study.",
-    )
     betas: tuple[pydantic.PositiveFloat, ...] = pydantic.Field(
         default=(0.8, 1.0, 1.2),
         description="Sorted unique attention-branch scaling factors including 1.0.",

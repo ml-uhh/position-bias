@@ -70,7 +70,7 @@ Every experiment uses static, Pydantic-validated YAML configs under `config/` (o
 - `config/empirical/rope/{fineweb-edu,dclm-baseline,wikipedia}/256/monotonicity/<model>.yaml`: 15 `EvalConfig` files configuring the 10000-prompt `rope_kernel_only` forward pass for Section 4 RoPE stochastic-monotonicity verification.
 - `config/rollout/alibi/{256,2048}/<model>.yaml`: 10 dataset-agnostic `RolloutConfig` files specifying `kernel_config.kernel_type: alibi` with structural kernel parameters (`alibi_slopes`, `num_heads`, `num_layers`, `mask_config`, `content_config`).
 - `config/rollout/rope/{256,2048}/<model>.yaml`: 10 dataset-agnostic `RolloutConfig` files specifying `kernel_config.kernel_type: empirical_transport` with depth, Hugging Face model ID, and transport kernel key.
-- `config/intervention.yaml`: shared `InterventionConfig` parameters for the attention-branch beta-scaling interventions (`num_prompts`, `betas`, `bootstrap_samples`, `tail_fraction`, `seed`, `sweep`).
+- `config/intervention.yaml`: shared `InterventionConfig` parameters for the attention-branch beta-scaling interventions (`betas`, `bootstrap_samples`, `tail_fraction`, `seed`, `sweep`).
 - `config/render.yaml`: `PaperRenderConfig` model inventory, dataset split lists, and intervention subset for rendering paper tables and figures.
 
 The main comparison uses normalized one-dimensional Wasserstein distance with ground metric `|i-j|/(n-1)`.

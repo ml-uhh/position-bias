@@ -268,7 +268,6 @@ def test_all_entrypoints_produce_expected_outputs(
     save_config(
         icfg_path,
         InterventionConfig(
-            num_prompts=2,
             betas=(0.8, 1.0, 1.2),
             bootstrap_samples=25,
             tail_fraction=0.25,
@@ -630,7 +629,6 @@ def test_declarative_yaml_logging_configs_write_structured_files(
     save_config(
         icfg_path,
         InterventionConfig(
-            num_prompts=2,
             betas=(0.8, 1.0, 1.2),
             bootstrap_samples=25,
             tail_fraction=0.25,

@@ -76,6 +76,62 @@ def row_normalize_with_identity(
     return normalized
 
 
+def _split_falcon_query_key(
+    attention_module: FalconAttention,
+    fused_qkv: Float[Tensor, "batch sequence_length qkv_width"],
+) -> tuple[
+    Float[Tensor, "batch heads sequence_length head_dim"],
+    Float[Tensor, "batch kv_heads sequence_length head_dim"],
+]:
+    if attention_module.multi_query:
+        qkv_heads: Float[Tensor, "batch total_heads sequence_length head_dim"] = (
+            einops.rearrange(
+                fused_qkv,
+                "batch seq (total_heads head_dim) -> batch total_heads seq head_dim",
+                total_heads=attention_module.num_heads + 2,
+                head_dim=attention_module.head_dim,
+            )
+        )
+        return qkv_heads[:, :-2], qkv_heads[:, [-2]]
+    qkv: Float[Tensor, "three batch heads sequence_length head_dim"] = einops.rearrange(
+        fused_qkv,
+        "batch seq (heads three head_dim) -> three batch heads seq head_dim",
+        heads=attention_module.num_heads,
+        three=3,
+        head_dim=attention_module.head_dim,
+    )
+    return qkv[0], qkv[1]
+
+
+def _compute_falcon_attention_kernel(
+    attention_module: FalconAttention,
+    *,
+    fused_qkv: Float[Tensor, "batch sequence_length qkv_width"],
+    attention_mask: Float[Tensor, "batch mask_heads sequence_length target_length"],
+) -> Float[Tensor, "batch sequence_length sequence_length"]:
+    query_layer, key_layer = _split_falcon_query_key(attention_module, fused_qkv)
+    key_length = int(key_layer.shape[-2])
+    mask_slice: Float[Tensor, "batch mask_heads sequence_length sequence_length"] = (
+        attention_mask[:, :, :, :key_length].float()
+    )
+    logits: Float[Tensor, "batch heads sequence_length sequence_length"] = (
+        query_layer.float()
+        @ einops.rearrange(
+            key_layer.float(),
+            "batch kv_heads key head_dim -> batch kv_heads head_dim key",
+        )
+    ) * float(attention_module.inv_norm_factor) + mask_slice
+    probabilities: Float[Tensor, "batch heads sequence_length sequence_length"] = (
+        torch.softmax(logits, dim=-1)
+    )
+    head_mean: Float[Tensor, "batch sequence_length sequence_length"] = einops.reduce(
+        probabilities.to(dtype=torch.float64),
+        "batch heads query key -> batch query key",
+        "mean",
+    ).cpu()
+    return row_normalize_with_identity(head_mean)
+
+
 def _compute_branch_inner_products(
     layer_pairs: Sequence[
         tuple[
@@ -341,6 +397,9 @@ class AlibiAttentionCapture:
         self._attention_kernels: list[
             Float[Tensor, "batch sequence_length sequence_length"] | None
         ] = [None] * len(self._decoder_layers)
+        self._falcon_qkv: list[
+            Float[Tensor, "batch sequence_length qkv_width"] | None
+        ] = [None] * len(self._decoder_layers)
 
     @classmethod
     def from_model(cls, model: nn.Module) -> Self:
@@ -373,6 +432,7 @@ class AlibiAttentionCapture:
         self._residuals = [None] * self.num_layers
         self._attention_outputs = [None] * self.num_layers
         self._attention_kernels = [None] * self.num_layers
+        self._falcon_qkv = [None] * self.num_layers
 
     def _make_residual_hook(
         self,
@@ -427,6 +487,65 @@ class AlibiAttentionCapture:
 
         return capture_attention_kernel
 
+    def _make_falcon_qkv_hook(
+        self,
+        index: int,
+    ) -> Callable[[nn.Module, tuple[object, ...], HookOutput], None]:
+        def capture_falcon_qkv(
+            _module: nn.Module,
+            _args: tuple[object, ...],
+            output: HookOutput,
+        ) -> None:
+            if not isinstance(output, Tensor) or output.ndim != 3:
+                raise RuntimeError(
+                    f"Layer {index} Falcon query_key_value output must be a 3D tensor."
+                )
+            self._falcon_qkv[index] = output.detach()
+
+        return capture_falcon_qkv
+
+    def _make_falcon_attention_kernel_hook(
+        self,
+        index: int,
+        *,
+        attention_module: FalconAttention,
+    ) -> Callable[
+        [nn.Module, tuple[object, ...], dict[str, object], tuple[object, ...]],
+        tuple[object, ...],
+    ]:
+        def capture_falcon_attention_kernel(
+            _module: nn.Module,
+            args: tuple[object, ...],
+            kwargs: dict[str, object],
+            output: tuple[object, ...],
+        ) -> tuple[object, ...]:
+            try:
+                fused_qkv = self._falcon_qkv[index]
+                if not isinstance(fused_qkv, Tensor) or fused_qkv.ndim != 3:
+                    raise RuntimeError(
+                        f"Layer {index} Falcon query_key_value output was not captured as a 3D tensor."
+                    )
+                raw_mask = kwargs.get(
+                    "attention_mask",
+                    args[2] if len(args) > 2 else None,
+                )
+                if not isinstance(raw_mask, Tensor) or raw_mask.ndim != 4:
+                    raise RuntimeError(
+                        f"Layer {index} Falcon attention_mask must be a 4D ALiBi mask tensor."
+                    )
+                self._attention_kernels[index] = _compute_falcon_attention_kernel(
+                    attention_module,
+                    fused_qkv=fused_qkv,
+                    attention_mask=raw_mask,
+                )
+            finally:
+                self._falcon_qkv[index] = None
+            if len(output) >= 2:
+                return (output[0], None, *output[2:])
+            return output
+
+        return capture_falcon_attention_kernel
+
     def open(self) -> Self:
         """
         Register layer, branch, and streaming attention-probability hooks.
@@ -463,18 +582,35 @@ class AlibiAttentionCapture:
                     self._make_branch_output_hook(layer_idx)
                 ),
             )
-            if isinstance(attention_module, BloomAttention | FalconAttention):
+            if isinstance(attention_module, BloomAttention):
                 self._handles.append(
                     attention_module.register_forward_pre_hook(
                         enable_attentions,
                         with_kwargs=True,
                     )
                 )
-            self._handles.append(
-                attention_module.register_forward_hook(
-                    self._make_attention_kernel_hook(layer_idx),
-                ),
-            )
+            if isinstance(attention_module, FalconAttention):
+                # Reconstruct 1x-ALiBi probabilities from query_key_value while keeping FalconAttention on SDPA.
+                self._handles.append(
+                    attention_module.query_key_value.register_forward_hook(
+                        self._make_falcon_qkv_hook(layer_idx),
+                    )
+                )
+                self._handles.append(
+                    attention_module.register_forward_hook(
+                        self._make_falcon_attention_kernel_hook(
+                            layer_idx,
+                            attention_module=attention_module,
+                        ),
+                        with_kwargs=True,
+                    )
+                )
+            else:
+                self._handles.append(
+                    attention_module.register_forward_hook(
+                        self._make_attention_kernel_hook(layer_idx),
+                    ),
+                )
         return self
 
     def close(self) -> None:
@@ -553,7 +689,7 @@ class AlibiAttentionCapture:
         Register hooks for the duration of the context.
 
         Returns:
-            This `BranchActivationCapture` instance.
+            This `AlibiAttentionCapture` instance.
 
         """
         return self.open()

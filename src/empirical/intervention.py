@@ -1,6 +1,6 @@
 """Single-load attention-branch beta-scaling intervention measurement."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 import time
@@ -90,29 +90,53 @@ def intervention_is_complete(
     intervention_config: InterventionMeasurementConfig,
 ) -> bool:
     """
-    Return whether manifest, baseline branch statistics, provenance, and all beta outputs exist.
+    Return whether `output_dir` holds a completed intervention measurement.
 
     Args:
         output_dir: Directory containing intervention stage outputs.
         intervention_config: Intervention configuration listing required beta conditions.
 
     Returns:
-        True when all expected intervention files and completed provenance records exist.
+        True when all expected intervention files and completed provenance records exist with absent checkpoint files.
 
     """
-    if not (output_dir / "prompt_manifest.npz").exists():
-        return False
-    if not (output_dir / "baseline_branch_stats.npz").exists():
-        return False
-    if not stage_provenance_is_complete(output_dir, stage="intervention"):
-        return False
-    for beta in intervention_config.betas:
-        beta_dir = output_dir / f"beta_{beta}"
-        if not (beta_dir / "beta_outputs.npz").exists():
-            return False
-        if not stage_provenance_is_complete(beta_dir, stage="intervention_beta"):
-            return False
-    return True
+    return (
+        not (output_dir / "baseline_checkpoint.pt").exists()
+        and (output_dir / "prompt_manifest.npz").exists()
+        and (output_dir / "baseline_branch_stats.npz").exists()
+        and stage_provenance_is_complete(output_dir, stage="intervention")
+        and all(
+            not (output_dir / f"beta_{beta}" / "beta_gradient_checkpoint.pt").exists()
+            and (output_dir / f"beta_{beta}" / "beta_outputs.npz").exists()
+            and stage_provenance_is_complete(
+                output_dir / f"beta_{beta}", stage="intervention_beta"
+            )
+            for beta in intervention_config.betas
+        )
+    )
+
+
+def _clear_intervention_outputs(
+    *,
+    output_dir: Path,
+    betas: Sequence[float],
+) -> None:
+    for filename in (
+        "run_meta.json",
+        "prompt_manifest.npz",
+        "baseline_branch_stats.npz",
+        "baseline_checkpoint.pt",
+    ):
+        (output_dir / filename).unlink(missing_ok=True)
+    for beta_value in betas:
+        beta_dir = output_dir / f"beta_{beta_value}"
+        for filename in (
+            "run_meta.json",
+            "beta_outputs.npz",
+            "prompt_ids.json",
+            "beta_gradient_checkpoint.pt",
+        ):
+            (beta_dir / filename).unlink(missing_ok=True)
 
 
 def capture_branch_statistics(
@@ -430,10 +454,19 @@ def _ensure_manifest_and_branch_stats(
 ) -> bool:
     manifest_path = output_dir / "prompt_manifest.npz"
     branch_stats_path = output_dir / "baseline_branch_stats.npz"
-    if manifest_path.exists() and branch_stats_path.exists() and not no_resume:
+    checkpoint_path = output_dir / "baseline_checkpoint.pt"
+    if no_resume:
+        checkpoint_path.unlink(missing_ok=True)
+        manifest_path.unlink(missing_ok=True)
+        branch_stats_path.unlink(missing_ok=True)
+    if (
+        manifest_path.exists()
+        and branch_stats_path.exists()
+        and not checkpoint_path.exists()
+        and not no_resume
+    ):
         return True
 
-    checkpoint_path = output_dir / "baseline_checkpoint.pt"
     if manifest_path.exists() and not branch_stats_path.exists() and not no_resume:
         manifest = PromptManifest.from_npz(manifest_path)
         return _measure_baseline_from_existing_manifest(
@@ -567,8 +600,10 @@ def _run_beta_condition(
     stop_context: GracefulStopContext,
 ) -> bool:
     outputs_path = output_dir / "beta_outputs.npz"
+    checkpoint_path = output_dir / "beta_gradient_checkpoint.pt"
     if (
         outputs_path.exists()
+        and not checkpoint_path.exists()
         and stage_provenance_is_complete(output_dir, stage="intervention_beta")
         and not no_resume
     ):
@@ -578,6 +613,9 @@ def _run_beta_condition(
         return True
 
     output_dir.mkdir(parents=True, exist_ok=True)
+    if no_resume:
+        checkpoint_path.unlink(missing_ok=True)
+        (output_dir / "run_meta.json").unlink(missing_ok=True)
     reset_peak_gpu_memory()
     start_time = time.monotonic()
 
@@ -592,7 +630,6 @@ def _run_beta_condition(
     prompt_ids = manifest.prompt_ids
     num_prompts = int(input_ids_all.shape[0])
 
-    checkpoint_path = output_dir / "beta_gradient_checkpoint.pt"
     signature: dict[str, Any] = {
         "model_id": model_id,
         "model_revision": eval_config.hf_model_config.revision,
@@ -760,6 +797,11 @@ def run_intervention_measurement(
         forward_enabled_in_run=forward_enabled_in_run,
     )
     output_dir.mkdir(parents=True, exist_ok=True)
+    if no_resume:
+        _clear_intervention_outputs(
+            output_dir=output_dir,
+            betas=intervention_config.betas,
+        )
     reset_peak_gpu_memory()
     start_time = time.monotonic()
 

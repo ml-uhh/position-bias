@@ -172,11 +172,9 @@ def resolve_baseline_kernels(
         config = load_config(baseline_rollout_config, RolloutConfig)
         archive: dict[str, Shaped[np.ndarray, ...]] | None = None
         if kernel_npz is not None:
-            with np.load(kernel_npz, allow_pickle=False) as loaded:
-                archive = {key: np.asarray(loaded[key]) for key in loaded.files}
+            archive = read_npz_arrays(kernel_npz)
         elif default_forward_stats is not None and default_forward_stats.exists():
-            with np.load(default_forward_stats, allow_pickle=False) as loaded:
-                archive = {key: np.asarray(loaded[key]) for key in loaded.files}
+            archive = read_npz_arrays(default_forward_stats)
         kernels: Float[np.ndarray, "num_layers sequence_length sequence_length"] = (
             compute_attention_kernels(
                 config,

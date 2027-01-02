@@ -1,10 +1,12 @@
 """Unit tests for RoPE attention wrappers and source-projection state capture."""
 
+from pathlib import Path
 from typing import Any, cast
 
+from accelerate import dispatch_model
 import pytest
 import torch
-from transformers import DynamicCache
+from transformers import DynamicCache, PreTrainedModel
 from transformers.models.qwen2.configuration_qwen2 import Qwen2Config
 from transformers.models.qwen2.modeling_qwen2 import Qwen2ForCausalLM
 from transformers.models.qwen3.configuration_qwen3 import Qwen3Config
@@ -12,6 +14,7 @@ from transformers.models.qwen3.modeling_qwen3 import Qwen3ForCausalLM
 from transformers.models.smollm3.configuration_smollm3 import SmolLM3Config
 from transformers.models.smollm3.modeling_smollm3 import SmolLM3ForCausalLM
 
+from src.empirical.attribution import output_probability_attribution
 from src.models.architecture import source_attention_wrappers
 from src.models.wrap import wrap_attention_layers
 from src.util.hooks import TransportActivationCapture
@@ -489,4 +492,103 @@ def test_rope_wrappers_sdpa_guard_and_kv_cache_forwarding(arch_name: str) -> Non
 
     torch.testing.assert_close(
         got_decode_logits, ref_decode_logits, atol=1e-6, rtol=1e-6
+    )
+
+
+@pytest.mark.parametrize("arch_name", ROPE_ARCH_NAMES)
+def test_rope_wrappers_preserve_frozen_params_and_are_idempotent(
+    arch_name: str,
+) -> None:
+    """Verify in-place wrapping keeps parameters frozen and repeats idempotently."""
+    model = _build_tiny_rope_model(arch_name, dtype=torch.bfloat16)
+    model.requires_grad_(requires_grad=False)
+    wrap_attention_layers(model)
+    assert all(not parameter.requires_grad for parameter in model.parameters())
+    _blocks, first_wrappers = source_attention_wrappers(model)
+    wrap_attention_layers(model)
+    _blocks, second_wrappers = source_attention_wrappers(model)
+    assert all(
+        first is second
+        for first, second in zip(first_wrappers, second_wrappers, strict=True)
+    )
+    assert all(not parameter.requires_grad for parameter in model.parameters())
+
+
+@pytest.mark.parametrize("arch_name", ROPE_ARCH_NAMES)
+def test_rope_wrappers_preserve_accelerate_disk_offload(
+    arch_name: str,
+    tmp_path: Path,
+) -> None:
+    """Verify wrapped RoPE models match un-offloaded outputs across disk-offloaded layers."""
+    input_ids = torch.tensor([[1, 2, 3, 4, 5, 6]])
+    attention_mask = torch.ones(1, 6, dtype=torch.long)
+
+    reference = cast("PreTrainedModel", _build_tiny_rope_model(arch_name))
+    reference.requires_grad_(requires_grad=False)
+    wrap_attention_layers(reference)
+
+    offloaded = _build_tiny_rope_model(arch_name)
+    offloaded.requires_grad_(requires_grad=False)
+    device_map: dict[str, str | int | torch.device] = {
+        "model.embed_tokens": "cpu",
+        "model.layers.0": "cpu",
+        "model.layers.1": "disk",
+        "model.norm": "cpu",
+        "lm_head": "cpu",
+    }
+    dispatched = cast(
+        "PreTrainedModel",
+        dispatch_model(
+            offloaded,
+            device_map=device_map,
+            offload_dir=tmp_path / arch_name,
+        ),
+    )
+    wrap_attention_layers(dispatched)
+    assert all(not parameter.requires_grad for parameter in dispatched.parameters())
+
+    with (
+        TransportActivationCapture.from_model(
+            reference, query_chunk_size=2
+        ) as ref_capture,
+        torch.inference_mode(),
+    ):
+        ref_logits = reference(
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            use_cache=False,
+        ).logits
+        ref_kernels = ref_capture.transport_kernels()
+
+    with (
+        TransportActivationCapture.from_model(
+            dispatched, query_chunk_size=2
+        ) as off_capture,
+        torch.inference_mode(),
+    ):
+        off_logits = dispatched(
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            use_cache=False,
+        ).logits
+        off_kernels = off_capture.transport_kernels()
+
+    torch.testing.assert_close(off_logits, ref_logits, atol=1e-6, rtol=1e-6)
+    torch.testing.assert_close(off_kernels, ref_kernels, atol=1e-6, rtol=1e-6)
+
+    ref_attr, ref_prob = output_probability_attribution(
+        reference,
+        input_ids=input_ids,
+        attention_mask=attention_mask,
+    )
+    off_attr, off_prob = output_probability_attribution(
+        dispatched,
+        input_ids=input_ids,
+        attention_mask=attention_mask,
+    )
+    torch.testing.assert_close(off_prob, ref_prob, atol=1e-6, rtol=1e-6)
+    torch.testing.assert_close(off_attr, ref_attr, atol=1e-6, rtol=1e-6)
+    assert (
+        cast("Any", dispatched).model.layers[1].self_attn.o_proj.weight.device.type
+        == "meta"
     )
